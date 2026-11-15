@@ -23,6 +23,8 @@ struct MacDetailHeader: View {
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    /// Seerr's state for a title not in the library; nil otherwise or when Seerr is off.
+    @State private var request: SeerrRequestModel?
 
     private var height: CGFloat { min(max(width * 0.42, 380), 640) }
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
@@ -58,7 +60,20 @@ struct MacDetailHeader: View {
         .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
         .task(id: item.ref) { await loadWatchlistState() }
         .task(id: [detail?.item.ref, playTarget?.ref]) { await loadVersions() }
+        .task(id: item.ref) { await loadSeerr() }
+        .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+            Task { await loadSeerr() }
+        }
+        .onReceive(PlexUserProfileManager.shared.$selectedUser.dropFirst()) { _ in
+            Task { await loadSeerr() }
+        }
         .onReceive(watchlist.$watchlistItems.dropFirst()) { _ in Task { await loadWatchlistState() } }
+    }
+
+    private func loadSeerr() async {
+        guard let model = SeerrRequestModel(item: item) else { request = nil; return }
+        request = model
+        await model.load()
     }
 
     private var metadataItems: [String] {
@@ -99,6 +114,8 @@ struct MacDetailHeader: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
+            // A title not in the library: Request in Play's place.
+            if let request { MacSeerrRequestButton(model: request) }
             if canPlay {
                 playButton
                 if let target = playTarget, target.isInProgress {
@@ -119,8 +136,9 @@ struct MacDetailHeader: View {
                     .accessibilityLabel("Shuffle")
                 }
             }
-            // A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS.
-            if item.isMetadataOnly, browse.supportsWatchlist(item) {
+            // A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS,
+            // unless Seerr is showing Request in Play's place.
+            if item.isMetadataOnly, request == nil, browse.supportsWatchlist(item) {
                 watchlistButton
             } else if browse.supportsWatchlist(item) {
                 let onList = onList ?? false

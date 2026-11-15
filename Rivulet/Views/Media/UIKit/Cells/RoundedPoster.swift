@@ -69,6 +69,9 @@ nonisolated enum RoundedPoster {
         let size = shape.size
         let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: shape.scale)
         format.opaque = false
+        // 8-bit, whatever the source: an HDR or wide-colour poster otherwise renders to a float
+        // bitmap, and the focus stack's shadow pass (vImageConvert_ARGBFFFFtoPlanarF) crashes on it.
+        format.preferredRange = .standard
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let srcW = CGFloat(source.width), srcH = CGFloat(source.height)
             let fill = max(size.width / srcW, size.height / srcH)

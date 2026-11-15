@@ -855,21 +855,28 @@ final class MediaDetailChromeView: UIView {
         sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController
     }
 
-    /// Watchlist pill (Plex Discover, by tmdb guid) and Info. No Watched: external items have no watch state.
+    /// Request (when Seerr is set up), Watchlist (Plex only), and Info. No Watched: external items have no watch state.
     private func rebuildMetadataOnlyActions(item: MediaItem) {
-        let pill = makeWatchlistPill(item: item)
-
         let info = makeCircleButton(systemImage: "text.page")
         info.onPrimaryAction = { [weak self] in
             guard let self, let detail = self.detail else { return }
             self.onShowFullDescription?(detail)
         }
 
-        actionButtonsStack.addArrangedSubview(pill)
+        // With Seerr set up, Request takes Play's place and becomes the primary focus target.
+        let request = SeerrRequestPill.make(for: item)
+        if let request {
+            actionButtonsStack.addArrangedSubview(request)
+        }
+        // The watchlist is Plex only: Jellyfin and Emby installs without Plex skip it.
+        var watchlist: FocusableActionButton?
+        if PlexAuthManager.shared.isAuthenticated {
+            let pill = makeWatchlistPill(item: item)
+            actionButtonsStack.addArrangedSubview(pill)
+            watchlist = pill
+        }
         actionButtonsStack.addArrangedSubview(info)
-        // The pill is the row's primary focus target (playFocusable feeds
-        // the carousel's land-on-primary routing).
-        playButton = pill
+        playButton = request ?? watchlist ?? info
     }
 
     /// Watchlist pill — same hardcoded geometry as the Play pill

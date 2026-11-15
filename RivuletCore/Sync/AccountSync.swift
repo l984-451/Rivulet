@@ -59,7 +59,7 @@ struct SyncedAccountKind {
     /// Signs in with a synced entry. False leaves it in iCloud for a later try.
     let adopt: @MainActor (SyncedAccounts.Entry) async -> AdoptOutcome
     /// A tombstone arrived: sign out here without revoking anything.
-    let remove: @MainActor (SyncedAccounts.Entry) async -> Void
+    let remove: @MainActor (SyncedAccounts.Entry) async throws -> Void
 }
 
 nonisolated struct AccountExport: Equatable {
@@ -234,7 +234,13 @@ final class AccountSyncCoordinator {
 
             for entry in plan.remove {
                 guard let kind = kinds.first(where: { $0.kind == entry.kind }) else { continue }
-                await kind.remove(entry)
+                do {
+                    try await kind.remove(entry)
+                } catch {
+                    // Keep the ledger stamp so a failed deletion retries instead of re-uploading the credential.
+                    DiagLog.error(.sync, "Could not remove synced account: \(entry.kind)")
+                    continue
+                }
                 state.ledger[entry.id] = nil
                 changed = true
             }

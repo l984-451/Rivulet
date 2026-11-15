@@ -214,6 +214,27 @@ final class AccountSyncCoordinatorTests: XCTestCase {
         secondDefaults.removePersistentDomain(forName: suite + ".b")
     }
 
+    func test_failedKeychainRemovalRetriesWithoutResurrectingTheAccount() async throws {
+        let local = export("seerr")
+        var attempts = 0
+        let kind = SyncedAccountKind(kind: "seerr", updatesInPlace: false,
+            export: { attempts < 2 ? [local] : [] },
+            adopt: { _ in .refused },
+            remove: { _ in
+                attempts += 1
+                if attempts == 1 { throw SeerrError.storage }
+            })
+        let c = AccountSyncCoordinator(vault: vault, kinds: [kind], defaults: defaults, now: { self.clock })
+        try await c.sync()
+        clock.addTimeInterval(60)
+        vault.stored.entries = [.init(id: "seerr", kind: "seerr", updatedAt: clock, deleted: true)]
+        try await c.sync()
+        clock.addTimeInterval(60)
+        try await c.sync()
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(vault.stored["seerr"]?.deleted, true)
+    }
+
     func test_removalOnThisDeviceOnlyLeavesTheCloudAndStaysGone() async throws {
         device.accounts["livetv:a"] = export("livetv:a")
         let c = coordinator()

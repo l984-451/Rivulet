@@ -13,37 +13,6 @@
 import UIKit
 import Combine
 
-/// What the Music sidebar can put in the browse pane.
-nonisolated enum MusicLibraryDestination: Hashable, Sendable {
-    case recentlyAdded, playlists, artists, albums, songs
-    case genre(MusicGenre)
-
-    static let categories: [MusicLibraryDestination] = [.recentlyAdded, .playlists, .artists, .albums, .songs]
-
-    var title: String {
-        switch self {
-        case .recentlyAdded: String(localized: "Recently Added")
-        case .playlists: String(localized: "Playlists")
-        case .artists: String(localized: "Artists")
-        case .albums: String(localized: "Albums")
-        case .songs: String(localized: "Songs")
-        case .genre(let genre): genre.title
-        }
-    }
-
-    /// Genre rows carry no glyph.
-    var symbol: String? {
-        switch self {
-        case .recentlyAdded: "clock"
-        case .playlists: "music.note.list"
-        case .artists: "music.microphone"
-        case .albums: "square.stack"
-        case .songs: "music.note"
-        case .genre: nil
-        }
-    }
-}
-
 @MainActor
 final class MusicLibraryViewController: UIViewController {
     private let sidebar = MusicLibrarySidebarView()

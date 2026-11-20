@@ -70,10 +70,7 @@ final class MusicPlayer: ObservableObject {
         cleanUp()
 
         // Configure audio session
-        PlaybackAudioSessionConfigurator.activatePlaybackSession(
-            mode: .default,
-            owner: "MusicPlayer"
-        )
+        MusicHost.activateAudioSession("MusicPlayer")
 
         // AVPlayer's volume cannot go past 1, so a lift plays through the engine.
         if useEngine || (gainDB ?? 0) > 0 { return loadEngine(url: url, headers: headers, gainDB: gainDB) }
@@ -101,7 +98,7 @@ final class MusicPlayer: ObservableObject {
                 case .readyToPlay:
                     self.duration = item.duration.seconds.isNaN ? 0 : item.duration.seconds
                     self.state = .playing
-                    await Self.preferOutputChannels(for: item.asset)
+                    await Self.preferOutputChannels(for: item.asset, apply: MusicHost.preferOutputChannels)
                     guard self.currentItem === item else { return }
                     self.player?.play()
                 case .failed:
@@ -147,15 +144,12 @@ final class MusicPlayer: ObservableObject {
 
     /// A bare AVPlayer never sets the session's output channel count, so surround music left HDMI as
     /// stereo. Ask for the track's own count, as the engine's audio path does. Off main: it is an XPC call.
-    nonisolated private static func preferOutputChannels(for asset: AVAsset) async {
+    nonisolated private static func preferOutputChannels(for asset: AVAsset, apply: @Sendable (Int) -> Void) async {
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
               let format = try? await track.load(.formatDescriptions).first,
               let channels = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mChannelsPerFrame
         else { return }
-        let session = AVAudioSession.sharedInstance()
-        let maximum = session.maximumOutputNumberOfChannels
-        guard maximum > 0 else { return }
-        try? session.setPreferredOutputNumberOfChannels(min(Int(channels), maximum))
+        apply(Int(channels))
     }
 
     private func loadEngine(url: URL, headers: [String: String], gainDB: Double?) {

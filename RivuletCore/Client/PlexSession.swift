@@ -51,6 +51,8 @@ final class PlexSession: ObservableObject {
             await self?.authChanged()
         }
         PlexAuthManager.onSignedOut = { [weak self] in
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
             PlexExtraServers.shared.clear()
             self?.clearContent()
             // The registry drops the Plex servers, and Home shows whatever else is signed in.
@@ -76,6 +78,16 @@ final class PlexSession: ObservableObject {
             if servers == secondaryServers { contentSessionChanged() }
             Task { await self.refresh() }
         }
+        // Music's registry follows the same accounts; the queue reads it.
+        MusicProviderRegistry.shared.populateFromCurrentAuth()
+        MusicQueue.shared.configure(registry: MusicProviderRegistry.shared)
+        // The queue reports progress and streams with whichever user is current.
+        let stopMusicForUserSwitch = {
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
+        }
+        JellyfinSession.onWillSwitchUser = stopMusicForUserSwitch
+        EmbySession.onWillSwitchUser = stopMusicForUserSwitch
         // The registry was filled before this ran, so the first pass is ours.
         OtherServerKind.configureLiveTV(restricted: PlexUserProfileManager.shared.isRestrictedProfile)
         // Progress logged while the server was unreachable goes out once it answers.
@@ -174,6 +186,7 @@ final class PlexSession: ObservableObject {
     func authChanged() async {
         repopulating = true
         MediaProviderRegistry.shared.populateFromCurrentAuth()
+        MusicProviderRegistry.shared.populateFromCurrentAuth()
         repopulating = false
         await refresh()
     }

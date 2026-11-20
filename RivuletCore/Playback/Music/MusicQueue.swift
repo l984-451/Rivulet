@@ -282,10 +282,11 @@ final class MusicQueue: ObservableObject {
     /// One Play/Pause press can reach the queue twice: as the Now Playing screen's press and as
     /// an MPRemoteCommand. Video drops the second through `PlaybackInputCoordinator`; music had
     /// nothing, so a resume could toggle straight back to pause and need a second press.
+    nonisolated static let transportDedupeWindow: TimeInterval = 0.35
     private var lastTransportAt: TimeInterval = -.infinity
     private func acceptsTransport() -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastTransportAt >= InputConfig.transportDedupeWindow else { return false }
+        guard now - lastTransportAt >= Self.transportDedupeWindow else { return false }
         lastTransportAt = now
         return true
     }

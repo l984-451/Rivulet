@@ -7614,16 +7614,6 @@ extension Notification.Name {
     /// Posted when player requests navigation to a specific content item
     /// userInfo contains: "ratingKey" (String), "type" (String: "show", "season", "movie")
     static let navigateToContent = Notification.Name("navigateToContent")
-
-    /// Posted when Plex data needs to be refreshed (e.g., after playback ends)
-    /// Views showing Plex content should refresh their data when receiving this
-    static let plexDataNeedsRefresh = Notification.Name("plexDataNeedsRefresh")
-
-    /// Posted when video playback starts (pauses hub polling)
-    static let plexPlaybackStarted = Notification.Name("plexPlaybackStarted")
-
-    /// Posted when video playback stops (resumes hub polling)
-    static let plexPlaybackStopped = Notification.Name("plexPlaybackStopped")
 }
 
 /// The server's decision refused the file while Aether was still opening it.

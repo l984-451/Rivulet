@@ -6078,7 +6078,7 @@ final class PlexHomeViewController: UIViewController {
         let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem
         let tileFrame = focusedTileFrame()
         return withMusicItem(for: item) { [weak self] music in
-            await MusicMenus.loadPlaylists()
+            await MusicActions.loadPlaylists()
             // The fetches took a moment: no menu for a tile focus has already left.
             guard let self, UIFocusSystem.focusSystem(for: view)?.focusedItem === focused else { return }
             let navigate: (MusicNavigationRequest) -> Void = { [weak self] in MusicPresenter.show($0, from: self) }

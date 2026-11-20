@@ -19,6 +19,7 @@ struct RivuletApp: App {
     init() {
         HostPlatform.installUIKit()
         AetherPlayer.discardsKeptCacheInBackground()
+        MusicHost.installTV()
         PlexAPI.setPlayerTitle(UIDevice.current.name)
         StartupTimer.arm()
         StartupTimer.mark("RivuletApp.init")

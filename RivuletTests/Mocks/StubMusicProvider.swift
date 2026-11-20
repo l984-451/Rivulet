@@ -20,6 +20,8 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
     /// How long a favorite write stays in flight.
     var favoriteDelay: Duration = .zero
     var lyricLines: [MusicLyricLine]?
+    /// Answers `albums(in:sort:filter:page:)`; nil serves an empty list.
+    var albumsHandler: (@Sendable (MusicSort, MusicFilter, Page) throws -> PagedResult<MusicAlbum>)?
 
     private static let noArtwork = MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil)
 
@@ -28,7 +30,8 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
         PagedResult(items: [], total: 0, nextPage: nil)
     }
     func albums(in library: MediaLibrary, sort: MusicSort, filter: MusicFilter, page: Page) async throws -> PagedResult<MusicAlbum> {
-        PagedResult(items: [], total: 0, nextPage: nil)
+        if let albumsHandler { return try albumsHandler(sort, filter, page) }
+        return PagedResult(items: [], total: 0, nextPage: nil)
     }
     func tracks(in library: MediaLibrary, sort: MusicSort, filter: MusicFilter, page: Page) async throws -> PagedResult<MusicTrack> {
         PagedResult(items: [], total: 0, nextPage: nil)

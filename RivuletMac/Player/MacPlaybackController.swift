@@ -88,6 +88,8 @@ final class MacPlaybackController: NSObject, ObservableObject {
 
     func start(_ newSession: any MacPlaybackSession) {
         end()
+        // Music yields to a film and does not start over one (`MusicQueue.videoOwnsNowPlaying`).
+        NotificationCenter.default.post(name: .plexPlaybackStarted, object: nil)
         session = newSession
         let player = newSession.player
         let surface = AetherPlayer.makeRenderSurface()
@@ -129,6 +131,7 @@ final class MacPlaybackController: NSObject, ObservableObject {
     /// Ends the session: final reports, player stop, PiP and Now Playing torn down.
     func end() {
         guard let session else { return }
+        NotificationCenter.default.post(name: .plexPlaybackStopped, object: nil)
         beginTask?.cancel()
         beginTask = nil
         session.end()

@@ -27643,7 +27643,9 @@
     "List" : {},
     "International" : {},
     "Ex-Yugoslav" : {},
-    "Country or Language" : {}
+    "Country or Language" : {},
+    "Search for a channel by name or number, or for what is on now." : {},
+    "Search channels" : {}
   },
   "version" : "1.0"
 }

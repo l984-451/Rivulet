@@ -59,12 +59,8 @@
         }
       }
     },
-    "Couldn't Load Discover" : {
-
-    },
-    "Discover" : {
-
-    },
+    "Couldn't Load Discover" : {},
+    "Discover" : {},
     "Leave a Tip" : {
       "localizations" : {
         "de" : {
@@ -167,9 +163,7 @@
         }
       }
     },
-    "Recording in Progress" : {
-
-    },
+    "Recording in Progress" : {},
     "Rivulet is free and open source. A tip helps keep it going." : {
       "localizations" : {
         "de" : {
@@ -268,9 +262,7 @@
         }
       }
     },
-    "Start from Beginning" : {
-
-    },
+    "Start from Beginning" : {},
     "Stereo with Subwoofer" : {
       "localizations" : {
         "de" : {
@@ -697,9 +689,7 @@
         }
       }
     },
-    "Watch Live" : {
-
-    },
+    "Watch Live" : {},
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -16680,18 +16670,36 @@
         }
       }
     },
-    "Loading guide" : {
-
-    },
-    "Loading channels" : {
-
-    },
-    "Processing…" : {
-
-    },
-    "Refresh Guide" : {
-
-    }
+    "Loading guide" : {},
+    "Loading channels" : {},
+    "Processing…" : {},
+    "Refresh Guide" : {},
+    "Asia" : {},
+    "Any" : {},
+    "Africa" : {},
+    "Add to List" : {},
+    "%@ (List)" : {},
+    "Its channels stay where they are." : {},
+    "International" : {},
+    "Ex-Yugoslav" : {},
+    "Edit Smart List" : {},
+    "Delete Smart List?" : {},
+    "Delete Smart List" : {},
+    "Country or Language" : {},
+    "Choose at least one rule." : {},
+    "Choices of one kind widen the list; different kinds narrow it." : {},
+    "List Name" : {},
+    "List" : {},
+    "New Smart List…" : {},
+    "New Smart List" : {},
+    "New List…" : {},
+    "New List" : {},
+    "Name Contains" : {},
+    "Multilingual" : {},
+    "Original Version" : {},
+    "Rename List" : {},
+    "Save" : {},
+    "Words, separated by commas" : {}
   },
   "version" : "1.0"
 }

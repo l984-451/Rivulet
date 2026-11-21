@@ -16882,6 +16882,18 @@
           }
         }
       }
+    },
+    "Loading guide" : {
+
+    },
+    "Loading channels" : {
+
+    },
+    "Processing…" : {
+
+    },
+    "Refresh Guide" : {
+
     }
   },
   "version" : "1.0"

@@ -316,9 +316,10 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
 
     // MARK: - Authentication
 
-    /// Request a PIN code for authentication
-    func requestPin() async throws -> (pinCode: String, pinId: Int) {
-        let url = URL(string: "https://plex.tv/api/v2/pins")!
+    /// Request a PIN code for authentication. A `strong` PIN is the long code Plex's
+    /// sign-in page takes (`PlexAuthManager.signInURL`), too long to type at plex.tv/link.
+    func requestPin(strong: Bool = false) async throws -> (pinCode: String, pinId: Int) {
+        let url = URL(string: strong ? "https://plex.tv/api/v2/pins?strong=true" : "https://plex.tv/api/v2/pins")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.addValue("application/json", forHTTPHeaderField: "Accept")

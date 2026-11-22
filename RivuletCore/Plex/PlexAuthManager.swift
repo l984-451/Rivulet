@@ -214,14 +214,16 @@ class PlexAuthManager: ObservableObject {
 
     // MARK: - Public Methods
 
-    /// Start the PIN authentication flow
-    func startPINAuthentication() async {
+    /// Start the PIN authentication flow. tvOS shows a short code to enter at
+    /// plex.tv/link; iOS and Mac ask for a `strong` one and open Plex's sign-in page
+    /// with it (`signInURL`).
+    func startPINAuthentication(strong: Bool = false) async {
         state = .requestingPin
 
         do {
-            let (pinCode, pinId) = try await networkManager.requestPin()
+            let (pinCode, pinId) = try await networkManager.requestPin(strong: strong)
             state = .waitingForPIN(code: pinCode, pinId: pinId)
-            startPollingForAuth(pinId: pinId)
+            startPollingForAuth(pinId: pinId, strong: strong)
         } catch {
             state = .error(message: String(localized: "Failed to get PIN: \(error.localizedDescription)"))
             scheduleErrorDismissal()
@@ -1084,16 +1086,20 @@ class PlexAuthManager: ObservableObject {
 
     // MARK: - Private Methods
 
-    private func startPollingForAuth(pinId: Int) {
+    private func startPollingForAuth(pinId: Int, strong: Bool) {
         pollingTask?.cancel()
 
         pollingTask = Task {
             var attempts = 0
-            let maxAttempts = 60 // 5 minutes (5 second intervals)
+            // A code typed on another device: every 5 s for 5 minutes. Plex's sign-in page
+            // has no way back to the app, so this poll is what closes it: every second, for
+            // 15 minutes of the strong PIN's 30.
+            let interval: Duration = strong ? .seconds(1) : .seconds(5)
+            let maxAttempts = strong ? 900 : 60
 
             while !Task.isCancelled && attempts < maxAttempts {
                 do {
-                    try await Task.sleep(nanoseconds: 5_000_000_000) // 5 seconds
+                    try await Task.sleep(for: interval)
 
                     if let token = try await networkManager.checkPinAuthentication(pinId: pinId) {
                         // Successfully authenticated!
@@ -1112,7 +1118,9 @@ class PlexAuthManager: ObservableObject {
             }
 
             if !Task.isCancelled {
-                state = .error(message: String(localized: "PIN expired. Please try again."))
+                state = .error(message: strong
+                    ? String(localized: "Sign-in timed out. Please try again.")
+                    : String(localized: "PIN expired. Please try again."))
                 scheduleErrorDismissal()
             }
         }
@@ -1165,11 +1173,11 @@ class PlexAuthManager: ObservableObject {
 
     /// Retry after a connection error without repeating the PIN link when the
     /// account is already authenticated — re-runs server selection instead.
-    func retryAfterError() async {
+    func retryAfterError(strong: Bool = false) async {
         if authToken != nil {
             await resumeServerSelection()
         } else {
-            await startPINAuthentication()
+            await startPINAuthentication(strong: strong)
         }
     }
 
@@ -1236,6 +1244,22 @@ extension PlexAuthManager {
     var linkURL: URL? {
         guard case .waitingForPIN(let code, _) = state else { return nil }
         return Self.linkURL(code: code)
+    }
+
+    /// Plex's own sign-in page for a strong PIN, which links the PIN once the user signs
+    /// in. It carries no `forwardUrl`: plex.tv will not send the page back to a custom
+    /// scheme, so the PIN poll is what notices the sign-in.
+    static func signInURL(code: String) -> URL {
+        var query = URLComponents()
+        query.queryItems = [
+            URLQueryItem(name: "clientID", value: PlexAPI.clientIdentifier),
+            URLQueryItem(name: "code", value: code),
+            URLQueryItem(name: "context[device][product]", value: PlexAPI.productName),
+        ]
+        var components = URLComponents(string: "https://app.plex.tv/auth")!
+        // The page reads its parameters from the fragment, after a "?".
+        components.percentEncodedFragment = "?" + (query.percentEncodedQuery ?? "")
+        return components.url!
     }
 }
 

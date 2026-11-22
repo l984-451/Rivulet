@@ -9,7 +9,7 @@ import UIKit
 struct IOSPlexConnectView: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
-    @State private var showingSignIn = false
+    @Environment(\.openPlexSignIn) private var openPlexSignIn
     @State private var choosingProfile = false
 
     var body: some View {
@@ -32,10 +32,9 @@ struct IOSPlexConnectView: View {
             } description: {
                 Text("Sign in to watch your Plex libraries on iPhone and iPad.")
             } actions: {
-                Button("Sign In") { showingSignIn = true }
+                Button("Sign In", action: openPlexSignIn)
                     .buttonStyle(.borderedProminent)
             }
-            .sheet(isPresented: $showingSignIn) { IOSPlexConnectionSheet().iosSessionObjects(plex) }
         }
     }
 }

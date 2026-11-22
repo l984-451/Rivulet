@@ -160,7 +160,7 @@ private struct MacProfilePINEntry: View {
 struct MacSignInLanding: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
-    @State private var showingSignIn = false
+    @Environment(\.macOpenPlexSignIn) private var openPlexSignIn
     @State private var choosingProfile = false
 
     var body: some View {
@@ -182,11 +182,10 @@ struct MacSignInLanding: View {
                 } description: {
                     Text("Sign in to watch your Plex libraries on your Mac.")
                 } actions: {
-                    Button("Sign In") { showingSignIn = true }.buttonStyle(.borderedProminent)
+                    Button("Sign In", action: openPlexSignIn).buttonStyle(.borderedProminent)
                 }
             }
         }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
-        .sheet(isPresented: $showingSignIn) { MacPlexSignInSheet() }
     }
 }

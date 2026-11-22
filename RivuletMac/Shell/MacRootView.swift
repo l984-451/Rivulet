@@ -22,6 +22,7 @@ struct MacRootView: View {
     @State private var restoredRow = false
     @State private var pendingLink: RivuletLink?
     @State private var showingAccount = false
+    @State private var showingPlexSignIn = false
     @State private var shellBox = MacShellBox()
     @FocusedValue(\.macPageRefresh) private var pageRefresh: MacPageRefresh?
     @Environment(\.macLaunchHeroReady) private var launchHeroReady
@@ -48,6 +49,7 @@ struct MacRootView: View {
         .environment(\.macOpen) { push($0) }
         .environment(\.macSelect) { selection = $0 }
         .environment(\.macOpenAccount) { showingAccount = true }
+        .environment(\.macOpenPlexSignIn) { showingPlexSignIn = true }
         .focusedSceneValue(\.macSelection, $selection)
         .focusedSceneValue(\.macHistory, history)
         .focusedSceneValue(\.macAccountMenu, MacAccountMenuActions(canSwitchProfile: profiles.hasMultipleProfiles, box: shellBox))
@@ -58,6 +60,7 @@ struct MacRootView: View {
             storedRow = row?.storageKey ?? "home"
         }
         .sheet(isPresented: $showingAccount) { MacAccountView(showsDone: true) }
+        .sheet(isPresented: $showingPlexSignIn) { MacPlexSignInSheet() }
         .sheet(isPresented: $showingWhatsNew) { MacWhatsNewView(versions: whatsNewVersions, showsContinue: true) }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
         // Large loads (a large channel list or guide); before the playback host, so the player covers it.

@@ -17,6 +17,7 @@ struct IOSRootView: View {
     private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
     @State private var showingNowPlaying = false
     @State private var showingAccount = false
+    @State private var showingPlexSignIn = false
     @State private var showingWhatsNew = false
     @State private var whatsNewVersions: [String] = []
     @ObservedObject private var profiles = PlexUserProfileManager.shared
@@ -124,8 +125,10 @@ struct IOSRootView: View {
         .sheet(isPresented: $showingNowPlaying) { IOSNowPlayingSheet() }
         .musicHost(showingNowPlaying: $showingNowPlaying)
         .environment(\.openAccount) { showingAccount = true }
+        .environment(\.openPlexSignIn) { showingPlexSignIn = true }
         .environment(\.openDownloads, openDownloads)
         .sheet(isPresented: $showingAccount) { IOSAccountView().iosSessionObjects(plex) }
+        .sheet(isPresented: $showingPlexSignIn) { IOSPlexConnectionSheet().iosSessionObjects(plex) }
         .sheet(isPresented: $showingWhatsNew) { IOSWhatsNewSheet(versions: whatsNewVersions) }
         .sheet(isPresented: $choosingProfile) { IOSProfilePickerSheet() }
         // Content is withheld until a profile is entered: ask who is watching,

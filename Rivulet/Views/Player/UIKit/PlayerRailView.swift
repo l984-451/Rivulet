@@ -48,6 +48,10 @@ final class PlayerRailView: UIView {
     let qualityButton = TransportControlButton(
         icon: UIImage(systemName: "dial.medium"), accessibilityLabel: String(localized: "Quality"),
         diameter: Metrics.toolDiameter)
+    /// VOD only: Picture Position, where a letterboxed picture sits.
+    let picturePositionButton = TransportControlButton(
+        icon: UIImage(systemName: "arrow.up.and.down.square"), accessibilityLabel: String(localized: "Picture Position"),
+        diameter: Metrics.toolDiameter)
     /// VOD only, once a relay is configured: the room menu.
     let watchTogetherButton = TransportControlButton(
         icon: UIImage(systemName: "person.2"), accessibilityLabel: String(localized: "Watch Together"),
@@ -101,6 +105,7 @@ final class PlayerRailView: UIView {
     var onUpNext: (() -> Void)?
     var onFilter: (() -> Void)?
     var onQuality: (() -> Void)?
+    var onPicturePosition: (() -> Void)?
     var onWatchTogether: (() -> Void)?
     var onGoLive: (() -> Void)?
     var onRecord: (() -> Void)?
@@ -186,6 +191,7 @@ final class PlayerRailView: UIView {
         upNextButton.onPress = { [weak self] in self?.onUpNext?() }
         filterButton.onPress = { [weak self] in self?.onFilter?() }
         qualityButton.onPress = { [weak self] in self?.onQuality?() }
+        picturePositionButton.onPress = { [weak self] in self?.onPicturePosition?() }
         watchTogetherButton.onPress = { [weak self] in self?.onWatchTogether?() }
         goLiveButton.onPress = { [weak self] in self?.onGoLive?() }
         recordButton.onPress = { [weak self] in self?.onRecord?() }
@@ -215,6 +221,11 @@ final class PlayerRailView: UIView {
     /// Show the stream menu (Live TV only, when the channel has streams to pick).
     func setQualityAvailable(_ available: Bool) {
         qualityButton.isHidden = !available
+    }
+
+    /// Show the Picture Position menu (VOD only; Live TV never does).
+    func setPicturePositionAvailable(_ available: Bool) {
+        picturePositionButton.isHidden = !available
     }
 
     func setWatchTogetherAvailable(_ available: Bool) {

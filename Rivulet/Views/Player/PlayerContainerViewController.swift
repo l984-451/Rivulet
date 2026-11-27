@@ -651,6 +651,28 @@ class PlayerContainerViewController: UIViewController {
             .sink { [weak self] units in self?.captionOverlay?.heightUnits = units }
             .store(in: &cancellables)
 
+        // Picture Position moves the video surface, and the captions with it, in one
+        // animation. Both place against the same PictureLayout.
+        Publishers.CombineLatest4(vm.$picturePosition, vm.$letterbox, vm.$pictureNudge, vm.$videoSize)
+            .combineLatest(vm.$fillsScreen)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak vm] picture, fillsScreen in
+                guard let self, let vm else { return }
+                let (position, letterbox, nudge, videoSize) = picture
+                let overlay = self.captionOverlay
+                overlay?.picturePosition = position
+                overlay?.letterbox = letterbox
+                overlay?.pictureNudge = nudge
+                let shift = PictureLayout.make(container: self.view.bounds.size, videoSize: videoSize,
+                                               fillsScreen: fillsScreen, position: position,
+                                               letterbox: letterbox, nudge: nudge).shift
+                UIView.animate(withDuration: 0.4, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
+                    overlay?.layoutIfNeeded()
+                    vm.videoSurfaceMover.set(shift: shift)
+                }
+            }
+            .store(in: &cancellables)
+
         // ASS/SSA track script for the overlay's libass layer.
         vm.$assTrack
             .receive(on: DispatchQueue.main)
@@ -1302,7 +1324,8 @@ class PlayerContainerViewController: UIViewController {
                                                            dolbyVision: vm.aetherPlayer?.dolbyVisionPlayback,
                                                            enhancementLayer: vm.aetherPlayer?.dolbyVisionEnhancementLayer,
                                                            enhanceDialogue: SystemAudioAdjustment.dialogueSummary,
-                                                           upscale: vm.aetherPlayer?.upscaleSummary),
+                                                           upscale: vm.aetherPlayer?.upscaleSummary,
+                                                           picture: vm.pictureSummary),
                 statsProvider: statsProvider)
             return (details, nil)
 

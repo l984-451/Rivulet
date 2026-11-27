@@ -245,6 +245,7 @@ enum SettingsContent {
         case .profilePickerPicker:    return profilePickerPicker
         case .skipModePicker:         return skipModePicker
         case .creditsPicker:          return creditsPicker
+        case .pictureAdjust:          return pictureAdjust
         case .cinemaTrailersPicker:   return cinemaTrailersPicker
         case .skipIntervalPicker:     return skipIntervalPicker
         case .skipBackIntervalPicker: return skipBackIntervalPicker
@@ -634,6 +635,16 @@ enum SettingsContent {
             .header("Home Theater"),
             toggle("upscaleLowResolution", "Upscale SD and 720p", key: AetherPlayer.upscaleKey, default: false),
             toggle("stereoWithSubwoofer", "Stereo with Subwoofer", key: StereoWithSubwoofer.key, default: false),
+            SettingsRowItem(id: PicturePosition.key, title: "Picture Position", kind: .cycle(
+                value: { PicturePosition.current.title },
+                next: { PicturePosition.current = PicturePosition.current.next })),
+            SettingsRowItem(id: "pictureAdjust", title: "Adjust",
+                            kind: .navigationValue(.pictureAdjust, value: {
+                                PictureNudge.formatted(PictureNudge.steps(for: PicturePosition.current))
+                            }),
+                            isEnabled: { PicturePosition.current != .center }),
+            toggle(PicturePosition.showsInPlayerKey, "Picture Position in Player",
+                   key: PicturePosition.showsInPlayerKey, default: false),
         ] + selfBuiltHomeTheaterRows + [
             .header("Filtering"),
             SettingsRowItem(id: "cat_contentFilter", title: "Content Filtering",
@@ -1492,6 +1503,7 @@ enum SettingsContent {
                         await ImageCacheManager.shared.clearAll()
                         ContinueWatchingCardCompositor.clearDisk()
                         ArtworkTitleCheck.clearDisk()
+                        LetterboxReadingStore.shared.clear()
                         await CacheManager.shared.clearAllCache()
                         await reloadFromServer()
                         measureStorage { (vc as? SettingsPageViewController)?.reloadRows() }
@@ -1791,6 +1803,26 @@ enum SettingsContent {
                 isSelected: { MarkerSkipMode.current(for: marker) == mode },
                 select: { MarkerSkipMode.set(mode, for: marker) }))
         }
+    }
+
+    /// The adjustment of the position in use. The steps are the player's, so a value
+    /// set here reads the same in its Picture Position menu.
+    private static var pictureAdjust: [SettingsRowItem] {
+        let position = PicturePosition.current
+        func step(_ id: String, _ title: String.LocalizationValue, to steps: @escaping (Int) -> Int) -> SettingsRowItem {
+            SettingsRowItem(id: id, title: title, kind: .action(destructive: false, handler: { vc in
+                PictureNudge.setSteps(steps(PictureNudge.steps(for: position)), for: position)
+                // In place: these are pressed over and over, and a reload drops focus.
+                (vc as? SettingsPageViewController)?.refreshVisibleValues()
+            }))
+        }
+        return [
+            SettingsRowItem(id: "pictureAdjustValue", verbatim: position.title,
+                            kind: .info(value: { PictureNudge.formatted(PictureNudge.steps(for: position)) })),
+            step("pictureAdjustUp", "Move Up") { $0 + 1 },
+            step("pictureAdjustDown", "Move Down") { $0 - 1 },
+            step("pictureAdjustReset", "Reset") { _ in 0 },
+        ]
     }
 
     private static var creditsPicker: [SettingsRowItem] {

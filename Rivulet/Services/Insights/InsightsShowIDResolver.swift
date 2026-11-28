@@ -54,7 +54,8 @@ actor InsightsShowIDResolver {
     private func find(external: String, source: String, cacheKey: String, movie: Bool = false) async -> Int? {
         if let cached = cache[cacheKey] { return cached }
         let id = await performFind(external: external, source: source, movie: movie)
-        cache[cacheKey] = id
+        // A cancelled request says nothing about the id.
+        if !Task.isCancelled { cache[cacheKey] = id }
         return id
     }
 

@@ -268,17 +268,37 @@ enum SettingsDescriptorStore {
             icon: "tray.and.arrow.down",
             description: "Seerr's address, such as 192.168.1.10:5055 or https://seerr.example.com."
         ),
+        "seerrSignInPlex": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with the Plex account in use, with nothing to type. Requests follow that user's rights in Seerr and may wait for approval."
+        ),
+        "seerrSignInQuickConnect": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Shows a code to enter in Jellyfin > Settings > Quick Connect on a device that's already signed in. No password to type."
+        ),
+        "seerrSignInJellyfin": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with a Jellyfin or Emby user name and password. The password is sent once and never kept; only the session stays on this Apple TV."
+        ),
+        "seerrSignedIn": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "The Seerr user requests are made as. They follow that user's rights and may wait for approval."
+        ),
+        "seerrSignOut": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the Seerr session on this Apple TV. An API key, if set, is used instead."
+        ),
         "seerrAPIKey": SettingDescriptor(
             icon: "tray.and.arrow.down",
-            description: "Find the API key in Seerr under Settings > General. Requests are made as Seerr's admin and approved automatically. Restricted profiles can't request."
+            description: "Instead of signing in: find the API key in Seerr under Settings > General. Requests are made as Seerr's admin and approved automatically. Restricted profiles can't request."
         ),
         "seerrCheck": SettingDescriptor(
             icon: "tray.and.arrow.down",
-            description: "Checks the address and the API key."
+            description: "Checks the address and the sign-in."
         ),
         "seerrRemove": SettingDescriptor(
             icon: "tray.and.arrow.down",
-            description: "Forgets the address and API key on this Apple TV."
+            description: "Forgets the address, the session and the API key on this Apple TV."
         ),
         "upscaleLowResolution": SettingDescriptor(
             icon: "sparkles.tv",

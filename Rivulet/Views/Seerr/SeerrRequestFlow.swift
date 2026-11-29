@@ -38,7 +38,7 @@ enum SeerrRequestFlow {
     }
 
     /// A menu dismisses itself as its action runs; the next popup waits for it to leave.
-    private static func waitUntilFree(_ presenter: UIViewController) async {
+    static func waitUntilFree(_ presenter: UIViewController) async {
         for _ in 0..<20 where presenter.presentedViewController != nil {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -106,21 +106,36 @@ enum SeerrRequestFlow {
                           animated: false)
     }
 
+    /// A request Seerr holds for approval (a signed-in user without auto-approve) says so.
     private static func send(from presenter: UIViewController,
-                             _ call: @escaping @Sendable (SeerrClient) async throws -> Void,
+                             _ call: @escaping @Sendable (SeerrClient) async throws -> SeerrRequestStatus?,
                              onSuccess: @escaping @MainActor () -> Void) {
         Task {
             guard let client = SeerrClient.configured else { return showError(SeerrError.notConfigured, from: presenter) }
             do {
-                try await call(client)
+                let status = try await call(client)
                 onSuccess()
+                if status == .pending { showPendingApproval(from: presenter) }
             } catch {
                 showError(error, from: presenter)
             }
         }
     }
 
+    private static func showPendingApproval(from presenter: UIViewController) {
+        Task {
+            await waitUntilFree(presenter)
+            guard presenter.presentedViewController == nil else { return }
+            presenter.present(ConfirmationPopupViewController(
+                title: String(localized: "Requested"),
+                message: String(localized: "Your request is waiting for approval in Seerr."),
+                confirmTitle: String(localized: "OK"),
+                cancelTitle: nil, onConfirm: {}), animated: true)
+        }
+    }
+
     static func showError(_ error: Error, from presenter: UIViewController) {
+        SeerrCatalog.note(error)
         SeerrCatalog.log.error("Seerr failed: \(error.localizedDescription, privacy: .public)")
         Task {
             await waitUntilFree(presenter)

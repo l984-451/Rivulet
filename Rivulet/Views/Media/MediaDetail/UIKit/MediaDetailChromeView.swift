@@ -554,7 +554,8 @@ final class MediaDetailChromeView: UIView {
                 return
             }
             // The ratings Worker's scores, only when the server lacks the chosen source (Jellyfin and
-            // Emby name none of their own). Capped like the info popup's read. Empty for episodes.
+            // Emby name none of their own). Capped like the info popup's read. An episode gets its
+            // show's IMDb score, below its own.
             let needsWorker = MediaRating.detailRating(in: fetched.ratings)?.source != MediaRating.detailSource
             async let extraRatings: [MediaRating] = needsWorker
                 ? RatingsClient.shared.ratings(for: fetched, within: 1) : []

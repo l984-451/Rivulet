@@ -568,12 +568,15 @@ final class MediaDetailChromeView: UIView {
             }
             let extra = await extraRatings
             if !extra.isEmpty { fetched.ratings = MediaRating.ordered(fetched.ratings + extra) }
+            let shown = fetched
             await MainActor.run {
                 defer { self.finishLoad(token) }
                 guard self.loadToken == token else { return }
                 self.detail = fetched
                 self.resolvedGenres = genres
                 self.applyDetail(item: item, detail: fetched)
+                // The capped read gave up: the score joins the row when the Worker answers.
+                if needsWorker, extra.isEmpty { self.loadLateRatings(for: shown, item: item, token: token) }
                 // A show's or season's Versions are its Play episode's, loaded with that episode.
                 if item.kind != .show, item.kind != .season { self.loadCopies(of: fetched, token: token) }
             }
@@ -581,6 +584,21 @@ final class MediaDetailChromeView: UIView {
     }
 
     private var resolvedGenres: [String] = []
+
+    /// The Worker's scores after the capped read gave up (a show's TMDB id lookup, a slow Worker):
+    /// merged into the shown detail and the quality row rebuilt, while the page still shows `item`.
+    private func loadLateRatings(for detail: MediaItemDetail, item: MediaItem, token: UInt64) {
+        Task { [weak self] in
+            let extra = await RatingsClient.shared.ratings(for: detail)
+            guard !extra.isEmpty else { return }
+            await MainActor.run {
+                guard let self, self.loadToken == token, var current = self.detail else { return }
+                current.ratings = MediaRating.ordered(current.ratings + extra)
+                self.detail = current
+                self.rebuildQualityRow(item: item, detail: current)
+            }
+        }
+    }
 
     /// Titles the pill ("Play S1, E3") through the same `EpisodePicker.resolvePlayTarget`
     /// Play uses, so it names the episode that plays.
@@ -1072,11 +1090,11 @@ final class MediaDetailChromeView: UIView {
                 Self.makeCaptionLabel(parts.joined(separator: " · "), alpha: Self.qualityRowAlpha))
         }
 
-        // One score, from the source chosen in Appearance, and the Common Sense age; episodes show neither.
-        if item.kind != .episode {
-            Self.scoreAndAgeViews(ratings: detail?.ratings ?? [], age: detail?.contentAdvisory?.ageRating,
-                                  alpha: Self.qualityRowAlpha).forEach(qualityRow.addArrangedSubview)
-        }
+        // One score, from the source chosen in Appearance (an episode's own IMDb score, else its
+        // show's), and the Common Sense age, which an episode does not show.
+        Self.scoreAndAgeViews(ratings: detail?.ratings ?? [],
+                              age: item.kind == .episode ? nil : detail?.contentAdvisory?.ageRating,
+                              alpha: Self.qualityRowAlpha).forEach(qualityRow.addArrangedSubview)
 
         for badge in (detail?.primarySource ?? playTargetSource)?.detailBadges ?? [] {
             qualityRow.addArrangedSubview(Self.makeBadge(badge, alpha: Self.qualityRowAlpha,

@@ -14,6 +14,9 @@ final class GrabReorderController: NSObject {
     private(set) var index = 0
     /// Set by the drop (and a host's grab hold) so the same Select does not also select the item.
     var swallowsNextSelect = false
+    /// The Select that started the move is still held (a repeating IR remote sends a hold as a
+    /// train of presses): its presses must not drop. Set and cleared by the host.
+    var holdsSelect = false
 
     private let axis: Axis
     private let count: () -> Int
@@ -79,7 +82,7 @@ final class GrabReorderController: NSObject {
     }
 
     /// Drops the held item. `swallowingSelect`: a Select press is ending the move, so its
-    /// trailing selection must not also select the item.
+    /// trailing selection must not also select the item (false for Play/Pause).
     func drop(swallowingSelect: Bool = true) {
         guard end() else { return }
         swallowsNextSelect = swallowingSelect
@@ -150,6 +153,7 @@ final class GrabReorderController: NSObject {
     private func end() -> Bool {
         guard isMoving else { return false }
         isMoving = false
+        holdsSelect = false
         stopRepeat()
         gestures.forEach { $0.isEnabled = false }
         return true
@@ -180,7 +184,10 @@ final class GrabReorderController: NSObject {
         repeatTimer = nil
     }
 
-    @objc private func handleDrop() { drop() }
+    @objc private func handleDrop() {
+        guard !holdsSelect else { return }
+        drop()
+    }
 }
 
 extension UIView {

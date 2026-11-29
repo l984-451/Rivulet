@@ -11958,24 +11958,24 @@
         }
       }
     },
-    "Long press to re-arrange items" : {
+    "Long press or Play/Pause to re-arrange items" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lange drücken, um Objekte neu anzuordnen"
+            "value" : "Lange drücken oder Play/Pause, um Objekte neu anzuordnen"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Πατήστε παρατεταμένα για αναδιάταξη στοιχείων"
+            "value" : "Πατήστε παρατεταμένα ή Αναπαραγωγή/Παύση για αναδιάταξη στοιχείων"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Appui long pour réorganiser les éléments"
+            "value" : "Appui long ou Lecture/Pause pour réorganiser les éléments"
           }
         }
       }

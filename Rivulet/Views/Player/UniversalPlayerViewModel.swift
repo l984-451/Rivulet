@@ -1258,12 +1258,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     static let generatedSubtitlesFallbackKey = "generatedSubtitlesFallback"
 
-    /// Settings → Generated Subtitles: subtitles set to Always, no track in that language, English or unlabeled audio.
+    /// Settings → Generated Subtitles: subtitles set to Always, no track that could be in that language, English or unlabeled audio.
     private func fallBackToGeneratedSubtitles() {
         guard SettingsStore.bool(Self.generatedSubtitlesFallbackKey, default: false),
               offersGeneratedSubtitles, currentSubtitleTrackId == nil, !subtitlesPickedOff,
-              case .track(_, false, _, _) = TrackIntentStore.effectiveSubtitleIntent,
-              playingAudioLanguage.map({ TrackLanguage.normalize($0) == "eng" }) ?? true else { return }
+              TrackIntentResolver.allowsGeneratedSubtitles(intent: TrackIntentStore.effectiveSubtitleIntent,
+                                                           tracks: subtitleTracks, audioLanguage: playingAudioLanguage)
+        else { return }
         if case .off = carriedSubtitleSelection { return }
         selectSubtitleTrackWithoutSaving(id: Self.generatedSubtitleId)
     }

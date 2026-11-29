@@ -43,18 +43,45 @@ enum SeerrCatalog {
     }
 
     /// Seerr's results for `query`, minus what is already available. A Seerr that is down or
-    /// misconfigured gives none; the library's own results don't depend on it.
+    /// misconfigured gives none; the library's own results don't depend on it. An expired session
+    /// is noted (`sessionExpired`) so the screen can say to sign in again.
     static func search(_ query: String) async -> [SeerrTitle] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, isAvailable, let client = SeerrClient.configured else { return [] }
         do {
-            return SeerrTitle.requestable(try await client.search(trimmed))
+            let titles = SeerrTitle.requestable(try await client.search(trimmed))
+            sessionExpired = false
+            return titles
         } catch is CancellationError {
             return []
         } catch {
+            note(error)
             log.error("Seerr search failed: \(error.localizedDescription, privacy: .public)")
             return []
         }
+    }
+
+    // MARK: - Session
+
+    /// The saved session was refused; cleared by the next answer or sign-in.
+    static var sessionExpired = false
+    private static var expiryShown = false
+
+    static func note(_ error: Error) {
+        if (error as? SeerrError) == .sessionExpired { sessionExpired = true }
+    }
+
+    /// True once per expiry: the caller shows the "sign in again" notice.
+    static func takeExpiryNotice() -> Bool {
+        guard sessionExpired, !expiryShown else { return false }
+        expiryShown = true
+        return true
+    }
+
+    /// After a new sign-in.
+    static func sessionRenewed() {
+        sessionExpired = false
+        expiryShown = false
     }
 
     /// More Like This for a title not in the library: Seerr's recommendations, else TMDB's.
@@ -93,6 +120,7 @@ enum SeerrCatalog {
         } catch is CancellationError {
             return []
         } catch {
+            note(error)
             log.error("Seerr quality profiles failed: \(error.localizedDescription, privacy: .public)")
             return []
         }

@@ -37,7 +37,20 @@ final class SeerrSearchResults {
 
     /// Pure fetch for `query`; callers replace `titles` via `apply(_:)` once the search token matches.
     func fetch(_ query: String) async -> [SeerrTitle] {
-        await SeerrCatalog.search(query)
+        let found = await SeerrCatalog.search(query)
+        if SeerrCatalog.takeExpiryNotice() { Self.showExpiryNotice() }
+        return found
+    }
+
+    /// Search would otherwise just lose its Request row: say why, once per expiry.
+    private static func showExpiryNotice() {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard var top = window?.rootViewController else { return }
+        while let presented = top.presentedViewController { top = presented }
+        top.present(ConfirmationPopupViewController(
+            title: String(localized: "Sign In to Seerr Again"),
+            message: SeerrError.sessionExpired.localizedDescription,
+            confirmTitle: String(localized: "OK"), cancelTitle: nil, onConfirm: {}), animated: true)
     }
 
     private func applyUpdate(_ update: SeerrCatalog.RequestUpdate) {

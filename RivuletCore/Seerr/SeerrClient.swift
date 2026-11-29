@@ -2,14 +2,22 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 // The Seerr REST API (https://docs.seerr.dev/api/seerr-api/), as far as
-// requesting needs it: search, a show's seasons, and creating a request. Every call carries the
-// admin API key in `X-Api-Key`, so requests are made as the Seerr admin and auto-approve.
+// requesting needs it: search, a show's seasons, creating a request, plus
+// signing in. A call carries either the user's session cookie (signed in with Plex, Jellyfin or Emby:
+// requests follow that user's rights and may wait for approval) or the admin API key in `X-Api-Key`
+// (requests are made as the Seerr admin and auto-approve).
 
 import Foundation
 
 nonisolated enum SeerrError: LocalizedError, Equatable {
     case notConfigured
     case unauthorized
+    /// The signed-in session is no longer accepted: sign in again.
+    case sessionExpired
+    /// This Seerr signs in with Plex or Emby, not Jellyfin Quick Connect.
+    case quickConnectUnavailable
+    /// The sign-in answered without a session cookie.
+    case noSession
     case notSeerr
     case server(status: Int, message: String?)
     case network(String)
@@ -20,6 +28,12 @@ nonisolated enum SeerrError: LocalizedError, Equatable {
             String(localized: "Seerr isn’t set up. Add it in Settings > Servers.")
         case .unauthorized:
             String(localized: "Seerr didn’t accept the API key.")
+        case .sessionExpired:
+            String(localized: "Your Seerr session has expired. Sign in again in Settings > Servers > Seerr.")
+        case .quickConnectUnavailable:
+            String(localized: "This Seerr server doesn’t offer Quick Connect. Sign in with your user name and password instead.")
+        case .noSession:
+            String(localized: "Seerr accepted the sign-in but didn’t start a session.")
         case .notSeerr:
             String(localized: "That address didn’t answer like a Seerr server.")
         case .server(let status, let message):
@@ -28,6 +42,12 @@ nonisolated enum SeerrError: LocalizedError, Equatable {
             message
         }
     }
+}
+
+extension SeerrError {
+    /// Quick Connect failed in a way a password may get past: Seerr refused it (403). Anything else
+    /// (unreachable, not Seerr, a Seerr without Quick Connect) is shown as it is, with no password asked.
+    nonisolated var offersPasswordAfterQuickConnect: Bool { self == .quickConnectUnavailable }
 }
 
 /// What the connection check found.
@@ -93,27 +113,53 @@ actor SeerrCSRFCache {
     }
 }
 
+/// How a call proves who it is.
+nonisolated enum SeerrCredential: Equatable, Sendable {
+    /// The admin API key, sent as `X-Api-Key`.
+    case apiKey(String)
+    /// A signed-in user's session, the `Cookie` header value ("connect.sid=…").
+    case session(cookie: String)
+}
+
+/// A sign-in's result: the session to keep and who it is.
+nonisolated struct SeerrSession: Equatable, Sendable {
+    let cookie: String
+    let user: String
+}
+
+/// A Quick Connect code to enter in Jellyfin, and the secret that follows it.
+nonisolated struct SeerrQuickConnect: Equatable, Sendable {
+    let code: String
+    let secret: String
+}
+
 nonisolated struct SeerrClient: Sendable {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     let base: URL
-    let apiKey: String
+    let credential: SeerrCredential?
     private let csrfCache: SeerrCSRFCache
     private let transport: Transport
+
+    init(base: URL, credential: SeerrCredential?,
+         csrfCache: SeerrCSRFCache = .shared,
+         transport: @escaping Transport = { try await Self.session.data(for: $0) }) {
+        self.base = base
+        self.credential = credential
+        self.csrfCache = csrfCache
+        self.transport = transport
+    }
 
     init(base: URL, apiKey: String,
          csrfCache: SeerrCSRFCache = .shared,
          transport: @escaping Transport = { try await Self.session.data(for: $0) }) {
-        self.base = base
-        self.apiKey = apiKey
-        self.csrfCache = csrfCache
-        self.transport = transport
+        self.init(base: base, credential: .apiKey(apiKey), csrfCache: csrfCache, transport: transport)
     }
 
     /// The client for the saved settings, or nil until Seerr is set up.
     @MainActor static var configured: SeerrClient? {
         guard let creds = SeerrSettings.credentials else { return nil }
-        return SeerrClient(base: creds.base, apiKey: creds.apiKey)
+        return SeerrClient(base: creds.base, credential: creds.credential)
     }
 
     private static let session: URLSession = {
@@ -130,10 +176,7 @@ nonisolated struct SeerrClient: Sendable {
     func check() async throws -> SeerrServerInfo {
         let status: StatusDTO = try await get("status", authenticated: false)
         let me: UserDTO = try await get("auth/me")
-        let candidates = [me.displayName, me.username, me.plexUsername, me.jellyfinUsername, me.email]
-        let name = candidates.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty } ?? "#\(me.id)"
-        return SeerrServerInfo(version: status.version, user: name)
+        return SeerrServerInfo(version: status.version, user: me.name)
     }
 
     /// Movies and shows for `query`, in Seerr's order; people are left out.
@@ -219,13 +262,85 @@ nonisolated struct SeerrClient: Sendable {
             mediaStatus: status, requested: requested)
     }
 
-    /// `quality` nil leaves the server and profile to Seerr's defaults.
-    func requestMovie(_ tmdbID: Int, quality: SeerrQualityOption? = nil) async throws {
-        try await post("request", body: RequestBody(mediaType: "movie", mediaId: tmdbID, seasons: nil, quality: quality))
+    /// `quality` nil leaves the server and profile to Seerr's defaults. The request's state, as Seerr
+    /// set it: Pending when the signed-in user's requests wait for approval.
+    @discardableResult
+    func requestMovie(_ tmdbID: Int, quality: SeerrQualityOption? = nil) async throws -> SeerrRequestStatus? {
+        Self.requestStatus(fromCreated: try await post(
+            "request", body: RequestBody(mediaType: "movie", mediaId: tmdbID, seasons: nil, quality: quality)))
     }
 
-    func requestShow(_ tmdbID: Int, seasons: [Int], quality: SeerrQualityOption? = nil) async throws {
-        try await post("request", body: RequestBody(mediaType: "tv", mediaId: tmdbID, seasons: seasons, quality: quality))
+    @discardableResult
+    func requestShow(_ tmdbID: Int, seasons: [Int], quality: SeerrQualityOption? = nil) async throws -> SeerrRequestStatus? {
+        Self.requestStatus(fromCreated: try await post(
+            "request", body: RequestBody(mediaType: "tv", mediaId: tmdbID, seasons: seasons, quality: quality)))
+    }
+
+    /// The `status` of a request Seerr just created; nil when the answer has none.
+    static func requestStatus(fromCreated data: Data) -> SeerrRequestStatus? {
+        (try? JSONDecoder().decode(CreatedRequestDTO.self, from: data))?.status.flatMap(SeerrRequestStatus.init(rawValue:))
+    }
+
+    // MARK: - Signing in
+
+    /// Signs in with the Plex account's token (Overseerr, Jellyseerr set up for Plex).
+    func signInWithPlex(token: String) async throws -> SeerrSession {
+        try await signIn("auth/plex", body: ["authToken": token])
+    }
+
+    /// Signs in with a Jellyfin or Emby user (Jellyseerr). The password goes in this one request only.
+    func signInWithJellyfin(username: String, password: String) async throws -> SeerrSession {
+        try await signIn("auth/jellyfin", body: ["username": username, "password": password])
+    }
+
+    /// Starts Jellyfin Quick Connect. A Seerr set up for Plex or Emby refuses it.
+    func quickConnectInitiate() async throws -> SeerrQuickConnect {
+        do {
+            return try Self.quickConnect(fromInitiate: try await send(
+                jsonRequest("auth/jellyfin/quickconnect/initiate", body: [String: String](), authenticated: false)))
+        } catch SeerrError.server(status: 403, _) {
+            throw SeerrError.quickConnectUnavailable
+        }
+    }
+
+    /// Whether the code has been entered in Jellyfin yet.
+    func quickConnectCheck(secret: String) async throws -> Bool {
+        try Self.quickConnectAuthenticated(fromCheck: try await data(
+            "auth/jellyfin/quickconnect/check", query: [("secret", secret)], authenticated: false))
+    }
+
+    /// The session, once `quickConnectCheck` has said yes.
+    func quickConnectAuthenticate(secret: String) async throws -> SeerrSession {
+        try await signIn("auth/jellyfin/quickconnect/authenticate", body: ["secret": secret])
+    }
+
+    static func quickConnect(fromInitiate data: Data) throws -> SeerrQuickConnect {
+        let dto = try decode(QuickConnectDTO.self, data)
+        guard !dto.code.isEmpty, !dto.secret.isEmpty else { throw SeerrError.notSeerr }
+        return SeerrQuickConnect(code: dto.code, secret: dto.secret)
+    }
+
+    static func quickConnectAuthenticated(fromCheck data: Data) throws -> Bool {
+        try decode(QuickConnectCheckDTO.self, data).authenticated
+    }
+
+    private func signIn(_ path: String, body: [String: String]) async throws -> SeerrSession {
+        let (data, response) = try await exchange(jsonRequest(path, body: body, authenticated: false))
+        guard let cookie = Self.sessionCookie(from: response) else { throw SeerrError.noSession }
+        let user = (try? JSONDecoder().decode(UserDTO.self, from: data))?.name ?? ""
+        return SeerrSession(cookie: cookie, user: user)
+    }
+
+    /// "connect.sid=…" from the answer's `Set-Cookie`, the only cookie Seerr's session needs.
+    static func sessionCookie(from response: HTTPURLResponse) -> String? {
+        var fields: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            if let key = key as? String, let value = value as? String { fields[key] = value }
+        }
+        let url = response.url ?? URL(string: "http://localhost")!
+        let cookie = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url).first { $0.name == "connect.sid" }
+        guard let cookie, !cookie.value.isEmpty else { return nil }
+        return "\(cookie.name)=\(cookie.value)"
     }
 
     /// The quality profiles a movie (Radarr) or show (Sonarr) can be requested in.
@@ -285,11 +400,24 @@ nonisolated struct SeerrClient: Sendable {
         return URL(string: text) ?? base
     }
 
-    private func request(_ url: URL, method: String, authenticated: Bool = true) -> URLRequest {
+    /// A session goes as its cookie, a key as `X-Api-Key`; never both.
+    func request(_ url: URL, method: String, authenticated: Bool = true) -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if authenticated { request.setValue(apiKey, forHTTPHeaderField: "X-Api-Key") }
+        guard authenticated else { return request }
+        switch credential {
+        case .apiKey(let key): request.setValue(key, forHTTPHeaderField: "X-Api-Key")
+        case .session(let cookie): request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        case nil: break
+        }
+        return request
+    }
+
+    func jsonRequest(_ path: String, body: some Encodable, authenticated: Bool = true) throws -> URLRequest {
+        var request = request(url(path), method: "POST", authenticated: authenticated)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
         return request
     }
 
@@ -311,11 +439,57 @@ nonisolated struct SeerrClient: Sendable {
         }
     }
 
-    private func post(_ path: String, body: some Encodable) async throws {
-        var request = request(url(path), method: "POST")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
-        _ = try await send(request)
+    @discardableResult
+    private func post(_ path: String, body: some Encodable) async throws -> Data {
+        try await send(jsonRequest(path, body: body))
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        try await exchange(request).data
+    }
+
+    /// Seerr answers 403 both to a session it no longer knows and to a user without the right, so a
+    /// 403 on a session asks `auth/me`: refused there too, the session is gone. A call that isn't a GET
+    /// carries Seerr's CSRF cookies and token, merged with the session cookie, and is tried once more
+    /// with fresh ones after a 403.
+    private func exchange(_ request: URLRequest) async throws -> (data: Data, response: HTTPURLResponse) {
+        let sentSession = request.value(forHTTPHeaderField: "Cookie") != nil
+        let method = (request.httpMethod ?? "GET").uppercased()
+        var data: Data
+        var http: HTTPURLResponse
+        if method == "GET" || method == "HEAD" || method == "OPTIONS" {
+            (data, http) = try await raw(request)
+        } else {
+            let tokens = try await csrfTokens(refresh: false)
+            (data, http) = try await raw(tokens.map { $0.apply(to: request) } ?? request)
+            if http.statusCode == 403 {
+                let fresh = try await csrfTokens(refresh: true)
+                if fresh != tokens {
+                    (data, http) = try await raw(fresh.map { $0.apply(to: request) } ?? request)
+                }
+            }
+        }
+        switch http.statusCode {
+        case 200..<300: return (data, http)
+        case 401: throw sentSession ? SeerrError.sessionExpired : SeerrError.unauthorized
+        case 403 where sentSession && request.url?.path.hasSuffix("/auth/me") == false:
+            if let me = try? await raw(self.request(url("auth/me"), method: "GET")),
+               me.1.statusCode == 401 || me.1.statusCode == 403 {
+                throw SeerrError.sessionExpired
+            }
+            throw Self.serverError(http.statusCode, data)
+        case 403 where sentSession:
+            throw SeerrError.sessionExpired
+        default:
+            throw Self.serverError(http.statusCode, data)
+        }
+    }
+
+    private static func serverError(_ status: Int, _ data: Data) -> SeerrError {
+        // Never echo the body itself: only Seerr's own `message`/`error` field, which names
+        // the problem ("Request already exists", a quota) and carries no credentials.
+        let message = (try? JSONDecoder().decode(MessageDTO.self, from: data))?.text
+        return SeerrError.server(status: status, message: message)
     }
 
     private func raw(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -346,34 +520,6 @@ nonisolated struct SeerrClient: Sendable {
         }
         return tokens
     }
-
-    private func send(_ request: URLRequest) async throws -> Data {
-        let method = (request.httpMethod ?? "GET").uppercased()
-        let data: Data
-        let http: HTTPURLResponse
-        if method == "GET" || method == "HEAD" || method == "OPTIONS" {
-            (data, http) = try await raw(request)
-        } else {
-            let tokens = try await csrfTokens(refresh: false)
-            var result = try await raw(tokens.map { $0.apply(to: request) } ?? request)
-            if result.1.statusCode == 403 {
-                let fresh = try await csrfTokens(refresh: true)
-                if fresh != tokens {
-                    result = try await raw(fresh.map { $0.apply(to: request) } ?? request)
-                }
-            }
-            (data, http) = result
-        }
-        switch http.statusCode {
-        case 200..<300: return data
-        case 401: throw SeerrError.unauthorized
-        default:
-            // Never echo the body itself: only Seerr's own `message`/`error` field, which names
-            // the problem ("Request already exists", a quota) and carries no credentials.
-            let message = (try? JSONDecoder().decode(MessageDTO.self, from: data))?.text
-            throw SeerrError.server(status: http.statusCode, message: message)
-        }
-    }
 }
 
 // MARK: - Wire types
@@ -387,7 +533,22 @@ nonisolated private struct UserDTO: Decodable {
     let plexUsername: String?
     let jellyfinUsername: String?
     let email: String?
+
+    var name: String {
+        [displayName, username, plexUsername, jellyfinUsername, email]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "#\(id)"
+    }
 }
+
+nonisolated private struct CreatedRequestDTO: Decodable { let status: Int? }
+
+nonisolated private struct QuickConnectDTO: Decodable {
+    let code: String
+    let secret: String
+}
+
+nonisolated private struct QuickConnectCheckDTO: Decodable { let authenticated: Bool }
 
 nonisolated private struct MessageDTO: Decodable {
     let message: String?
@@ -497,4 +658,25 @@ nonisolated private struct TvDetailsDTO: Decodable {
     }
     let seasons: [SeasonDTO]?
     let mediaInfo: MediaInfoDTO?
+}
+
+// MARK: - Quick Connect
+
+extension SeerrClient {
+    /// Asks `check` every `interval` until the code is entered, then trades the secret for a session.
+    /// Nil when `limit` passes first; cancelling the task stops it.
+    func waitForQuickConnect(secret: String, interval: Duration = .seconds(3), limit: Duration = .seconds(300),
+                             sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) })
+        async throws -> SeerrSession? {
+        var waited: Duration = .zero
+        while waited < limit {
+            try Task.checkCancellation()
+            if try await quickConnectCheck(secret: secret) {
+                return try await quickConnectAuthenticate(secret: secret)
+            }
+            try await sleep(interval)
+            waited += interval
+        }
+        return nil
+    }
 }

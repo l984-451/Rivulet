@@ -9478,18 +9478,18 @@
         }
       }
     },
-    "Fills in missing intro, recap and credits markers from introdb.app." : {
+    "Fills in missing intro, recap and credits markers from introdb.app and TheIntroDB." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ergänzt fehlende Intro-, Rückblick- und Abspannmarker über introdb.app."
+            "value" : "Ergänzt fehlende Intro-, Rückblick- und Abspannmarker über introdb.app und TheIntroDB."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Complète les marqueurs d’intro, de récap et de générique manquants depuis introdb.app."
+            "value" : "Complète les marqueurs d’intro, de récap et de générique manquants depuis introdb.app et TheIntroDB."
           }
         }
       }

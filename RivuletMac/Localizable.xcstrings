@@ -6755,24 +6755,24 @@
         }
       }
     },
-    "Fills in intro and credits markers that Plex is missing, from introdb.app. Only the show’s IMDb ID and episode number are sent." : {
+    "Fills in intro and credits markers that Plex is missing, from introdb.app and TheIntroDB. Only the show’s IMDb ID and episode number are sent." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ergänzt Intro- und Abspannmarker, die in Plex fehlen, über introdb.app. Gesendet werden nur die IMDb-ID der Serie und die Folgennummer."
+            "value" : "Ergänzt Intro- und Abspannmarker, die in Plex fehlen, über introdb.app und TheIntroDB. Gesendet werden nur die IMDb-ID der Serie und die Folgennummer."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Συμπληρώνει δείκτες εισαγωγής και τίτλων τέλους που λείπουν από το Plex μέσω introdb.app. Αποστέλλονται μόνο το IMDb ID της σειράς και ο αριθμός επεισοδίου."
+            "value" : "Συμπληρώνει δείκτες εισαγωγής και τίτλων τέλους που λείπουν από το Plex μέσω introdb.app και TheIntroDB. Αποστέλλονται μόνο το IMDb ID της σειράς και ο αριθμός επεισοδίου."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Complète les repères d’intro et de générique manquants dans Plex, depuis introdb.app. Seuls l’identifiant IMDb de la série et le numéro d’épisode sont envoyés."
+            "value" : "Complète les repères d’intro et de générique manquants dans Plex, depuis introdb.app et TheIntroDB. Seuls l’identifiant IMDb de la série et le numéro d’épisode sont envoyés."
           }
         }
       }

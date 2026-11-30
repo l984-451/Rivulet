@@ -23,6 +23,10 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
     /// Answers `albums(in:sort:filter:page:)`; nil serves an empty list.
     var albumsHandler: (@Sendable (MusicSort, MusicFilter, Page) throws -> PagedResult<MusicAlbum>)?
 
+    /// Replace the empty `resolveStream` and `progressReporter` answers.
+    var streamHandler: (@Sendable (MediaItemRef) async -> StreamInfo)?
+    var reporterHandler: (@Sendable (MediaItemRef) -> (any Rivulet.ProgressReporter)?)?
+
     private static let noArtwork = MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil)
 
     func musicLibraries() async throws -> [MediaLibrary] { [] }
@@ -64,12 +68,15 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
     func lyrics(for trackRef: MediaItemRef) async throws -> [MusicLyricLine]? { lyricLines }
     func recentlyPlayed(limit: Int) async throws -> [MusicItem] { [] }
     func resolveStream(for trackRef: MediaItemRef) async throws -> StreamInfo {
-        StreamInfo(source: MediaSource(id: "", container: nil, duration: 0, bitrate: nil, fileSize: nil,
+        if let streamHandler { return await streamHandler(trackRef) }
+        return StreamInfo(source: MediaSource(id: "", container: nil, duration: 0, bitrate: nil, fileSize: nil,
                                        fileName: nil, videoResolution: nil, videoTracks: [], audioTracks: [],
                                        subtitleTracks: [], streamKind: .directPlay, streamURL: nil),
                    playSessionID: nil, trackInfoAvailable: false)
     }
-    func progressReporter(for trackRef: MediaItemRef, stream: StreamInfo) -> (any Rivulet.ProgressReporter)? { nil }
+    func progressReporter(for trackRef: MediaItemRef, stream: StreamInfo) -> (any Rivulet.ProgressReporter)? {
+        reporterHandler?(trackRef)
+    }
     func setRating(_ rating: Double?, for ref: MediaItemRef) async throws {}
     func setFavorite(_ favorite: Bool, for ref: MediaItemRef) async throws {
         try? await Task.sleep(for: favoriteDelay)

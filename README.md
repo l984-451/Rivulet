@@ -15,6 +15,10 @@ A native Apple TV app for Plex, Jellyfin, Emby, and Live TV.
 <a href="https://testflight.apple.com/join/TcCsF5As">
   <img src="https://img.shields.io/badge/Join_the-TestFlight_Beta-0D96F6?style=for-the-badge&logo=apple&logoColor=white" alt="Join the TestFlight Beta">
 </a>
+&nbsp;
+<a href="https://discord.gg/kqS3xkp3RS">
+  <img src="https://img.shields.io/badge/Join_us_on-Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join us on Discord">
+</a>
 
 <sub>The public TestFlight link is capped at 2,200 testers. The App Store release will be updated more frequently going forward.</sub>
 

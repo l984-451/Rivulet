@@ -87,6 +87,16 @@
         }
       }
     },
+    "Albums" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alben"
+          }
+        }
+      }
+    },
     "Buffering" : {
       "localizations" : {
         "de" : {
@@ -193,6 +203,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Folge %lld"
+          }
+        }
+      }
+    },
+    "Favorite Albums" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lieblingsalben"
           }
         }
       }
@@ -365,6 +385,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Carte"
+          }
+        }
+      }
+    },
+    "No favorites match this filter." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Favoriten entsprechen diesem Filter."
           }
         }
       }
@@ -1132,6 +1162,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Watch Together wurde beendet"
+          }
+        }
+      }
+    },
+    "Watched Only" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur gesehene"
           }
         }
       }

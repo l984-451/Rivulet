@@ -4871,6 +4871,16 @@
         }
       }
     },
+    "Favorite Albums" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lieblingsalben"
+          }
+        }
+      }
+    },
     "FEL Curves" : {
       "localizations" : {
         "de" : {
@@ -5164,6 +5174,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Season %1$lld, Episode %2$lld · %3$@"
+          }
+        }
+      }
+    },
+    "Select to show or hide your favorite albums on Home. Once they are shown, hold Select to move them up or down." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drücke die Auswahltaste, um deine Lieblingsalben auf der Startseite ein- oder auszublenden. Werden sie angezeigt, halte die Taste gedrückt, um sie zu verschieben."
           }
         }
       }
@@ -15979,6 +15999,16 @@
     },
     "Watch Live" : {
 
+    },
+    "Watched Only" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur gesehene"
+          }
+        }
+      }
     },
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",

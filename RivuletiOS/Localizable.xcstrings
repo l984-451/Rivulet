@@ -37,6 +37,16 @@
         }
       }
     },
+    "Albums" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alben"
+          }
+        }
+      }
+    },
     "Aspect Ratio" : {
       "localizations" : {
         "de" : {
@@ -71,6 +81,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zwei Ebenen"
+          }
+        }
+      }
+    },
+    "Favorite Albums" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lieblingsalben"
           }
         }
       }
@@ -129,6 +149,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Carte"
+          }
+        }
+      }
+    },
+    "No favorites match this filter." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Favoriten entsprechen diesem Filter."
           }
         }
       }
@@ -739,6 +769,16 @@
     },
     "Watch Live" : {
 
+    },
+    "Watched Only" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur gesehene"
+          }
+        }
+      }
     },
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",

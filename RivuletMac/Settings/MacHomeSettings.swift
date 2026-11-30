@@ -120,9 +120,18 @@ struct MacLibrarySettingsView: View {
     @ObservedObject private var music = MusicLibraries.shared
     @AppStorage(MacSettingsKeys.showPlaylists) private var showPlaylists = true
     @AppStorage(MacSettingsKeys.showFavorites) private var showFavorites = false
+    /// Default Sort (#736). Never chosen, it reads as this app's own default, Title A-Z.
+    @AppStorage(LibraryDefaultSort.key) private var defaultSort = LibrarySortOption.titleAsc.rawValue
 
     var body: some View {
         Form {
+            Section {
+                Picker("Default Sort", selection: $defaultSort) {
+                    ForEach(LibraryDefaultSort.choices, id: \.self) { Text($0.displayName).tag($0.rawValue) }
+                }
+            } footer: {
+                Text("The order a library opens in until you sort it yourself. A library that can't sort this way keeps Title A-Z.")
+            }
             Section {
                 Toggle("Playlists", isOn: $showPlaylists)
             } footer: {

@@ -513,7 +513,9 @@ final class PlexHomeViewController: UIViewController {
         self.providerLibrary = providerLibrary
         // Library mode restores the persisted per-library sort; Home never reads gridSort.
         if case .library(let key, _) = mode {
-            self.gridSort = LibrarySettingsManager.shared.getSortOption(for: key)
+            self.gridSort = LibrarySettingsManager.shared.savedSortOption(for: key)
+                ?? LibraryDefaultSort.initial(offered: Self.sortOptions(providerLibrary: providerLibrary, plexKey: key),
+                                              fallback: .addedAtDesc)
             var filter = Self.sessionFilters[key] ?? .none
             filter.unwatchedOnly = LibrarySettingsManager.shared.unwatchedOnly(key)
             self.libraryFilter = filter
@@ -1876,6 +1878,14 @@ final class PlexHomeViewController: UIViewController {
         return ShufflePlayback.library(for: .library(key: key))
     }
 
+    /// A library's sorts: its server's for a provider library, else the Plex section type's.
+    private static func sortOptions(providerLibrary: MediaLibrary?, plexKey: String) -> [LibrarySortOption] {
+        providerLibrary.map { library in
+            MediaProviderRegistry.shared.provider(for: library.providerID)?.sortOptions(for: library.kind)
+                ?? LibrarySortOption.expressible(for: library.kind)
+        } ?? LibrarySortOption.options(for: PlexDataStore.shared.libraries.first(where: { $0.key == plexKey })?.type)
+    }
+
     /// The sort menu: this library's options, the active one checked.
     private func sortMenu() -> UIMenu {
         let options = favoritesPage ? FavoritesPage.sortOptions : providerLibrary.map { library in
@@ -1903,6 +1913,21 @@ final class PlexHomeViewController: UIViewController {
         guard case .library(let key, _) = mode, option != gridSort else { return }
         gridSort = option
         LibrarySettingsManager.shared.setSortOption(option, for: key)
+        reloadGridForSort()
+    }
+
+    /// A library never sorted by hand follows Default Sort (#736) when it changes, also while this
+    /// page is kept in memory between visits.
+    private func followDefaultSortIfUnsorted() {
+        guard case .library(let key, _) = mode, LibrarySettingsManager.shared.savedSortOption(for: key) == nil else { return }
+        let sort = LibraryDefaultSort.initial(offered: Self.sortOptions(providerLibrary: providerLibrary, plexKey: key),
+                                              fallback: .addedAtDesc)
+        guard sort != gridSort else { return }
+        gridSort = sort
+        reloadGridForSort()
+    }
+
+    private func reloadGridForSort() {
         resetGrid()
         // Read only by a provider library: its empty state waits on page 0.
         pageZero = .loading
@@ -3897,6 +3922,7 @@ final class PlexHomeViewController: UIViewController {
                 }
                 self.updateContentTopInset()
                 self.reprojectIfHomeLibrariesChanged()
+                self.followDefaultSortIfUnsorted()
                 self.selectHeroItemsIfNeeded()
                 if case .home = self.mode {
                     if Self.heroSourcesSignature != self.lastHeroSources {

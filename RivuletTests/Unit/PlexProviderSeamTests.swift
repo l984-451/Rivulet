@@ -211,6 +211,16 @@ final class PlexProviderSeamTests: XCTestCase {
         XCTAssertEqual(network.libraryCalls.first?.collections, true)
     }
 
+    /// Highest Rated read `rating`, which an IMDb-agent library leaves empty (the score is `audienceRating`).
+    func test_highestRated_sortsOnAudienceRatingThenTitle() async throws {
+        let network = StubNetwork()
+        let library = MediaLibrary(id: "7", providerID: "plex:test", title: "Movies", kind: .movies)
+        _ = try await provider(network).items(in: library, sort: .ratingDesc, page: Page(offset: 0, limit: 50))
+        XCTAssertEqual(network.libraryCalls.first?.sort, "audienceRating:desc,titleSort")
+        XCTAssertEqual(LibrarySortOption.ratingDesc.apiParameter, network.libraryCalls.first?.sort)
+        XCTAssertEqual(LibrarySortOption.ratingDesc.rawValue, "rating:desc", "the persisted key does not change")
+    }
+
     func test_libraryItemsURL_putsStartWithSizeAndTheFilter() throws {
         let url = try XCTUnwrap(PlexNetworkManager.libraryItemsURL(
             serverURL: "http://plex.test", sectionId: "7", start: 50, size: 25, sort: "addedAt:desc",

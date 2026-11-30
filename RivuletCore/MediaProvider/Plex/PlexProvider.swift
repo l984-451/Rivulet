@@ -851,7 +851,7 @@ final class PlexProvider: MediaProvider, @unchecked Sendable {
         case .addedAtAsc: return "addedAt:asc"
         case .releaseDateAsc: return "originallyAvailableAt:asc"
         case .lastContentAddedDesc: return "episode.addedAt:desc"
-        case .ratingDesc: return "rating:desc"
+        case .ratingDesc: return LibrarySortOption.ratingDesc.apiParameter
         }
     }
 }

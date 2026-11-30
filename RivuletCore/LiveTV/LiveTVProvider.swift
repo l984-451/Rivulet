@@ -377,9 +377,15 @@ protocol LiveTVProvider: Sendable {
     /// id. Used to fill in channel artwork when the playlist (M3U) didn't supply
     /// a `tvg-logo`. Defaults to empty for sources without XMLTV channel icons.
     func channelLogosFromEPG() async -> [String: URL]
+
+    /// Forgets how recently the guide was fetched, so the next `fetchEPG` asks the server.
+    func discardGuideCache() async
 }
 
 extension LiveTVProvider {
+    /// Default: nothing cached.
+    func discardGuideCache() async {}
+
     /// Default: no XMLTV channel logos available.
     func channelLogosFromEPG() async -> [String: URL] { [:] }
 

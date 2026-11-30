@@ -1612,7 +1612,7 @@ enum SettingsContent {
         rows.append(refreshRow(id: "refreshGuide", title: String(localized: "Refresh Guide"),
                                running: String(localized: "Refreshing Guide…"),
                                sourceID: source.id) {
-            await LiveTVDataStore.shared.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours)
+            await LiveTVDataStore.shared.refreshGuide(sourceID: source.id)
         })
         let refreshing = refreshingSourceID == source.id
         rows.append(SettingsRowItem(id: "refreshChannels", title: refreshing ? "Refreshing Channels…" : "Refresh Channels",

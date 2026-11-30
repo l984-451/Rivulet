@@ -62,10 +62,12 @@ final class LoadingPillView: UIView {
         if let text {
             label.text = text
             accessibilityLabel = text
-            guard isHidden else { return }
-            isHidden = false
-            spinner.startAnimating()
-            UIView.animate(withDuration: 0.3) { self.alpha = 1 }
+            if isHidden {
+                isHidden = false
+                spinner.startAnimating()
+            }
+            // Also brings the pill back when a load starts during a fade-out.
+            if alpha < 1 { UIView.animate(withDuration: 0.3) { self.alpha = 1 } }
         } else {
             guard !isHidden else { return }
             UIView.animate(withDuration: 0.3, animations: { self.alpha = 0 }, completion: { _ in

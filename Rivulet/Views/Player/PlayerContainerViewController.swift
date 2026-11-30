@@ -1323,14 +1323,11 @@ class PlayerContainerViewController: UIViewController {
             // Live stats exist only on the aether route (an AetherPlayer is present).
             let statsProvider: (() -> AetherAdvancedStats?)? =
                 vm.aetherPlayer != nil ? { [weak vm] in vm?.aetherPlayer?.advancedStats() } : nil
+            var host = vm.aetherPlayer?.detailsHost ?? PlaybackDetails.Host()
+            host.enhanceDialogue = SystemAudioAdjustment.dialogueSummary
+            host.picture = vm.pictureSummary
             let details = PlayerDetailsPaneView(
-                media: PlayerDetailsPaneView.mediaSections(metadata: vm.metadata, modes: vm.streamingModeInfo,
-                                                           dolbyVision: vm.aetherPlayer?.dolbyVisionPlayback,
-                                                           enhancementLayer: vm.aetherPlayer?.dolbyVisionEnhancementLayer,
-                                                           profile7Mode: vm.aetherPlayer?.dolbyVisionProfile7Mode,
-                                                           enhanceDialogue: SystemAudioAdjustment.dialogueSummary,
-                                                           upscale: vm.aetherPlayer?.upscaleSummary,
-                                                           picture: vm.pictureSummary),
+                media: PlaybackDetails.mediaSections(metadata: vm.metadata, modes: vm.streamingModeInfo, host: host),
                 statsProvider: statsProvider)
             return (details, nil)
 

@@ -29,6 +29,7 @@ struct MacPlayerView: View {
     @State private var subtitleSearch: SubtitleSearchModel?
     @State private var showsPlaylist = false
     @State private var showsWatchTogether = false
+    @State private var showsDetails = false
     /// A passing note: Watch Together's, or the session's own.
     @State private var notice: PlaybackNotice?
     @ObservedObject private var room = WatchTogetherSession.shared
@@ -335,6 +336,10 @@ struct MacPlayerView: View {
                         }
                     }
             }
+            iconButton("Details", systemImage: "info.circle") { showsDetails.toggle() }
+                .popover(isPresented: $showsDetails, arrowEdge: .top) {
+                    MacPlayerDetailsPane { PlaybackDetails.sections(for: session.request, host: player.detailsHost, stats: player.advancedStats()) }
+                }
             iconButton("Watch Together", systemImage: room.code == nil ? "person.2" : "person.2.fill") {
                 showsWatchTogether.toggle()
             }
@@ -508,7 +513,7 @@ struct MacPlayerView: View {
     /// the controls keep them up. The cursor goes with them until it moves.
     private func scheduleHide() {
         hideTask?.cancel()
-        guard chromeVisible, isPlaying, failure == nil, !overControls, !showsChapters, !showsPlaylist, subtitleSearch == nil else { return }
+        guard chromeVisible, isPlaying, failure == nil, !overControls, !showsChapters, !showsPlaylist, !showsDetails, subtitleSearch == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, scrubValue == nil else { return }

@@ -4855,6 +4855,16 @@
         }
       }
     },
+    "Dual Layer (FEL)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwei Ebenen (FEL)"
+          }
+        }
+      }
+    },
     "Episode %lld · %@" : {
       "localizations" : {
         "de" : {

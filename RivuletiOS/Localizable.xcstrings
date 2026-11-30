@@ -65,6 +65,36 @@
     "Discover" : {
 
     },
+    "Dual Layer" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwei Ebenen"
+          }
+        }
+      }
+    },
+    "FEL Curves" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FEL-Kurven"
+          }
+        }
+      }
+    },
+    "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FEL-Kurven fügt Profil 7 die Helligkeit der Erweiterungsebene hinzu, Standard spielt es als Profil 8.1 ab, und HDR10 spielt jeden Dolby-Vision-Titel als HDR10 ab."
+          }
+        }
+      }
+    },
     "Leave a Tip" : {
       "localizations" : {
         "de" : {
@@ -264,6 +294,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Photos"
+          }
+        }
+      }
+    },
+    "Standard" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard"
           }
         }
       }

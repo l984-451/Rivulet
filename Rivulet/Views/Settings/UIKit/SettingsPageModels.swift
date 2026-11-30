@@ -253,6 +253,7 @@ enum SettingsContent {
         case .skipIntervalPicker:     return skipIntervalPicker
         case .skipBackIntervalPicker: return skipBackIntervalPicker
         case .heightSpeakersPicker:   return heightSpeakersPicker
+        case .dolbyVisionPicker:      return dolbyVisionPicker
         case .subtitleModePicker:     return subtitleModePicker
         case .autoplayLimitPicker:    return autoplayLimitPicker
         case .homeQualityPicker:      return qualityPicker(home: true)
@@ -405,6 +406,14 @@ enum SettingsContent {
             SettingsRowItem(id: "alim_\(opt.rawValue)", verbatim: opt.description, kind: .option(
                 isSelected: { AutoplayLimit.current == opt },
                 select: { SettingsStore.setInt(AutoplayLimit.storageKey, opt.rawValue) }))
+        }
+    }
+
+    private static var dolbyVisionPicker: [SettingsRowItem] {
+        DolbyVisionProfile7Mode.choices(dualLayerBuilt: AetherPlayer.buildsFEL).map { mode in
+            SettingsRowItem(id: "dv7_\(mode.rawValue)", verbatim: mode.title, kind: .option(
+                isSelected: { DolbyVisionProfile7Mode.current() == mode },
+                select: { SettingsStore.setString(DolbyVisionProfile7Mode.key, mode.rawValue) }))
         }
     }
 
@@ -636,6 +645,7 @@ enum SettingsContent {
             SettingsRowItem(id: "cinemaTrailers", title: "Trailers Before Movies",
                             kind: .navigationValue(.cinemaTrailersPicker, value: { cinemaTrailersTitle(CinemaExtras.count) })),
             .header("Home Theater"),
+        ] + dolbyVisionRows + [
             toggle("upscaleLowResolution", "Upscale SD and 720p", key: AetherPlayer.upscaleKey, default: false),
             toggle("stereoWithSubwoofer", "Stereo with Subwoofer", key: StereoWithSubwoofer.key, default: false),
         ] + selfBuiltHomeTheaterRows + [
@@ -647,12 +657,16 @@ enum SettingsContent {
         ]
     }
 
+    /// Only where the TV takes Dolby Vision (#811).
+    private static var dolbyVisionRows: [SettingsRowItem] {
+        guard AetherPlayer.displaySupportsDolbyVision else { return [] }
+        return [SettingsRowItem(id: "dolbyVision", title: "Dolby Vision",
+                                kind: .navigationValue(.dolbyVisionPicker, value: { DolbyVisionProfile7Mode.current().title }))]
+    }
+
     /// Rows for the self-built options (#609, Scripts/enthusiast-build.py); none in the App Store build.
     private static var selfBuiltHomeTheaterRows: [SettingsRowItem] {
         var rows: [SettingsRowItem] = []
-        if AetherPlayer.buildsFEL {
-            rows.append(toggle("dolbyVisionFEL", "Dolby Vision FEL", key: AetherPlayer.dolbyVisionFELKey, default: true))
-        }
         if AetherPlayer.buildsHeightAudio {
             rows.append(SettingsRowItem(id: "heightSpeakers", title: "Height Speakers",
                                         kind: .navigationValue(.heightSpeakersPicker, value: { heightSpeakers.isEmpty ? String(localized: "Off") : heightSpeakers })))

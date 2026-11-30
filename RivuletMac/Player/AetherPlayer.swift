@@ -431,6 +431,10 @@ final class AetherPlayer: ObservableObject {
     /// Same key as the tvOS Upscale SD and 720p setting; absent = off.
     static let upscaleKey = "upscaleLowResolution"
 
+    /// The engine cannot observe Dolby Vision on a Mac (it leaves it unclaimed), so the Dolby Vision
+    /// setting always shows.
+    static let displaySupportsDolbyVision = true
+
     /// Stereo with Subwoofer (#614): a stereo fold that keeps the LFE.
     static func audioShaping() -> AudioShaping {
         StereoWithSubwoofer.isOn() ? AudioShaping(maxChannels: 2, lfeMixDB: StereoWithSubwoofer.lfeMixDB) : AudioShaping()
@@ -627,6 +631,10 @@ final class AetherPlayer: ObservableObject {
         options.retainsSessionCacheAfterStop = true
         // Engine takes it only for SDR below the screen's size and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)
+        // Settings > Playback > Dolby Vision (#811).
+        let dv = DolbyVisionProfile7Mode.current().hostValues(dualLayerBuilt: false)
+        options.foldsDolbyVisionFEL = dv.foldsCurves
+        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnly : .automatic
 
         do {
             // Opens on the host's audio pick. Switching once the engine lists its tracks rebuilds

@@ -1327,6 +1327,7 @@ class PlayerContainerViewController: UIViewController {
                 media: PlayerDetailsPaneView.mediaSections(metadata: vm.metadata, modes: vm.streamingModeInfo,
                                                            dolbyVision: vm.aetherPlayer?.dolbyVisionPlayback,
                                                            enhancementLayer: vm.aetherPlayer?.dolbyVisionEnhancementLayer,
+                                                           profile7Mode: vm.aetherPlayer?.dolbyVisionProfile7Mode,
                                                            enhanceDialogue: SystemAudioAdjustment.dialogueSummary,
                                                            upscale: vm.aetherPlayer?.upscaleSummary,
                                                            picture: vm.pictureSummary),

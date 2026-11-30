@@ -996,6 +996,7 @@ final class PlayerDetailsPaneView: UIView {
     static func mediaSections(metadata: PlexMetadata, modes: StreamingModeInfo,
                               dolbyVision: DolbyVisionPlayback? = nil,
                               enhancementLayer: DolbyVisionLayerType? = nil,
+                              profile7Mode: DolbyVisionProfile7Mode? = nil,
                               enhanceDialogue: String? = nil,
                               upscale: String? = nil,
                               picture: String? = nil) -> [Section] {
@@ -1014,6 +1015,7 @@ final class PlayerDetailsPaneView: UIView {
                 video.append(Row(label: "Dolby Vision", value: profile))
                 if let enhancementLayer { video.append(Row(label: String(localized: "Enhancement Layer"), value: enhancementLayer.title)) }
                 if let dolbyVision { video.append(Row(label: String(localized: "Playing As"), value: dolbyVision.title)) }
+                if let profile7Mode { video.append(Row(label: String(localized: "Profile 7 Mode"), value: profile7Mode.title)) }
             } else if stream.isHDR {
                 video.append(Row(label: "HDR", value: "HDR10"))
             }

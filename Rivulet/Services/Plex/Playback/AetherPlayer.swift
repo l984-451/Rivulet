@@ -809,8 +809,10 @@ final class AetherPlayer: PlayerProtocol {
                             onSoftwareRoute: isOnSoftwareRoute,
                             presentsDolbyVision: engine.videoFormat == .dolbyVision,
                             presentsHDR: engine.videoFormat != .sdr,
-                            panelSupportsDolbyVision: AetherEngine.displayCapabilities.supportsDolbyVision)
+                            panelSupportsDolbyVision: Self.displaySupportsDolbyVision)
     }
+    /// The Dolby Vision setting in use, for a Profile 7 source; nil for any other.
+    var dolbyVisionProfile7Mode: DolbyVisionProfile7Mode? { engine.sourceDVProfile == 7 ? appliedDolbyVisionMode : nil }
     /// FEL or MEL for the current Profile 7 load, probed after it starts; nil otherwise.
     private(set) var dolbyVisionEnhancementLayer: DolbyVisionLayerType?
     private var enhancementLayerURL: URL?
@@ -1058,8 +1060,11 @@ final class AetherPlayer: PlayerProtocol {
         StereoWithSubwoofer.isOn() ? AudioShaping(maxChannels: 2, lfeMixDB: StereoWithSubwoofer.lfeMixDB) : AudioShaping()
     }
 
-    /// Profile 7 FEL composition; absent = on.
-    static let dolbyVisionFELKey = "dolbyVisionFEL"
+    /// Whether the TV takes Dolby Vision; the Dolby Vision setting shows only then.
+    static var displaySupportsDolbyVision: Bool { AetherEngine.displayCapabilities.supportsDolbyVision }
+
+    /// The Dolby Vision Profile 7 mode the current load applied; nil before the first load.
+    private(set) var appliedDolbyVisionMode: DolbyVisionProfile7Mode?
 
     /// Engine traits only a self-built app carries (#609, Scripts/enthusiast-build.py).
     static let buildsFEL = AetherEngine.OptionalComponent.dualLayerDolbyVision.isBuiltIn
@@ -1221,10 +1226,14 @@ final class AetherPlayer: PlayerProtocol {
            let layout = SpatialSpeakerLayout(rawValue: UserDefaults.standard.string(forKey: Self.heightSpeakersKey) ?? "") {
             options.objectAudioRendering = .render(layout)
         }
-        // Profile 7 FEL composes both layers (#345). The engine doesn't check the panel,
-        // so keep the native route where the TV can't show Dolby Vision.
-        let felOn = UserDefaults.standard.object(forKey: Self.dolbyVisionFELKey) as? Bool ?? true
-        options.preferDualLayerDolbyVision = Self.buildsFEL && felOn && AetherEngine.displayCapabilities.supportsDolbyVision
+        // Settings > Playback > Dolby Vision (#811). The engine doesn't check the panel for the
+        // dual-layer route, so keep the native route where the TV can't show Dolby Vision.
+        let dvMode = DolbyVisionProfile7Mode.current()
+        let dv = dvMode.hostValues(dualLayerBuilt: Self.buildsFEL)
+        appliedDolbyVisionMode = dvMode
+        options.foldsDolbyVisionFEL = dv.foldsCurves
+        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnly : .automatic
+        options.preferDualLayerDolbyVision = dv.dualLayer && Self.displaySupportsDolbyVision
         // The engine takes it only for SDR below 1080p and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)
         options.audioDelaySeconds = AudioSync.seconds()

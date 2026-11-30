@@ -4845,6 +4845,16 @@
         }
       }
     },
+    "Dual Layer" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwei Ebenen"
+          }
+        }
+      }
+    },
     "Episode %lld · %@" : {
       "localizations" : {
         "de" : {
@@ -4857,6 +4867,26 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Episode %1$lld · %2$@"
+          }
+        }
+      }
+    },
+    "FEL Curves" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FEL-Kurven"
+          }
+        }
+      }
+    },
+    "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FEL-Kurven fügt Profil 7 die Helligkeit der Erweiterungsebene hinzu, Standard spielt es als Profil 8.1 ab, und HDR10 spielt jeden Dolby-Vision-Titel als HDR10 ab."
           }
         }
       }
@@ -5007,6 +5037,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Spielt Surround-Ton als Stereo ab und mischt den Subwoofer-Kanal in links und rechts, für 2.1-Lautsprecher an einem Stereoanschluss."
+          }
+        }
+      }
+    },
+    "Profile 7 Mode" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil-7-Modus"
           }
         }
       }
@@ -5168,6 +5208,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Conversion par le serveur"
+          }
+        }
+      }
+    },
+    "Standard" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard"
           }
         }
       }

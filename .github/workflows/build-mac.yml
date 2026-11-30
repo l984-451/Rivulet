@@ -5,22 +5,10 @@ name: Mac Build
 #
 # Build-check only. macOS runners are free on public repos.
 
+# Manual only: the xcode-27 hosted runner is often not acquired in time, which
+# failed runs with no build at all. Shared-code changes are built locally before merge.
 on:
-  pull_request:
-    paths:
-      - 'RivuletCore/**'
-      - 'RivuletMac/**'
-      - 'Rivulet.xcodeproj/**'
-      - 'codemagic.yaml'
-      - '.github/workflows/build-mac.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'RivuletCore/**'
-      - 'RivuletMac/**'
-      - 'Rivulet.xcodeproj/**'
-      - 'codemagic.yaml'
-      - '.github/workflows/build-mac.yml'
+  workflow_dispatch:
 
 concurrency:
   group: build-mac-${{ github.ref }}

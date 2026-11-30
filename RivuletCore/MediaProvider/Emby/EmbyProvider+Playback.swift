@@ -29,7 +29,8 @@ extension EmbyProvider {
         guard let seriesID = episode.seriesId, let season = episode.parentIndexNumber, let number = episode.indexNumber,
               let series: EmbyItem = try? await client.get("\(itemsPath)/\(seriesID.value)"),
               let imdb = ProviderIntroDB.imdbID(in: series.providerIds) else { return nil }
-        return ProviderIntroDB.EpisodeKey(seriesIMDbID: imdb, season: season, episode: number)
+        return ProviderIntroDB.EpisodeKey(seriesIMDbID: imdb, season: season, episode: number,
+                                          duration: EmbyTicks.seconds(episode.runTimeTicks))
     }
 
     // MARK: - Streams

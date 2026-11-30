@@ -11,6 +11,8 @@ nonisolated enum ProviderIntroDB {
         let seriesIMDbID: String
         let season: Int
         let episode: Int
+        /// Seconds; ends a credits marker that runs to the end of the episode.
+        var duration: TimeInterval? = nil
     }
 
     private static let backfilled: Set<PlaybackMarker.Kind> = [.intro, .recap, .credits]
@@ -21,13 +23,13 @@ nonisolated enum ProviderIntroDB {
         _ markers: [PlaybackMarker],
         enabled: Bool = UserDefaults.standard.bool(forKey: "useIntroDB"),
         episode: () async -> EpisodeKey?,
-        lookup: @Sendable (String, Int, Int) async -> [PlexMarker] = {
-            await IntroDBClient().markers(imdbID: $0, season: $1, episode: $2)
+        lookup: @Sendable (EpisodeKey) async -> [PlexMarker] = {
+            await IntroDBClient().markers(imdbID: $0.seriesIMDbID, season: $0.season, episode: $0.episode, duration: $0.duration)
         }
     ) async -> [PlaybackMarker] {
         let present = Set(markers.map(\.kind))
         guard enabled, !backfilled.isSubset(of: present), let key = await episode() else { return markers }
-        let found = PlexPlaybackMarkers.playbackMarkers(await lookup(key.seriesIMDbID, key.season, key.episode))
+        let found = PlexPlaybackMarkers.playbackMarkers(await lookup(key))
         return markers + found.filter { backfilled.contains($0.kind) && !present.contains($0.kind) }
     }
 

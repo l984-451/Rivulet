@@ -18,15 +18,24 @@ final class ProviderIntroDBTests: XCTestCase {
 
     func test_fillsEveryMissingKind() async {
         let found = community
-        let markers = await ProviderIntroDB.filling([], enabled: true, episode: { self.key }, lookup: { _, _, _ in found })
+        let markers = await ProviderIntroDB.filling([], enabled: true, episode: { self.key }, lookup: { _ in found })
         XCTAssertEqual(Set(markers.map(\.kind)), [.recap, .intro, .credits])
         XCTAssertEqual(markers.first { $0.kind == .credits }?.start, 2543)
+    }
+
+    /// The episode's runtime reaches the lookup, which needs it for credits that run to the end.
+    func test_lookupGetsTheEpisodeDuration() async {
+        let timed = ProviderIntroDB.EpisodeKey(seriesIMDbID: "tt0000001", season: 2, episode: 5, duration: 2700)
+        let markers = await ProviderIntroDB.filling([], enabled: true, episode: { timed }, lookup: { key in
+            key.duration == 2700 ? [PlexMarker(id: -1, type: "credits", startTimeOffset: 2_600_000, endTimeOffset: 2_700_000)] : []
+        })
+        XCTAssertEqual(markers.map(\.kind), [.credits])
     }
 
     func test_serverMarkersWin() async {
         let found = community
         let server = [PlaybackMarker(kind: .credits, start: 2500, end: 2589)]
-        let markers = await ProviderIntroDB.filling(server, enabled: true, episode: { self.key }, lookup: { _, _, _ in found })
+        let markers = await ProviderIntroDB.filling(server, enabled: true, episode: { self.key }, lookup: { _ in found })
         XCTAssertEqual(markers.filter { $0.kind == .credits }, server)
         XCTAssertEqual(markers.count, 3)
     }
@@ -34,7 +43,7 @@ final class ProviderIntroDBTests: XCTestCase {
     func test_offAsksNothing() async {
         var asked = false
         let markers = await ProviderIntroDB.filling([], enabled: false, episode: { asked = true; return self.key },
-                                                    lookup: { _, _, _ in [] })
+                                                    lookup: { _ in [] })
         XCTAssertTrue(markers.isEmpty)
         XCTAssertFalse(asked)
     }
@@ -44,13 +53,13 @@ final class ProviderIntroDBTests: XCTestCase {
         let server = [PlaybackMarker(kind: .intro, start: 1, end: 2), PlaybackMarker(kind: .recap, start: 0, end: 1),
                       PlaybackMarker(kind: .credits, start: 9, end: 10)]
         let markers = await ProviderIntroDB.filling(server, enabled: true, episode: { asked = true; return self.key },
-                                                    lookup: { _, _, _ in [] })
+                                                    lookup: { _ in [] })
         XCTAssertEqual(markers, server)
         XCTAssertFalse(asked)
     }
 
     func test_noEpisodeKeyLeavesMarkers() async {
-        let markers = await ProviderIntroDB.filling([], enabled: true, episode: { nil }, lookup: { _, _, _ in XCTFail(); return [] })
+        let markers = await ProviderIntroDB.filling([], enabled: true, episode: { nil }, lookup: { _ in XCTFail(); return [] })
         XCTAssertTrue(markers.isEmpty)
     }
 

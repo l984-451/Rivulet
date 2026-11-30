@@ -647,7 +647,8 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
               let seriesID = episode.seriesId, let season = episode.parentIndexNumber, let number = episode.indexNumber,
               let series: JFItem = try? await client.get("Items/\(seriesID)"),
               let imdb = ProviderIntroDB.imdbID(in: series.providerIds) else { return nil }
-        return ProviderIntroDB.EpisodeKey(seriesIMDbID: imdb, season: season, episode: number)
+        return ProviderIntroDB.EpisodeKey(seriesIMDbID: imdb, season: season, episode: number,
+                                          duration: JellyfinTicks.seconds(episode.runTimeTicks))
     }
 
     /// Trickplay sheets at the width nearest the 320 pt scrub still; nil when the version has none.

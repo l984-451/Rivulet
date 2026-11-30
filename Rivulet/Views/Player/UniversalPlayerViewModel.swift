@@ -90,14 +90,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     @Published var controlsFocusActive = false
     /// The scrub bar itself holds focus (a subset of `controlsFocusActive`).
     var scrubberOwnsFocus = false
-    @Published var isScrubbing = false
-
-    /// True while iPod-style circular clickpad rotation is actively
-    /// driving the scrub (see `handleWheelScrub(by:)`). Distinct from
-    /// `isScrubbing`, which also covers swipe/click-step scrubbing — this
-    /// flag is only for the wheel-specific ring indicator in
-    /// `PlayerProgressBarView`. Cleared 0.8s after the last rotation tick,
-    /// or immediately on `commitScrub()` / `cancelScrub()`.
+    // The scrub model lives in `scrub`; these mirror it for the chrome's observers.
+    @Published private(set) var isScrubbing = false
+    /// The clickpad ring is driving the scrub (the ring indicator in `PlayerProgressBarView`).
     @Published private(set) var wheelScrubbing = false
 
     /// The tiers of the pause screen (`PauseScreenView`), by time paused:
@@ -233,7 +228,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// marker (Menu press): keeps the manual pill up without restarting the
     /// countdown. Reset when the active marker clears or the user seeks back.
     private var userDeclinedAutoSkip = false
-    @Published var scrubTime: TimeInterval = 0
+    @Published private(set) var scrubTime: TimeInterval = 0
 
     // MARK: - Post-Video State
     @Published var postVideoState: PostVideoState = .hidden
@@ -243,6 +238,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// it runs once per episode even though currentAVPlayer re-emits on every
     /// Aether internal AVPlayer swap. Reset on episode change in playNextEpisode().
     private var nextEpisodeResolvedEarly = false
+    /// A lookup for this item found no next episode. Cleared on item change.
+    @Published private(set) var nextEpisodeMissing = false
     /// Guards the Up Next panel list load so it runs once per item off the
     /// first `.playing` transition. Reset on item change alongside
     /// `nextEpisodeResolvedEarly`.
@@ -287,7 +284,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var episodesInARow = 1
     @Published var scrubThumbnail: UIImage?
     @Published private(set) var scrubSpeed: Int = 0  // -8...8 shuttle level (0 = not shuttling); see ShuttleGrammar
-    private var scrubStartTime: Date?  // When scrubbing started (for YouTube-style acceleration)
+    private let scrub = PlayerScrubSession()
     @Published private(set) var audioTracks: [MediaTrack] = []
     @Published private(set) var subtitleTracks: [MediaTrack] = []
     @Published private(set) var currentAudioTrackId: Int?
@@ -495,7 +492,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var controlsTimer: Timer?
     /// AVKit hides its controls 8s after the last press or focus move.
     private let controlsHideDelay: TimeInterval = 8
-    private var scrubTimer: Timer?
     /// Holds the rail at a seek's target until the picture lands there. Fed by
     /// Aether's `seekEvents`; inert on the hls route, whose AVPlayer seek
     /// completion already means landed.
@@ -506,8 +502,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Bumped by every seek, so only the newest relative seek clears the
     /// in-flight target (two targets can be EQUAL when both clamp to an end).
     private var seekGeneration = 0
-    private var wheelScrubbingTimer: Timer?
-    private let wheelScrubbingIdleDelay: TimeInterval = 0.8
     private var appBecameActiveObserver: Any?
     private var appBackgroundObserver: Any?
     private var appResignActiveObserver: Any?
@@ -516,7 +510,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// has to be stored to be removable.
     private var itemDidPlayToEndObserver: Any?
     private var pausedDueToAppInactive: Bool = false
-    private let scrubUpdateInterval: TimeInterval = 0.1  // 100ms updates for smooth scrubbing
     private var seekIndicatorTimer: Timer?
     private var pausedPosterTimers: [Timer] = []
     private static let pauseScreenSchedule: [(delay: TimeInterval, tier: PausePresentation)] =
@@ -606,6 +599,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Plex transcode session ID, extracted from HLS stream URL for cleanup on stop
     private var plexSessionId: String?
     private var transcodeStartWatch: Task<Void, Never>?
+    /// The master playlist the last HLS preflight found ready, for the panel mode (#677).
+    private var preflightMaster: String?
     /// The current AVPlayer item has played since it loaded.
     private var avItemHasPlayed = false
     /// The Plex stream whose transcode subtitle feeds the caption overlay (hls route).
@@ -834,9 +829,22 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         DiagLog.notice(.playback, "Selected: DV=\(hasDolbyVision) profile=\(dvProfile ?? -1) container=\(container) airPlay=\(isAirPlayRoute)")
 
+        bindScrubSession()
         setupPlayer()
 
         addPlaybackSelectionBreadcrumb(reason: "init")
+    }
+
+    private func bindScrubSession() {
+        scrub.range = { [weak self] in 0...max(0, self?.duration ?? 0) }
+        scrub.position = { [weak self] in self?.currentTime ?? 0 }
+        scrub.holdsWheel = { RemoteInputHandler.isRingJogging }
+        scrub.onBegan = { [weak self] in self?.controlsTimer?.invalidate() }
+        scrub.onScrubTimeChanged = { [weak self] in self?.loadThumbnail(for: $0) }
+        scrub.$isScrubbing.assign(to: &$isScrubbing)
+        scrub.$scrubTime.assign(to: &$scrubTime)
+        scrub.$scrubSpeed.assign(to: &$scrubSpeed)
+        scrub.$wheelScrubbing.assign(to: &$wheelScrubbing)
     }
 
     /// Play any `MediaProvider` item. The chrome reads a display-only
@@ -1409,6 +1417,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if metadata.Media == nil || metadata.Media?.isEmpty == true {
             await fetchFullMetadataIfNeeded()
         }
+        await checkVersionFilesIfNeeded()
 
         await decideStreamPlan()
 
@@ -2325,6 +2334,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
 
             await chapterImages.value
+            await prepareDisplay()
             guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { throw CancellationError() }
             try loadAVPlayer(url: hlsURL, headers: streamHeaders, initialTime: startTime)
 
@@ -3324,6 +3334,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         let stops = stopCount, generation = itemGeneration
         try Task.checkCancellation()
         await loadChapterThumbnailsForHLS()
+        await prepareDisplay()
         guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { throw CancellationError() }
         try loadAVPlayer(url: hls.url, headers: hls.headers, initialTime: resumeTime)
         if resumeTime > 0 {
@@ -3333,11 +3344,23 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         stallTracker.noteSeekOrLoad(at: Date())
     }
 
+    /// A bare AVPlayer never asks for the panel's mode, and on 4K SDR with Match Dynamic Range it then
+    /// plays an HDR stream as an empty track (#677). The playlist's own mode goes first, then the switch settles.
+    /// Read from the playlist: on a PMS HEVC encode without CODECS the asset's own criteria did not switch the panel.
+    private func prepareDisplay() async {
+        guard let master = preflightMaster else { return }
+        DisplayCriteriaManager.shared.configure(forMasterPlaylist: master)
+        await DisplayCriteriaManager.shared.waitForDisplaySwitchIfNeeded()
+    }
+
     /// Callers move to HLS, whose track ids are Plex stream ids, so the engine-indexed lists go too.
+    /// The TV's mode is kept: `prepareDisplay` sets the transcode's own next. Released here, the TV was
+    /// still leaving HDR when the HDR transcode loaded, and AVPlayer dropped every variant (-12642).
+    /// `DisplayCriteriaManager.reset()` returns the TV to default when playback ends.
     private func releaseAetherPlayer() {
         guard let ap = aetherPlayer else { return }
         aetherCancellables.removeAll()
-        ap.stop()
+        ap.stop(resetDisplayCriteria: false)
         aetherPlayer = nil
         aetherSubtitleModel.update(cues: [])
         assTrack = nil
@@ -3926,10 +3949,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 request.addValue(value, forHTTPHeaderField: key)
             }
 
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
-                  let http = response as? HTTPURLResponse else {
-                return
-            }
+            guard let (data, http) = try? await StreamBodyProbe.sample(request) else { return }
 
             self.directPlayProbeStatus = http.statusCode
             let classification = StreamBodyClassifier.classify(data)
@@ -3974,6 +3994,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         await prepareHLSRelay(for: url)
         let url = avPlayerURL(url)
         serverRefusal = nil
+        preflightMaster = nil
         if let decision = await PlexNetworkManager.shared.startTranscodeDecision(hlsURL: url, headers: headers) {
             diagnostics.step("transcode_decision", detail: decision.verdict)
             if let refusal = decision.refusal {
@@ -4012,6 +4033,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                             if hasHeader && hasVariants {
                                 // This is a master playlist - follow a variant to check for segments
                                 if let variantReady = await checkVariantPlaylist(masterContent: content, baseURL: url, headers: headers), variantReady {
+                                    preflightMaster = content
                                     diagnostics.recordPreflightAttempt(attempt, outcome: "ready (variant has segments)")
                                     return true
                                 } else {
@@ -4200,9 +4222,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         stopOutgoingTranscode()
 
         controlsTimer?.invalidate()
-        wheelScrubbingTimer?.invalidate()
-        wheelScrubbingTimer = nil
-        wheelScrubbing = false
+        scrub.stopWheel()
         // The pause screen comes down through its one path (`pausePresentation`
         // back to `.frame`), so the container restores the picture and stops the
         // screen's timers however the player is left.
@@ -4629,186 +4649,55 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// - Parameter forward: true for forward, false for backward
     func scrubInDirection(forward: Bool) {
         hidePausedPoster()
-
-        let speedBefore = scrubSpeed
-        let newSpeed = ShuttleGrammar.step(current: isScrubbing ? scrubSpeed : 0, clickForward: forward)
-        if newSpeed == 0 {
-            cancelScrub()
-            return
-        }
-
-        if !isScrubbing {
-            // Start scrubbing
-            isScrubbing = true
-            scrubTime = currentTime
-            controlsTimer?.invalidate()
-            loadThumbnail(for: scrubTime)
-        }
-        // Restart the shuttle timer on any 0 -> nonzero transition, not just
-        // fresh-entry. A wheel tick mid-shuttle can zero scrubSpeed and stop
-        // the timer while leaving isScrubbing true; without this, a later
-        // hold re-enters shuttle with a live badge but a frozen playhead.
-        // startScrubTimer() invalidates before rescheduling, so calling it
-        // when already running is safe.
-        if speedBefore == 0 && newSpeed != 0 {
-            startScrubTimer()
-        }
-        scrubSpeed = newSpeed
-
-        // Immediate jump on each press
-        let jumpAmount: TimeInterval = forward ? 10 : -10
-        scrubTime = max(0, min(duration, scrubTime + jumpAmount))
-        loadThumbnail(for: scrubTime)
+        if !scrub.shuttle(forward: forward) { cancelScrub() }
     }
 
     func startScrubbing() {
-        isScrubbing = true
-        scrubTime = currentTime
-        scrubSpeed = 0
-        controlsTimer?.invalidate()
-        loadThumbnail(for: scrubTime)
+        scrub.start()
     }
 
     /// Start swipe-based scrubbing (proportional, no speed acceleration)
     func startSwipeScrubbing() {
         hidePausedPoster()
-        isScrubbing = true
-        scrubTime = currentTime
-        scrubSpeed = 0  // No direction-based speed for swipe scrubbing
-        scrubStartTime = nil  // No time-based acceleration for swipe
-        controlsTimer?.invalidate()
-        loadThumbnail(for: scrubTime)
+        scrub.start()
     }
 
     /// Update scrub position by a relative amount (for swipe gestures)
     /// - Parameter seconds: Amount to seek (positive = forward, negative = backward)
     func updateSwipeScrubPosition(by seconds: TimeInterval) {
-        if !isScrubbing {
-            startSwipeScrubbing()
-        }
-        scrubTime = max(0, min(duration, scrubTime + seconds))
-        loadThumbnail(for: scrubTime)
+        if !scrub.isScrubbing { hidePausedPoster() }
+        scrub.swipe(by: seconds)
     }
 
     /// Clickpad-ring rotation scrub; `seekDelta` is already converted from the rotation.
     func handleWheelScrub(by seekDelta: TimeInterval) {
-        if !isScrubbing {
-            hidePausedPoster()
-            isScrubbing = true
-            scrubTime = currentTime
-            scrubSpeed = 0
-            scrubStartTime = nil  // No time-based acceleration for wheel
-            controlsTimer?.invalidate()
-        } else if scrubSpeed != 0 {
-            // A wheel tick arrived mid-shuttle. Cancel the timer-driven shuttle
-            // and hand control to the wheel delta alone, same as
-            // startSwipeScrubbing neutralizes speed for passive scrub.
-            stopScrubTimer()
-            scrubSpeed = 0
-            scrubStartTime = nil
-        }
-
-        scrubTime = max(0, min(duration, scrubTime + seekDelta))
-        loadThumbnail(for: scrubTime)
-
-        wheelScrubbing = true
-        startWheelScrubbingIdleTimer()
-    }
-
-    /// Resets the 0.8s idle timer that clears `wheelScrubbing` after
-    /// rotation ticks stop arriving. A single Timer is reused (reset on
-    /// each call) rather than accumulating one per rotation event.
-    private func startWheelScrubbingIdleTimer() {
-        wheelScrubbingTimer?.invalidate()
-        wheelScrubbingTimer = Timer.scheduledTimer(withTimeInterval: wheelScrubbingIdleDelay, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                // A finger resting on the ring keeps it up, as AVKit's does.
-                if RemoteInputHandler.isRingJogging { self?.startWheelScrubbingIdleTimer(); return }
-                self?.wheelScrubbing = false
-            }
-        }
-    }
-
-    private func stopWheelScrubbingTimer() {
-        wheelScrubbingTimer?.invalidate()
-        wheelScrubbingTimer = nil
-        wheelScrubbing = false
+        if !scrub.isScrubbing { hidePausedPoster() }
+        scrub.wheel(by: seekDelta)
     }
 
     func updateScrubPosition(_ time: TimeInterval) {
-        scrubTime = max(0, min(duration, time))
-        loadThumbnail(for: scrubTime)
+        scrub.jump(to: time)
     }
 
     func scrubRelative(by seconds: TimeInterval) {
-        if !isScrubbing {
-            startScrubbing()
-        }
-        scrubTime = max(0, min(duration, scrubTime + seconds))
-        loadThumbnail(for: scrubTime)
+        scrub.step(by: seconds)
     }
 
     func commitScrub() async {
-        stopScrubTimer()
-        stopWheelScrubbingTimer()
-        if isScrubbing {
+        if let target = scrub.commitTarget() {
             endReplayWindow(reason: "scrub")
-            await seek(to: scrubTime)
-            isScrubbing = false
-            scrubSpeed = 0
-            scrubStartTime = nil
+            await seek(to: target)
+            scrub.finish()
             scrubThumbnail = nil
             cancelEngineThumbnail()
         }
     }
 
     func cancelScrub() {
-        stopScrubTimer()
-        stopWheelScrubbingTimer()
-        isScrubbing = false
-        scrubSpeed = 0
-        scrubStartTime = nil
-        scrubTime = currentTime
+        scrub.cancel()
         scrubThumbnail = nil
         cancelEngineThumbnail()
         startControlsHideTimer()
-    }
-
-    private func startScrubTimer() {
-        scrubTimer?.invalidate()
-        scrubTimer = Timer.scheduledTimer(withTimeInterval: scrubUpdateInterval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                self?.updateScrubFromTimer()
-            }
-        }
-    }
-
-    private func stopScrubTimer() {
-        scrubTimer?.invalidate()
-        scrubTimer = nil
-    }
-
-    private func updateScrubFromTimer() {
-        guard isScrubbing, scrubSpeed != 0 else { return }
-
-        let direction: TimeInterval = scrubSpeed > 0 ? 1 : -1
-        // ShuttleGrammar.rate(forLevel:) is content-seconds per REAL-second;
-        // scale by the timer's actual firing interval to get the per-tick advance.
-        let secondsPerSecond = ShuttleGrammar.rate(forLevel: scrubSpeed)
-        let secondsPerTick = secondsPerSecond * scrubUpdateInterval
-
-        let newTime = scrubTime + (secondsPerTick * direction)
-        scrubTime = max(0, min(duration, newTime))
-
-        // Stop at boundaries
-        if scrubTime <= 0 || scrubTime >= duration {
-            scrubSpeed = 0
-            scrubStartTime = nil
-            stopScrubTimer()
-        }
-
-        loadThumbnail(for: scrubTime)
     }
 
     static func scrubThumbnailSource(hasServerThumbnails: Bool) -> ScrubThumbnailSource {
@@ -4900,8 +4789,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         let forward = scrubSpeed >= 0
         guard let target = ChapterNavigator.snapTarget(
             from: scrubTime, chapterStarts: chapterStartTimes, forward: forward) else { return }
-        scrubTime = min(max(0, target), duration)
-        loadThumbnail(for: scrubTime)
+        scrub.jump(to: target)
     }
 
     /// Preload thumbnails when playback starts
@@ -5988,11 +5876,15 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         guard !nextEpisodeResolvedEarly else { return }
         nextEpisodeResolvedEarly = true
 
+        let generation = itemGeneration
         if metadata.parentRatingKey == nil || metadata.index == nil {
             await fetchFullMetadataIfNeeded()
         }
         let next = await fetchNextEpisode()
-        guard let next else { return }
+        guard let next else {
+            if generation == itemGeneration { nextEpisodeMissing = true }
+            return
+        }
         nextEpisode = next
         Task { await preloadNextEpisode() }
         Task { await loadUpNextEpisodes() }
@@ -6089,6 +5981,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         // No next episode: Skip PostVideo - just let the video play through
         guard nextEpisode != nil else {
+            nextEpisodeMissing = true
             postVideoState = .hidden
             return
         }
@@ -6101,11 +5994,23 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // episode is prepared now, so a failure shows before the countdown fires.
         Task {
             if case .provider = source, let next = nextEpisode {
-                await preparedNextProviderPlayback(for: next)
+                if let prepared = await preparedNextProviderPlayback(for: next) {
+                    Self.prewarmProviderStream(prepared.stream)
+                }
             } else {
                 await preloadNextEpisode()
             }
         }
+    }
+
+    /// Hub metadata lists every version but not `checkFiles`, so a version whose file is gone
+    /// looks playable and can be picked (#645). Re-picks from full metadata when it matters.
+    private func checkVersionFilesIfNeeded() async {
+        guard case .plex = source, let ratingKey = metadata.ratingKey,
+              let media = metadata.Media, media.count > 1,
+              !media.contains(where: { $0.Part?.contains { $0.exists != nil } == true }),
+              let full = try? await plexMetadataFetch(serverURL, authToken, ratingKey) else { return }
+        applyVersion(baseVersionChoice, to: full.Media)
     }
 
     /// Fetch full metadata if parent keys or Media info are missing (e.g., from Continue Watching)
@@ -6666,9 +6571,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// Preload the next episode's stream URL and metadata for instant playback
     private func preloadNextEpisode() async {
-        // Plex only: a provider episode is prepared from its provider at the
-        // swap (`playNextEpisode`), never from a Plex URL built here.
-        // ponytail: no provider preload; add one if the swap's start is slow.
+        // Plex only: a provider episode is prepared at the credits
+        // (`preparedNextProviderPlayback`) and warmed by `prewarmProviderStream`.
         guard case .plex = source else { return }
         guard let next = nextEpisode, let ratingKey = next.ratingKey else { return }
 
@@ -6711,6 +6615,16 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 }
             }
         }
+    }
+
+    /// Warms the opening bytes of a prepared Jellyfin or Emby episode, as `preloadNextEpisode`
+    /// does for Plex, so the swap's `load()` reads them from memory. Only a stream that goes to
+    /// Aether, with the route's own URL and headers: they are the prewarm's adoption key, and a
+    /// transcode would never read the bytes.
+    static func prewarmProviderStream(_ stream: StreamInfo) {
+        guard case .aether(let url, let headers)? = initialRoutes(for: stream)?.primary else { return }
+        let httpHeaders = headers ?? [:]
+        Task(priority: .utility) { await AetherPlayer.prewarm(url: url, headers: httpHeaders) }
     }
 
     /// Clear preloaded data
@@ -6806,10 +6720,46 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         await playNextEpisode(queueIndex: index)
     }
 
+    /// Whether something may follow this item: a playlist's next entry, or for an episode the
+    /// next one, assumed until a lookup finds none. Not every route resolves it early (the `hls`
+    /// route never does), so waiting for the resolve would leave Siri's "next episode" off.
+    var hasNextItem: Bool {
+        if let playQueue { return playQueue.next != nil }
+        if nextEpisode != nil { return true }
+        return metadata.type == "episode" && !isPlayingCinemaExtra && !nextEpisodeMissing
+    }
+
+    /// Siri's "next episode" (the system's next-track command), from anywhere in the episode:
+    /// plays what Up Next would, resolving it first when that hasn't happened yet. Before the
+    /// credits the episode it leaves stays resumable, as a playlist pick does.
+    func skipToNextItem() async {
+        guard !isSwappingItem else { return }
+        if let playQueue {
+            // By position: a pick that failed can leave `nextEpisode` on another entry.
+            guard let entry = playQueue.next else { return }
+            nextEpisode = ProviderPlaybackMetadata.listing(item: entry.item)
+        } else if nextEpisode == nil {
+            guard metadata.type == "episode", !isPlayingCinemaExtra else { return }
+            let generation = itemGeneration
+            if metadata.parentRatingKey == nil || metadata.index == nil {
+                await fetchFullMetadataIfNeeded()
+            }
+            let next = await fetchNextEpisode()
+            guard generation == itemGeneration, !isSwappingItem else { return }
+            guard let next else {
+                nextEpisodeMissing = true
+                return
+            }
+            nextEpisode = next
+        }
+        await playNextEpisode(skipped: true)
+    }
+
     /// Play the next episode. `autoplayed` is the countdown running out; any
     /// other start comes from the remote and begins a new run.
-    /// `queueIndex` is a playlist jump; nil moves a playlist on by one.
-    func playNextEpisode(autoplayed: Bool = false, queueIndex: Int? = nil) async {
+    /// `queueIndex` is a playlist jump; nil moves a playlist on by one. `skipped` is Siri's
+    /// "next episode": like a jump, it leaves an item it didn't reach the end of resumable.
+    func playNextEpisode(autoplayed: Bool = false, queueIndex: Int? = nil, skipped: Bool = false) async {
         guard let next = nextEpisode else { return }
         if WatchTogetherCoordinator.shared.blocksLocalAdvance(self) {
             showCompatibilityNotice(PlaybackNotice(title: String(localized: "Only the host can change what's playing."), symbol: "person.2.fill"))
@@ -6854,8 +6804,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         longStallTask?.cancel()
         longStallTask = nil
 
-        // A playlist pick before the credits leaves the item resumable: stopped at the playhead, not watched.
-        let reachedEnd = queueIndex == nil || hasTriggeredPostVideo || postVideoState != .hidden
+        // A playlist pick or a skip before the credits leaves the item resumable: stopped at the playhead, not watched.
+        let reachedEnd = (queueIndex == nil && !skipped) || hasTriggeredPostVideo || postVideoState != .hidden
         if case .provider = source {
             await stopProviderReporter(at: currentTime)
             guard stops == stopCount else { return }
@@ -6983,6 +6933,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         // New episode: allow the early next-episode resolve to run again.
         nextEpisodeResolvedEarly = false
+        nextEpisodeMissing = false
         upNextEpisodesLoaded = false
 
         // Ensure next episode has required metadata for subsequent next-up detection
@@ -7409,8 +7360,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
 
         controlsTimer?.invalidate()
-        scrubTimer?.invalidate()
-        wheelScrubbingTimer?.invalidate()
         countdownTimer?.invalidate()
         seekIndicatorTimer?.invalidate()
         skipCountdownTimer?.invalidate()

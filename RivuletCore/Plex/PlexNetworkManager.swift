@@ -641,7 +641,12 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             ]
             guard let url = components.url else { throw PlexAPIError.invalidURL }
             let container: PlexMediaContainerWrapper = try await request(url, headers: plexHeaders(authToken: authToken))
-            items += container.MediaContainer.Metadata ?? []
+            // The section is named only on the container (PMS 1.43), so the hidden-library filter saw none.
+            items += (container.MediaContainer.Metadata ?? []).map { item in
+                var item = item
+                if item.librarySectionID == nil, item.librarySectionKey == nil { item.librarySectionID = Int(sectionId) }
+                return item
+            }
         }
         return items
     }
@@ -1242,9 +1247,10 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             (data, response) = try await session.data(for: reportRequest)
         }
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            throw PlexAPIError.invalidResponse
+        guard let httpResponse = response as? HTTPURLResponse else { throw PlexAPIError.invalidResponse }
+        // The status decides whether the offline queue keeps an entry.
+        guard (200...299).contains(httpResponse.statusCode) else {
+            throw PlexAPIError.httpError(statusCode: httpResponse.statusCode, data: data)
         }
         return Self.timelineTermination(in: data)
     }
@@ -2298,6 +2304,8 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             URLQueryItem(name: "X-Plex-Client-Profile-Name", value: "Generic"),
             URLQueryItem(name: "X-Plex-Client-Profile-Extra", value: [
                 "add-direct-play-profile(type=videoProfile&protocol=http&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
+                // Plex's online trailers are `protocol="mp4"`; without this the server refuses them (#783).
+                "add-direct-play-profile(type=videoProfile&protocol=mp4&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
                 "add-direct-play-profile(type=subtitleProfile&container=*&subtitleCodec=*)",
                 "add-settings(DirectPlayStreamSelection=true)"
             ].joined(separator: "+")),
@@ -2531,6 +2539,9 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         }
         nonisolated struct LineupChannel: Codable {
             let id: String?
+            /// The grid's `channelIdentifier`, which the tune and the guide use. Usually `id`;
+            /// an XMLTV lineup can differ (#771).
+            let gridKey: String?
             let title: String?
             let callSign: String?
             let vcn: String?
@@ -2579,7 +2590,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             return lineupChannels.map { channel in
                 GridMedia(
                     channelCallSign: channel.callSign,
-                    channelIdentifier: channel.id,
+                    channelIdentifier: channel.gridKey ?? channel.id,
                     channelThumb: channel.thumb,
                     // The grid's channelTitle is "<number> <name>". Same form
                     // here, so displayName strips the same thing from either.

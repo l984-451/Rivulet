@@ -3089,18 +3089,17 @@ final class PlexHomeViewController: UIViewController {
         // is measured from the panel edge). Insets stay zero — the overlay
         // cell already owns its own vertical composition.
         section.contentInsetsReference = .none
-        // Small bottom gap so the first row (Continue Watching) sits a bit
-        // lower, separated from the hero.
+        // The first row starts under the hero's bottom edge, where Apple's does.
         section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: Self.heroShelfGap, trailing: 0)
         return section
     }
 
-    /// The hero section: the screen less 200 pt, then a 40 pt gap to the first shelf.
+    /// The hero section: the screen less 200 pt. The first shelf starts 4 pt inside its bottom edge
+    /// (negative gap), which puts the first row title at Apple's y 887.5 on a 1080 pt screen.
     private static var heroHeight: CGFloat { max(400, UIScreen.main.bounds.height - 200) }
-    private static let heroShelfGap: CGFloat = 40
-    /// The line the backdrop's bottom catches up with: 40 pt above the hero's
-    /// bottom, leaving Apple's ~100 pt between the art and the first row title.
-    private static var heroBackdropFloor: CGFloat { heroHeight - 40 }
+    private static let heroShelfGap: CGFloat = -4
+    /// The line the backdrop's bottom catches up with, 80 pt above the first shelf's top.
+    private static var heroBackdropFloor: CGFloat { heroHeight + heroShelfGap - 80 }
 
     /// Nothing covers Home, so a hero page change would be seen. Checks the
     /// window's root: the carousel and player present from the shell, not here.
@@ -3132,9 +3131,11 @@ final class PlexHomeViewController: UIViewController {
         layoutSection.contentInsetsReference = .none
         // Titled rows: header baseline to artwork and artwork to next artwork follow Apple's
         // measured spacing (`shelfInsets`). The row's flow layout centres the tiles in their padding.
-        let insets = section.title != nil
+        var insets = section.title != nil
             ? MediaRowMetrics.shelfInsets(for: tile)
             : (top: MediaRowMetrics.rowTopInset, bottom: MediaRowMetrics.rowBottomInset)
+        // An episode card's frame holds its 20 pt focus reserve above the artwork, which its tile does not count.
+        if section.isEpisodeRow, section.title != nil { insets.top -= MediaRowMetrics.focusGrowth / 2 }
         layoutSection.contentInsets = NSDirectionalEdgeInsets(
             top: insets.top,
             leading: 0,
@@ -3979,6 +3980,13 @@ final class PlexHomeViewController: UIViewController {
         }
     }
 
+    private func shelfHeaderText(sectionID: HomeSectionID) -> UIView? {
+        guard let index = sectionsSnapshot.firstIndex(where: { $0.id == sectionID }) else { return nil }
+        let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                                      at: IndexPath(item: 0, section: index))
+        return (header as? HubHeaderView)?.textView
+    }
+
     private func shelfSection(id: HomeSectionID) -> HomeSectionData? {
         sectionsSnapshot.first(where: { $0.id == id })
     }
@@ -4038,6 +4046,7 @@ final class PlexHomeViewController: UIViewController {
         cell.onOffsetChanged = { [weak self] offset in
             self?.shelfOffsets[sectionID] = offset
         }
+        cell.liftingHeader = { [weak self] in self?.shelfHeaderText(sectionID: sectionID) }
         cell.configure(
             kind: section.kind == .continueWatching ? .continueWatching
                 : section.kind == .liveChannels ? .homeLive
@@ -4364,7 +4373,8 @@ final class PlexHomeViewController: UIViewController {
             playFocusedTile()
             return
         }
-        super.pressesBegan(presses, with: event)
+        let rest = pressesForSuper(presses)
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -4372,7 +4382,8 @@ final class PlexHomeViewController: UIViewController {
             isHandlingPlayPausePress = false
             return
         }
-        super.pressesEnded(presses, with: event)
+        let rest = pressesForSuper(presses)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -4380,7 +4391,26 @@ final class PlexHomeViewController: UIViewController {
             isHandlingPlayPausePress = false
             return
         }
-        super.pressesCancelled(presses, with: event)
+        let rest = pressesForSuper(presses)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+    }
+
+    override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = pressesForSuper(presses)
+        if !rest.isEmpty { super.pressesChanged(rest, with: event) }
+    }
+
+    /// On Home and library pages, arrows end here: nothing above them may rely on an arrow press.
+    /// Focus moves on them through the focus engine's own recognizer before any responder sees the
+    /// press, the sidebar opens through focus (the shell's edge catcher) and Menu goes through
+    /// MenuPressInterceptor, so forwarding them only walked about 25 responders (three SwiftUI
+    /// hosts) per press. Other modes forward everything (Search's container reads Up and Down).
+    private func pressesForSuper(_ presses: Set<UIPress>) -> Set<UIPress> {
+        switch mode {
+        case .home, .library: break
+        default: return presses
+        }
+        return presses.filter { ![.upArrow, .downArrow, .leftArrow, .rightArrow].contains($0.type) }
     }
 
     /// Resolve whatever currently holds focus to a playable MediaItem and play
@@ -6859,6 +6889,15 @@ final class PlexHomeViewController: UIViewController {
 // MARK: - Delegate
 
 extension PlexHomeViewController: UICollectionViewDelegate {
+    /// Moving up, a row takes focus before its header is on screen: lift the header as it appears.
+    func collectionView(_ collectionView: UICollectionView, willDisplaySupplementaryView view: UICollectionReusableView,
+                        forElementKind elementKind: String, at indexPath: IndexPath) {
+        guard elementKind == UICollectionView.elementKindSectionHeader,
+              let row = collectionView.cellForItem(at: IndexPath(item: 0, section: indexPath.section)) as? ShelfRowCell
+        else { return }
+        row.refreshHeaderLift(header: (view as? HubHeaderView)?.textView)
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         // The Select that dropped a moved tile must not also open it.
         if let entryMove, entryMove.swallowsNextSelect { entryMove.swallowsNextSelect = false; return }

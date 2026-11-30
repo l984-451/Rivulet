@@ -76,7 +76,7 @@ final class JellyfinLiveFixtureTests: XCTestCase {
         let external = src.subtitleTracks.filter { !$0.isEmbedded }
         XCTAssertEqual(external.map(\.index), [0, 1, 2, 3])
         XCTAssertEqual(external.first?.externalURL?.absoluteString,
-                       "http://jf.local:8096/Videos/9e48cea00cfa0b5b88364478d0854595/9e48cea00cfa0b5b88364478d0854595/Subtitles/0/Stream.srt")
+                       "http://jf.local:8096/Videos/9e48cea00cfa0b5b88364478d0854595/9e48cea00cfa0b5b88364478d0854595/Subtitles/0/Stream.srt?ApiKey=t")
         XCTAssertTrue(external[0].isSelected)
     }
 }

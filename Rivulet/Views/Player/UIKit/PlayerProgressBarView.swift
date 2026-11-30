@@ -306,7 +306,7 @@ final class PlayerProgressBarView: UIView {
         render(
             currentTime: currentTime, duration: duration, isScrubbing: isScrubbing, scrubTime: scrubTime,
             isWheelScrubbing: isWheelScrubbing,
-            labels: vodLabels(displayTime: displayTime, duration: duration),
+            labels: vodLabels(displayTime: displayTime, duration: duration, clock: showsClockTimes && !isScrubbing),
             ghostProgress: isScrubbing && duration > 0 ? currentTime / duration : nil,
             scanLevel: scanLevel, scrubThumbnail: scrubThumbnail,
             markers: markers, chapters: chapters
@@ -322,7 +322,8 @@ final class PlayerProgressBarView: UIView {
     /// stream in scrub mode.
     func updateLiveTimeline(startTime: Date, currentTime: Date, endTime: Date, liveEdgeTime: Date? = nil,
                             scrubTime: Date? = nil, scrubThumbnail: UIImage? = nil,
-                            seekableStart: Date? = nil, sectionBoundaries: [Date] = []) {
+                            seekableStart: Date? = nil, sectionBoundaries: [Date] = [],
+                            scanLevel: Int = 0, isWheelScrubbing: Bool = false) {
         let duration = endTime.timeIntervalSince(startTime)
         guard duration > 0 else { return }
         isLive = true
@@ -335,13 +336,13 @@ final class PlayerProgressBarView: UIView {
         }
         render(
             currentTime: offset(currentTime), duration: duration, isScrubbing: scrubTime != nil,
-            scrubTime: scrubTime.map(offset) ?? 0, isWheelScrubbing: false,
+            scrubTime: scrubTime.map(offset) ?? 0, isWheelScrubbing: isWheelScrubbing,
             labels: Labels(
                 elapsed: Self.clockFormatter.string(from: scrubTime ?? currentTime),
                 remaining: Self.clockFormatter.string(from: endTime),
                 leading: Self.clockFormatter.string(from: startTime)
             ),
-            ghostProgress: ghost, scanLevel: 0, scrubThumbnail: scrubThumbnail,
+            ghostProgress: ghost, scanLevel: scanLevel, scrubThumbnail: scrubThumbnail,
             markers: [], chapters: []
         )
     }
@@ -361,6 +362,8 @@ final class PlayerProgressBarView: UIView {
         self.scrubTime = scrubTime
         self.isScrubbing = isScrubbing
         self.isWheelScrubbing = ring
+        // A scrub is about play time: the clock toggle ends with it.
+        if isScrubbing, showsClockTimes { setShowsClockTimes(false) }
         self.ghostProgress = ghostProgress
         self.labels = labels
         self.lastMarkers = markers
@@ -757,7 +760,7 @@ final class PlayerProgressBarView: UIView {
     // MARK: - Clock times
 
     /// VOD labels read the time of day instead: now, and when the title ends
-    /// from the playhead. The toggle is the touch-surface tap.
+    /// from the playhead. The toggle is the touch-surface tap; a scrub shows play time.
     private(set) var showsClockTimes = false
     private var clockTick: Timer?
 
@@ -768,9 +771,9 @@ final class PlayerProgressBarView: UIView {
         refreshClockLabels()
     }
 
-    private func vodLabels(displayTime: TimeInterval, duration: TimeInterval) -> Labels {
+    private func vodLabels(displayTime: TimeInterval, duration: TimeInterval, clock: Bool) -> Labels {
         let remaining = max(0, duration - displayTime)
-        guard showsClockTimes else {
+        guard clock else {
             return Labels(elapsed: formatTime(displayTime), remaining: "-\(formatTime(remaining))")
         }
         let now = Date()
@@ -793,7 +796,8 @@ final class PlayerProgressBarView: UIView {
 
     private func refreshClockLabels() {
         guard !isLive, !isSkeleton else { return }
-        let next = vodLabels(displayTime: isScrubbing ? scrubTime : currentTime, duration: duration)
+        let next = vodLabels(displayTime: isScrubbing ? scrubTime : currentTime, duration: duration,
+                             clock: showsClockTimes && !isScrubbing)
         guard next != labels else { return }
         labels = next
         UIView.performWithoutAnimation { layoutBar() }

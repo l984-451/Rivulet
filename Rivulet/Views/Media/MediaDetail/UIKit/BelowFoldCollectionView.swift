@@ -549,7 +549,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             case .episodes: header.configure(title: self.singleSeasonTitle ?? "")
             case .collection, .about, .info: header.configure(title: "")
             }
-            header.alpha = indexPath.section == 0 && self.firstRowIsShelf ? self.firstHeaderAlpha : 1
+            header.titleAlpha = indexPath.section == 0 && self.firstRowIsShelf ? self.firstHeaderAlpha : 1
             return header
         }
     }
@@ -1118,8 +1118,8 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             let first = IndexPath(item: 0, section: 0)
             (collectionView.cellForItem(at: first) as? ShelfRowCell)?.headerAlpha = firstHeaderAlpha
             guard firstRowIsShelf else { return }
-            collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
-                                             at: first)?.alpha = firstHeaderAlpha
+            (collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                              at: first) as? BelowFoldSectionHeader)?.titleAlpha = firstHeaderAlpha
         }
     }
     /// A titled row leads the page: a movie's trailers or extras, or a one-season show's episodes.

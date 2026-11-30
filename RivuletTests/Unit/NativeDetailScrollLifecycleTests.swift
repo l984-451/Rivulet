@@ -221,6 +221,10 @@ struct DetailMotionTests {
             let header = try #require(collection.supplementaryView(
                 forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: 0)))
             #expect(header.transform.ty == 120)
+            // The hero rest hides the first row's title on the title itself, which a relayout leaves alone.
+            collection.collectionViewLayout.invalidateLayout()
+            collection.layoutIfNeeded()
+            #expect((header as? BelowFoldSectionHeader)?.titleAlpha == 0)
             var rail: UIView = cell
             while let parent = rail.superview, parent !== collection { rail = parent }
             try #require(rail.superview === collection)

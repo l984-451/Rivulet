@@ -900,10 +900,14 @@ final class IOSDownloadCenter: ObservableObject {
     }
 
     /// Every file a record owns is named `<id>.<something>`: media, poster, subtitles, resume data.
+    /// Off main: removing a multi-GB file held the UI for seconds.
     private func removeFiles(_ id: String) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: Self.directory.path)) ?? []
-        for name in names where name.hasPrefix("\(id).") {
-            try? FileManager.default.removeItem(at: Self.directory.appending(path: name))
+        let directory = Self.directory
+        Task.detached(priority: .utility) {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            for name in names where name.hasPrefix("\(id).") {
+                try? FileManager.default.removeItem(at: directory.appending(path: name))
+            }
         }
     }
 

@@ -343,6 +343,18 @@ final class AetherPlayer: PlayerProtocol {
             .sink { [weak self] _ in self?.refreshASSTrack() }
             .store(in: &cancellables)
 
+        // Matroska fonts land after load() returns (7.75.0), so rebuild the libass track when they do.
+        engine.$fontAttachments
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] fonts in
+                guard let self else { return }
+                self.assFonts = fonts.map { LibassRenderer.Font(name: $0.filename, data: $0.data) }
+                self.assTrack = nil
+                self.refreshASSTrack()
+            }
+            .store(in: &cancellables)
+
         engine.$activeAudioTrackIndex
             .receive(on: DispatchQueue.main)
             .sink { [weak self] id in

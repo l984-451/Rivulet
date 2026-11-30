@@ -1417,6 +1417,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if metadata.Media == nil || metadata.Media?.isEmpty == true {
             await fetchFullMetadataIfNeeded()
         }
+        await checkVersionFilesIfNeeded()
 
         await decideStreamPlan()
 
@@ -6000,6 +6001,16 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 await preloadNextEpisode()
             }
         }
+    }
+
+    /// Hub metadata lists every version but not `checkFiles`, so a version whose file is gone
+    /// looks playable and can be picked (#645). Re-picks from full metadata when it matters.
+    private func checkVersionFilesIfNeeded() async {
+        guard case .plex = source, let ratingKey = metadata.ratingKey,
+              let media = metadata.Media, media.count > 1,
+              !media.contains(where: { $0.Part?.contains { $0.exists != nil } == true }),
+              let full = try? await plexMetadataFetch(serverURL, authToken, ratingKey) else { return }
+        applyVersion(baseVersionChoice, to: full.Media)
     }
 
     /// Fetch full metadata if parent keys or Media info are missing (e.g., from Continue Watching)

@@ -84,8 +84,8 @@ struct IOSPlexDetailView: View {
         } else if let summary = shown.overview, !summary.isEmpty {
             summaryView(summary).padding(.horizontal, leading)
         }
-        // A catalog title (TMDB) has no seasons of its own to list.
-        if isSeries, !item.isMetadataOnly {
+        // A title not in the library has no seasons to browse; Request lists them.
+        if isSeries, !shown.isMetadataOnly {
             episodesSection(leading: leading)
         }
         IOSPlexExtrasRow(detail: detail?.adding(extras: seasonExtras))
@@ -193,6 +193,7 @@ struct IOSPlexDetailView: View {
     // MARK: - Loading
 
     private func load() async {
+        if item.isMetadataOnly { return await loadCatalogTitle() }
         do {
             // A title on no server, from a catalog (TMDB), is that catalog's detail alone, as on tvOS.
             if browse.provider(for: item.ref.providerID) == nil,
@@ -226,6 +227,22 @@ struct IOSPlexDetailView: View {
             if related.isEmpty, loaded.item.kind == .movie || loaded.item.kind == .show {
                 related = (try? await provider.moreLikeThis(for: loaded.item.ref, kind: loaded.item.kind)) ?? []
             }
+        } catch let error where isCancellationError(error) {
+            return
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page reads
+    /// the catalog's detail (Plex Discover, then Seerr, then TMDB) and its recommendations.
+    private func loadCatalogTitle() async {
+        guard let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) else { return }
+        do {
+            detail = try await source.itemDetail(item.ref)
+            error = nil
+            loadedRevision = browse.watchStateRevision
+            if related.isEmpty { related = await SeerrCatalog.related(to: item) }
         } catch let error where isCancellationError(error) {
             return
         } catch {
@@ -296,6 +313,8 @@ private struct IOSPlexDetailHeader: View {
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    /// Seerr's state for a title not in the library; nil otherwise or when Seerr is off.
+    @State private var request: SeerrRequestModel?
 
     private var isWide: Bool { size.width > size.height }
 
@@ -402,6 +421,8 @@ private struct IOSPlexDetailHeader: View {
         return layout {
             // Play shows only where `IOSPlaybackGate` allows it.
             if canPlay { playButton.layoutPriority(1) }
+            // A title not in the library: Request in Play's place.
+            if let request { IOSSeerrRequestButton(model: request).layoutPriority(1) }
             HStack(spacing: 12) {
                 if canPlay, item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
@@ -454,6 +475,11 @@ private struct IOSPlexDetailHeader: View {
         .controlSize(.large)
         .task(id: item.ref) { await loadWatchlistState() }
         .task(id: [detail?.item.ref, playTarget?.ref]) { await loadVersions() }
+        .task(id: item.ref) {
+            guard let model = SeerrRequestModel(item: item) else { request = nil; return }
+            request = model
+            await model.load()
+        }
         .onReceive(PlexWatchlistService.shared.$watchlistItems.dropFirst()) { _ in
             Task { await loadWatchlistState() }
         }

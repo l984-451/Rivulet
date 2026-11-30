@@ -42,9 +42,10 @@ extension AudioTrack {
         case "eac3":                    name = "E-AC3"
         case "truehd":                  name = "TrueHD"
         case "dca", "dts":
-            if p.contains("ma")     {   name = "DTS-HD MA" }
-            else if p.contains("x") {   name = "DTS-X" }
-            else                    {   name = "DTS" }
+            // PMS 1.43 reports DTS:X as "ma + dts:x", so check it before "ma".
+            if p.contains("dts:x") || p.contains("dts-x") { name = "DTS-X" }
+            else if p.contains("ma")                      { name = "DTS-HD MA" }
+            else                                          { name = "DTS" }
         case "flac":                    name = "FLAC"
         case "alac":                    name = "ALAC"
         case "pcm", "lpcm":             name = "PCM"

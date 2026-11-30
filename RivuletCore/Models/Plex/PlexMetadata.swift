@@ -894,7 +894,8 @@ extension PlexMetadata {
                                 streamProfile.contains("atmos")
 
         // Check for DTS:X indicators
-        let hasDTSXIndicator = streamTitle.contains("dts:x") ||
+        let hasDTSXIndicator = streamProfile.contains("dts:x") ||
+                               streamTitle.contains("dts:x") ||
                                streamTitle.contains("dts-x") ||
                                streamDisplayTitle.contains("dts:x") ||
                                streamDisplayTitle.contains("dts-x")

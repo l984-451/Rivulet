@@ -51,6 +51,11 @@ struct IOSAccountView: View {
                         Label("Playback", systemImage: "play.rectangle")
                     }
                     NavigationLink {
+                        IOSMusicSettingsView()
+                    } label: {
+                        Label("Music", systemImage: "music.note")
+                    }
+                    NavigationLink {
                         IOSPhotoSettingsView()
                     } label: {
                         Label("Photos", systemImage: "photo.on.rectangle")

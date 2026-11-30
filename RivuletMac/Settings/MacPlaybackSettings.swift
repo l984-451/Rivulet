@@ -28,6 +28,7 @@ struct MacPlaybackSettingsView: View {
     @AppStorage(AutoplayCountdown.storageKey) private var autoplayCountdown = AutoplayCountdown.fiveSeconds.rawValue
     @AppStorage(AutoplayLimit.storageKey) private var autoplayLimit = AutoplayLimit.off.rawValue
     @AppStorage(CinemaExtras.countKey) private var cinemaTrailers = 0
+    @AppStorage(MusicAudioProcessor.loudnessLevelingKey) private var loudnessLeveling = false
 
     var body: some View {
         Form {
@@ -117,6 +118,14 @@ struct MacPlaybackSettingsView: View {
                 Toggle("Stereo with Subwoofer", isOn: $stereoWithSubwoofer)
             } footer: {
                 Text("Plays surround soundtracks as stereo with the subwoofer channel mixed into left and right, for 2.1 speakers on a stereo connection.")
+            }
+
+            Section {
+                Toggle("Loudness Leveling", isOn: $loudnessLeveling)
+            } header: {
+                Text("Music")
+            } footer: {
+                Text("Plays every track at the same loudness, using the levels your Plex or Jellyfin server measured. Jellyfin measures them once its music library's LUFS scan is on. Emby measures none.")
             }
 
             Section {

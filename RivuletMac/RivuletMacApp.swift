@@ -18,6 +18,8 @@ struct RivuletMacApp: App {
         MacDebugSeed.seedSession()
         #endif
         HostPlatform.installAppKit()
+        // Before the session below touches `MusicQueue.shared`.
+        MusicHost.installMac()
         ClientHost.prefetchImage = { _ = await MacArtworkCache.shared.image(for: $0) }
         // Order matters: identity and migration must land before anything
         // touches PlexAuthManager.shared (the session does) or builds a request.

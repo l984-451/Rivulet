@@ -18619,6 +18619,51 @@
           }
         }
       }
+    },
+    "Previous" : {
+
+    },
+    "Lyrics" : {
+
+    },
+    "Repeat" : {
+
+    },
+    "%lld songs, %lld minutes" : {
+
+    },
+    "Disc %lld" : {
+
+    },
+    "No Lyrics" : {
+
+    },
+    "Nothing Up Next" : {
+
+    },
+    "Loudness Leveling" : {
+
+    },
+    "Plays every track at the same loudness, using the levels your Plex or Jellyfin server measured. Jellyfin measures them once its music library's LUFS scan is on. Emby measures none." : {
+
+    },
+    "Similar Artists" : {
+
+    },
+    "Play Next" : {
+
+    },
+    "Play After" : {
+
+    },
+    "Nothing Here" : {
+
+    },
+    "Couldn't Load Music" : {
+
+    },
+    "Genres" : {
+
     }
   },
   "version" : "1.0"

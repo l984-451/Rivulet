@@ -30,9 +30,12 @@ struct IOSPlexHeroFeed<Below: View>: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 30) {
                     if hero {
+                        // The scroll view keeps the top safe area (so pull to refresh sits below the bar);
+                        // only the hero reaches up under it.
                         IOSPlexHomeHero(items: heroItems, size: fullSize(proxy), bleed: proxy.safeAreaInsets,
                                         selection: $heroSelection,
                                         onPageShown: toldLaunch ? nil : { _ = shownHeroPages.insert($0) })
+                            .padding(.top, -proxy.safeAreaInsets.top)
                     }
                     ForEach(banners) { IOSServerFailureBanner(failure: $0) }
                     ForEach(rows) { hub in
@@ -46,7 +49,6 @@ struct IOSPlexHeroFeed<Below: View>: View {
                 }
                 .padding(.bottom, 24)
             }
-            .ignoresSafeArea(edges: hero ? .top : [])
             .onScrollGeometryChange(for: Bool.self) { scroll in
                 scroll.contentOffset.y + scroll.contentInsets.top < IOSPlexHomeHero.height(for: fullSize(proxy)) - 120
             } action: { _, under in heroUnderBar = under }

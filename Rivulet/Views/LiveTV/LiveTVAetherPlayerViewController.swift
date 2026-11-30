@@ -298,7 +298,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     static weak var debugCurrent: LiveTVAetherPlayerViewController?
     func debugHiddenDirection(up: Bool) { remoteInput.handleContentVertical(up: up) }
     func debugHideRail() { hideRail() }
-    func debugPresent(_ name: String) { name == "info" ? presentInfoPanel() : presentChannelListPanel() }
+    func debugPresent(_ name: String) { name == "info" ? presentInfoPanel() : openChannelsFromRail() }
     func debugMenu() { remoteInput.handleMenuPress() }
     #endif
 
@@ -880,7 +880,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         railView.onAudio = { [weak self] in self?.presentAudioPanel() }
         railView.onQuality = { [weak self] in self?.presentStreamPanel() }
         railView.onInfo = { [weak self] in self?.presentInfoPanel() }
-        railView.onUpNext = { [weak self] in self?.presentChannelListPanel() }
+        railView.onUpNext = { [weak self] in self?.openChannelsFromRail() }
         railView.onScores = { [weak self] in self?.presentScoresPanel() }
         railView.onDetails = { [weak self] in self?.presentDetailsPanel() }
         railView.setDetailsAvailable(true)
@@ -889,7 +889,6 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             guard let self, self.activePanel?.isPane == true, pill !== self.openPanePill else { return }
             if pill === self.railView.infoButton { self.presentInfoPanel() }
             if pill === self.railView.scoresButton { self.presentScoresPanel() }
-            if pill === self.railView.upNextButton { self.presentChannelListPanel() }
             if pill === self.railView.detailsButton { self.presentDetailsPanel() }
         }
         railView.onGoLive = { [weak self] in self?.goLive() }
@@ -1083,7 +1082,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         scrubberProxy.isFocusEnabled = railVisible && activePanel == nil
             && descriptionOverlay == nil && !progressBar.isHidden
         remoteInput.contentAnchor.isFocusEnabled = !controlsFocusMode && activePanel == nil
-            && descriptionOverlay == nil
+            && descriptionOverlay == nil && channelSidebar == nil
     }
 
     /// Chrome auto-hides after a few idle seconds, same spirit as the VOD
@@ -1802,25 +1801,6 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         )
     }
 
-    /// The live counterpart of the VOD OSD's season list: every channel in
-    /// guide order, opened scrolled to the one playing, with 16:9 programme
-    /// art, "504 · Fox Footy", and the current programme title.
-    private func presentChannelListPanel() {
-        let store = LiveTVDataStore.shared
-        let channels = store.channels
-        guard !channels.isEmpty else { return }
-
-        let list = LiveChannelsPaneView(
-            channels: channels,
-            currentChannelId: channel.id,
-            programProvider: { store.getCurrentProgram(for: $0) }
-        ) { [weak self] selected in
-            self?.activePanel?.dismissPanel()
-            self?.switchChannel(to: selected)
-        }
-        presentPane(content: list, pill: railView.upNextButton)
-    }
-
     /// Switches channels in place; the VC, chrome and render surface survive.
     /// Do not dismiss and re-present: the presenting SwiftUI host is out of the
     /// window while the player covers it, so a new player never appears.
@@ -1839,19 +1819,24 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     // MARK: - Channel list (right swipe)
 
+    /// The Channels pill: clears the controls, then opens the list over the bare
+    /// picture. The way in for remotes with no touch surface.
+    private func openChannelsFromRail() {
+        guard channelSidebar == nil else { return }
+        activePanel?.dismissPanel()
+        hideRail()
+        openChannelSidebar()
+    }
+
     /// Brings the channel list in from the left, over the picture, with focus
-    /// on the playing channel. Only from the bare picture; false when there is
-    /// nothing to list. Press-only remotes reach the same lineup from the
-    /// rail's Channels pane.
-    @discardableResult
-    private func openChannelSidebar() -> Bool {
-        guard channelSidebar == nil, !railVisible, activePanel == nil, descriptionOverlay == nil,
-              scrubTarget == nil else { return false }
+    /// on the playing channel. The callers see to the controls being down.
+    private func openChannelSidebar() {
+        guard channelSidebar == nil else { return }
         let store = LiveTVDataStore.shared
         let sections = LiveChannelSections.sections(
             of: store.channels, favorites: store.favorites(in: store.channels),
             sourceOrder: store.sources.map(\.id))
-        guard !sections.isEmpty else { return false }
+        guard !sections.isEmpty else { return }
 
         let sidebar = LiveChannelSidebarView(sections: sections, currentChannelId: channel.id,
                                              programProvider: { store.getCurrentProgram(for: $0) },
@@ -1864,9 +1849,8 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             LiveProgramMenu.present(program: program, channel: programChannel, from: self, sourceFrame: frame,
                                     onWatch: { [weak self] in self?.switchChannel(to: $0) })
         }
-        // Below the 1pt focus catcher, as every full-height layer here is, and
-        // inset from the corner it sits in so the two never overlap.
-        view.insertSubview(sidebar, belowSubview: focusCatcher)
+        // Topmost, so the full-screen content anchor never sits over its rows.
+        view.addSubview(sidebar)
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         let inset = LiveChannelSidebarView.Metrics.inset
         NSLayoutConstraint.activate([
@@ -1880,14 +1864,13 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         sidebar.transform = CGAffineTransform(translationX: -60, y: 0)
 
         channelSidebar = sidebar
-        focusCatcher.isFocusEnabled = false
+        updateScrubberFocus()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseOut) {
             sidebar.alpha = 1
             sidebar.transform = .identity
         }
-        return true
     }
 
     private func closeChannelSidebar() {
@@ -1895,7 +1878,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         channelSidebar = nil
         // Unfocusable at once, so focus returns to the picture while it fades.
         sidebar.isUserInteractionEnabled = false
-        focusCatcher.isFocusEnabled = true
+        updateScrubberFocus()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
         UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseIn, animations: {
@@ -2792,7 +2775,10 @@ extension LiveTVAetherPlayerViewController: PlayerRemoteInputHost {
     var scrubberOwnsFocus: Bool { scrubberProxy.isFocused }
     var panelOwnsPresses: Bool { activePanel?.window != nil }
 
-    func showControlsTemporarily() { flashTimeline() }
+    func showControlsTemporarily() {
+        guard channelSidebar == nil else { return }
+        flashTimeline()
+    }
     func hideControls() { hideRail() }
 
     /// The bar already reads in clock times, so there is nothing to toggle.
@@ -2837,11 +2823,24 @@ extension LiveTVAetherPlayerViewController: PlayerRemoteInputHost {
         updateFocusIfNeeded()
     }
 
+    /// A Right swipe on the bare picture opens the channel list.
+    var swipeOpensSideList: Bool {
+        channelSidebar == nil && !railVisible && activePanel == nil && descriptionOverlay == nil
+            && !scrub.isScrubbing && !LiveTVDataStore.shared.channels.isEmpty
+    }
+
+    func openSideList() { openChannelSidebar() }
+
     func closeDescription() { dismissDescription() }
     func exitPlayer() { dismissPlayer() }
 
-    /// Only a system dismiss closes the description here; a Menu press closed it already.
+    /// The list steps back one column per Menu, then closes. Only a system dismiss closes the
+    /// description here; a Menu press closed it already.
     func closeHostLayer(for source: PlayerBackSource) -> Bool {
+        if let channelSidebar {
+            if !channelSidebar.handleMenu() { closeChannelSidebar() }
+            return true
+        }
         guard source == .systemDismiss, descriptionOverlay != nil else { return false }
         dismissDescription()
         return true

@@ -4,8 +4,8 @@
 import SwiftUI
 
 /// Every server's favorites (`FavoritesFeed`) on the library page's pieces: a hero of its own titles
-/// and the poster grid the Browse page uses (`FavoritesPage`), filled as each server answers, with the
-/// library's Sort and Filter menus.
+/// and the poster grid the Browse page uses (`FavoritesPage`), with the favorite albums in a row below,
+/// filled as each server answers, with the library's Sort and Filter menus.
 /// Parity source: RivuletiOS/Plex/Library/IOSFavoritesView.swift.
 struct MacFavoritesView: View {
     @EnvironmentObject private var browse: BrowseStore
@@ -26,6 +26,7 @@ struct MacFavoritesView: View {
 
     var body: some View {
         let shown = FavoritesPage.videos(items ?? [], filter: filter, sort: sort)
+        let albums = FavoritesPage.albums(items ?? [], filter: filter)
         let heroItems = showHero ? FavoritesPage.heroItems(shown) : []
         Group {
             if let items, items.isEmpty {
@@ -34,11 +35,15 @@ struct MacFavoritesView: View {
                 } description: {
                     Text("Right-click a movie or show, then choose Add to Favorites.")
                 }
-            } else if items != nil, shown.isEmpty {
+            } else if items != nil, shown.isEmpty, albums.isEmpty {
                 ContentUnavailableView("No favorites match this filter.", systemImage: "heart")
             } else if items != nil {
                 MacHeroFeed(rows: [], heroItems: heroItems, banners: []) {
-                    MacPosterGrid(items: shown, loadMore: nil)
+                    if !shown.isEmpty { MacPosterGrid(items: shown, loadMore: nil) }
+                    if !albums.isEmpty {
+                        MacShelfView(hub: MediaHub(id: "favorites.albums", providerID: "", title: String(localized: "Albums"),
+                                                style: .shelf, items: albums))
+                    }
                 }
                 .safeAreaPadding(.top, heroItems.isEmpty ? 20 : 0)
             } else {
@@ -84,7 +89,7 @@ struct MacFavoritesView: View {
     private func load() async {
         let isFirst = items == nil
         var fresh: [MediaItem] = []
-        for await batch in FavoritesFeed.arrivals(from: browse.allProviders) {
+        for await batch in FavoritesFeed.arrivals(from: browse.allProviders, kinds: PersonalRows.favoriteKinds) {
             if isFirst { items = FavoritesPage.arrived(items ?? [], batch) } else { fresh = FavoritesPage.arrived(fresh, batch) }
         }
         guard !Task.isCancelled else { return }

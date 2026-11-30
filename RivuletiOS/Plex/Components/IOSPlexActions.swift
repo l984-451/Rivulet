@@ -290,8 +290,8 @@ private struct IOSPlexContextMenu: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        // A TMDB title's only action is the watchlist: no menu when this profile has none.
-        if item.isMetadataOnly, !browse.supportsWatchlist(item) {
+        // A TMDB title's only action is the watchlist: no menu when this profile has none. An album has none.
+        if item.isMusicItem || (item.isMetadataOnly && !browse.supportsWatchlist(item)) {
             content
         } else {
             content.contextMenu {

@@ -23,7 +23,9 @@ struct IOSPlexLibrarySplitView: View {
     @EnvironmentObject private var browse: BrowseStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.tabBarPlacement) private var tabBarPlacement
-    @ObservedObject private var music = IOSMusicLibraries.shared
+    @ObservedObject private var musicStore = MusicLibraries.shared
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
 
     var body: some View {
         Group {
@@ -33,9 +35,9 @@ struct IOSPlexLibrarySplitView: View {
         }
         // Side by side, or under the top bar, the page is never left empty: a library
         // hidden or gone clears the selection, and the first one takes its place.
-        .onChange(of: [sizeClass == .regular, browse.shownLibraries.isEmpty, music.libraries.isEmpty, selection == nil], initial: true) {
+        .onChange(of: [sizeClass == .regular, browse.shownLibraries.isEmpty, musicLibraries.isEmpty, selection == nil], initial: true) {
             if sizeClass == .regular, selection == nil,
-               let first = browse.shownLibraries.first.map(IOSLibrarySelection.library) ?? music.libraries.first.map(IOSLibrarySelection.music) {
+               let first = browse.shownLibraries.first.map(IOSLibrarySelection.library) ?? musicLibraries.first.map(IOSLibrarySelection.music) {
                 selection = first
             }
         }
@@ -100,7 +102,9 @@ struct IOSLibraryMenu: View {
     @EnvironmentObject private var browse: BrowseStore
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
-    @ObservedObject private var music = IOSMusicLibraries.shared
+    @ObservedObject private var musicStore = MusicLibraries.shared
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
 
     var body: some View {
         // As tall as its rows, scrolling only once they outgrow the screen.
@@ -116,7 +120,7 @@ struct IOSLibraryMenu: View {
             if showFavorites, browse.offersFavorites {
                 row(Text("Favorites"), icon: "heart", .favorites)
             }
-            ForEach(browse.libraryGroups(music: music.libraries), id: \.id) { group in
+            ForEach(browse.libraryGroups(music: musicLibraries), id: \.id) { group in
                 Divider().padding(.vertical, 6)
                 if let name = group.name {
                     Text(name).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -177,7 +181,9 @@ struct IOSPlexLibrariesView: View {
     @EnvironmentObject private var downloads: IOSDownloadCenter
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
-    @ObservedObject private var music = IOSMusicLibraries.shared
+    @ObservedObject private var musicStore = MusicLibraries.shared
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
 
     var body: some View {
         Group {
@@ -198,11 +204,11 @@ struct IOSPlexLibrariesView: View {
                     }
                     if !browse.hasServers {
                         IOSPlexConnectView().listRowBackground(Color.clear)
-                    } else if videoLibraries.isEmpty, music.libraries.isEmpty {
+                    } else if videoLibraries.isEmpty, musicLibraries.isEmpty {
                         IOSLibrariesStatus().frame(maxWidth: .infinity).listRowBackground(Color.clear)
                     } else {
                         // One section per server, under its name once there are several.
-                        ForEach(browse.libraryGroups(music: music.libraries), id: \.id) { group in
+                        ForEach(browse.libraryGroups(music: musicLibraries), id: \.id) { group in
                             Section(group.name ?? "") {
                                 ForEach(group.libraries) { library in
                                     NavigationLink(value: IOSLibrarySelection.library(library)) {
@@ -244,7 +250,9 @@ struct IOSPlexLibrariesView: View {
 /// Why the Library tab has no library to open: signed out, still loading, or a failed load.
 struct IOSLibrariesStatus: View {
     @EnvironmentObject private var browse: BrowseStore
-    @ObservedObject private var music = IOSMusicLibraries.shared
+    @ObservedObject private var musicStore = MusicLibraries.shared
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
 
     var body: some View {
         if !browse.hasServers {
@@ -253,7 +261,7 @@ struct IOSLibrariesStatus: View {
             ProgressView().padding()
         } else if let error = browse.contentError ?? browse.failedServers.first?.message {
             IOSPlexErrorView(title: "Couldn't Load Libraries", message: error) { await browse.refresh() }
-        } else if browse.shownLibraries.isEmpty, music.libraries.isEmpty {
+        } else if browse.shownLibraries.isEmpty, musicLibraries.isEmpty {
             ContentUnavailableView("No Libraries", systemImage: "film.stack")
         } else {
             ContentUnavailableView("Choose a Library", systemImage: "rectangle.stack")

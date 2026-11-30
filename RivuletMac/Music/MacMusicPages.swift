@@ -46,8 +46,14 @@ private struct MacMusicPageHeader<Details: View>: View {
 struct MacMusicAlbumView: View {
     let album: MusicAlbum
     @State private var tracks: [MusicTrack] = []
+    @State private var detail: MusicAlbumDetail?
     @State private var loaded = false
     @State private var error: String?
+
+    /// The loaded album where it says more than the tile this page opened from.
+    private var artistName: String? { detail?.album.artistName ?? album.artistName }
+    private var year: Int? { detail?.album.year ?? album.year }
+    private var genre: String? { (detail?.genres ?? album.genres).first }
 
     var body: some View {
         Group {
@@ -59,7 +65,7 @@ struct MacMusicAlbumView: View {
                 MacMusicTrackList(tracks: tracks, numbered: true,
                                   onPlay: { MusicActions.play(tracks: tracks, startingAt: $0) }) {
                     MacMusicPageHeader(artwork: album.artwork.poster, providerID: album.ref.providerID, title: album.title) {
-                        if let artist = album.artistName { Text(artist).font(.title3).foregroundStyle(Color.accentColor) }
+                        if let artist = artistName { Text(artist).font(.title3).foregroundStyle(Color.accentColor) }
                         Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                         MacMusicPlayButtons(play: { MusicActions.play(tracks: tracks) },
                                             shuffle: { MusicActions.play(tracks: tracks, shuffled: true) },
@@ -76,7 +82,7 @@ struct MacMusicAlbumView: View {
 
     private var subtitle: String {
         let duration = tracks.reduce(0) { $0 + $1.duration }
-        return [album.genres.first, album.year.map(String.init), String(localized: "\(tracks.count) songs"),
+        return [genre, year.map(String.init), String(localized: "\(tracks.count) songs"),
                 duration > 0 ? MacMusicFormat.length(duration) : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
@@ -87,7 +93,9 @@ struct MacMusicAlbumView: View {
             return
         }
         do {
-            tracks = try await provider.albumDetail(for: album.ref).tracks
+            let loadedDetail = try await provider.albumDetail(for: album.ref)
+            detail = loadedDetail
+            tracks = loadedDetail.tracks
             loaded = true
             error = nil
         } catch where isCancellationError(error) {

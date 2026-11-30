@@ -117,6 +117,7 @@ struct MacHomeRowsSettingsView: View {
 /// Settings > Library. Parity source: IOSLibrarySettingsView.
 struct MacLibrarySettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
+    @ObservedObject private var music = MusicLibraries.shared
     @AppStorage(MacSettingsKeys.showPlaylists) private var showPlaylists = true
     @AppStorage(MacSettingsKeys.showFavorites) private var showFavorites = false
 
@@ -134,15 +135,18 @@ struct MacLibrarySettingsView: View {
                     Text("Lists your favorite movies and shows from every server under Library.")
                 }
             }
-            if !(browse.libraries + browse.photoLibraries).isEmpty { sidebarLibraries }
+            if !settableLibraries.isEmpty { sidebarLibraries }
         }
         .formStyle(.grouped)
     }
 
+    /// Every library Sidebar Libraries can hide: video, photo and music.
+    private var settableLibraries: [MediaLibrary] { browse.libraries + browse.photoLibraries + music.libraries }
+
     /// Which libraries the sidebar lists, for this profile.
     private var sidebarLibraries: some View {
         Section {
-            ForEach((browse.libraries + browse.photoLibraries).sidebarOrder(servers: browse.providerOrder)) { library in
+            ForEach(settableLibraries.sidebarOrder(servers: browse.providerOrder)) { library in
                 Toggle(isOn: Binding(get: { browse.isSidebarLibraryShown(library) },
                                      set: { browse.setSidebarLibrary(library, shown: $0) })) {
                     Text(verbatim: browse.labels.title(library.title, providerID: library.providerID))

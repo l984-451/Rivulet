@@ -12,7 +12,9 @@ struct IOSRootView: View {
     @SceneStorage("iosSelectedTab") private var selectedTab = "home"
     @ObservedObject private var playback = IOSPlaybackController.shared
     @ObservedObject private var musicNow = IOSMusicNowState.shared
-    @ObservedObject private var music = IOSMusicLibraries.shared
+    @ObservedObject private var musicStore = MusicLibraries.shared
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
     @State private var showingNowPlaying = false
     @State private var showingAccount = false
     @State private var showingWhatsNew = false
@@ -211,7 +213,7 @@ struct IOSRootView: View {
             dropMissingLibrarySelection()
         }
         .onChange(of: browse.photoLibraries) { dropMissingLibrarySelection() }
-        .onChange(of: music.libraries) {
+        .onChange(of: musicLibraries) {
             dropOrphanedLibraryTab()
             dropMissingLibrarySelection()
         }
@@ -252,7 +254,7 @@ struct IOSRootView: View {
             .defaultVisibility(.hidden, for: .tabBar)
             .customizationID(libraryTab(library))
         }
-        ForEach(showsSidebarLibraries ? music.libraries : [], id: \.self) { library in
+        ForEach(showsSidebarLibraries ? musicLibraries : [], id: \.self) { library in
             Tab(browse.labels.title(library.title, providerID: library.providerID), systemImage: "music.note",
                 value: libraryTab(library)) {
                 sidebarStack(libraryTab(library)) { IOSMusicLibraryPage(library: library, showsAccount: true) }
@@ -305,7 +307,7 @@ struct IOSRootView: View {
     private func dropMissingLibrarySelection() {
         switch librarySelection {
         case .library(let library) where !browse.shownLibraries.contains(library),
-             .music(let library) where !music.libraries.contains(library):
+             .music(let library) where !musicLibraries.contains(library):
             librarySelection = nil
             libraryPath = NavigationPath()
         default:
@@ -361,7 +363,7 @@ struct IOSRootView: View {
         guard selectedTab == "library" else { return }
         let picked = librarySelection.map(tab(for:)).flatMap { sidebarTabs.contains($0) ? $0 : nil }
         let settled = browse.hasRefreshed && !browse.isLoadingContent
-        guard let target = picked ?? videoLibraries.first.map(libraryTab) ?? music.libraries.first.map(libraryTab) ?? (settled ? "downloads" : nil) else { return }
+        guard let target = picked ?? videoLibraries.first.map(libraryTab) ?? musicLibraries.first.map(libraryTab) ?? (settled ? "downloads" : nil) else { return }
         sidebarPaths[target] = picked != nil ? libraryPath : NavigationPath()
         libraryColumn = .sidebar
         libraryPath = NavigationPath()
@@ -385,7 +387,7 @@ struct IOSRootView: View {
         if tab == "downloads" { return .downloads }
         if tab == "favorites", showsFavorites { return .favorites }
         if let library = videoLibraries.first(where: { libraryTab($0) == tab }) { return .library(library) }
-        if let library = music.libraries.first(where: { libraryTab($0) == tab }) { return .music(library) }
+        if let library = musicLibraries.first(where: { libraryTab($0) == tab }) { return .music(library) }
         if let id = playlistServers.first(where: { playlistsTab($0) == tab }) { return .playlists(providerID: id) }
         return nil
     }
@@ -393,7 +395,7 @@ struct IOSRootView: View {
     /// Every sidebar library tab while they show, libraries first.
     private var sidebarTabs: [String] {
         guard showsSidebarLibraries else { return [] }
-        return videoLibraries.map(libraryTab) + music.libraries.map(libraryTab) + playlistServers.map(playlistsTab) + ["downloads"]
+        return videoLibraries.map(libraryTab) + musicLibraries.map(libraryTab) + playlistServers.map(playlistsTab) + ["downloads"]
             + (showsFavorites ? ["favorites"] : [])
     }
 

@@ -29,7 +29,7 @@ struct MacRootView: View {
     @State private var whatsNewVersions: [String] = []
     @State private var choosingProfile = false
     /// Every signed-in server's music libraries; the sidebar's Music section is empty without one.
-    @State private var musicLibraries: [MediaLibrary] = []
+    @ObservedObject private var musicStore = MusicLibraries.shared
     /// Music libraries whose disclosure group the user closed; the rest are open.
     @State private var collapsedMusic: Set<MediaLibrary> = []
     @State private var backgroundedAt: Date?
@@ -247,7 +247,8 @@ struct MacRootView: View {
                     // Pushed pages do not see the stack's actions, so each carries its own host.
                     Group {
                         switch route {
-                        case .detail(let item): MacDetailView(item: item)
+                        case .detail(let item):
+                            if let album = item.musicAlbum { MacMusicAlbumView(album: album) } else { MacDetailView(item: item) }
                         case .hub(let hub): MacHubGridView(hub: hub)
                         case .playlist(let playlist): MacPlaylistView(playlist: playlist)
                         case .library(let library): libraryPage(library)
@@ -372,16 +373,18 @@ struct MacRootView: View {
 
     // MARK: Music
 
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
+
     /// Changes when a sign-in, sign-out or server switch may have changed the libraries.
     private var musicKey: String {
         "\(MusicProviderRegistry.shared.generation)|\(browse.sessionGeneration)|\(browse.hasServers)"
     }
 
     private func loadMusicLibraries() async {
-        guard browse.hasServers else { return musicLibraries = [] }
-        let libraries = await MusicProviderRegistry.shared.allMusicLibraries()
+        guard browse.hasServers else { return musicStore.clear() }
+        await musicStore.reload()
         guard !Task.isCancelled else { return }
-        musicLibraries = libraries
         await MusicActions.loadPlaylists()
     }
 

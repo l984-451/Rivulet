@@ -6,6 +6,7 @@ import SwiftUI
 /// Account > Library.
 struct IOSLibrarySettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
+    @ObservedObject private var music = MusicLibraries.shared
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     /// The tvOS sidebar's key, so sync and a shared profile agree.
     @AppStorage("showFavoritesTab") private var showFavorites = false
@@ -26,7 +27,7 @@ struct IOSLibrarySettingsView: View {
                     Text("Lists your favorite movies and shows from every server under Library.")
                 }
             }
-            let libraries = (browse.libraries + browse.photoLibraries).sidebarOrder(servers: browse.providerOrder)
+            let libraries = (browse.libraries + browse.photoLibraries + music.libraries).sidebarOrder(servers: browse.providerOrder)
             if !libraries.isEmpty {
                 Section {
                     ForEach(libraries) { library in

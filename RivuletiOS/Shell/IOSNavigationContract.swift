@@ -101,7 +101,9 @@ private struct IOSPlexDestinations: ViewModifier {
 
     @ViewBuilder
     private func detail(_ item: MediaItem, sourceID: String) -> some View {
-        if let namespace {
+        if let album = item.musicAlbum {
+            IOSAlbumPage(album: album)
+        } else if let namespace {
             IOSPlexDetailView(item: item)
                 .iosPlexActionHost()
                 .navigationTransition(.zoom(sourceID: sourceID, in: namespace))

@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Bain Gurley
 //
 //  Home rows the user asks for in Settings > Home > Rows: Favorite Movies, Favorite
-//  TV Shows and, on tvOS, Favorite Albums (off by default), one row each per server, and the playlists switched on there
+//  TV Shows and Favorite Albums (off by default), one row each per server, and the playlists switched on there
 //  (`HomePlaylistPins`). The hero reads the same lists. Both apps fetch them here and
 //  each draws the result in its own Home.
 //
@@ -29,10 +29,10 @@ nonisolated enum PersonalRows {
     /// Tiles per row. None of these rows pages; a playlist's own page lists the rest.
     static let rowLimit = 50
 
-    /// The video kinds with a favorites row: the hero and, until they have a music browser, iOS and Mac read only these.
+    /// The video kinds with a favorites row: the Favorites page's poster grid and the hero read only these.
     static let videoFavoriteKinds: [MediaLibrary.LibraryKind] = [.movies, .shows]
 
-    /// The library kinds with a favorites row on tvOS. Mixed libraries (home videos) have none.
+    /// The library kinds with a favorites row. Mixed libraries (home videos) have none.
     /// A music library's favorites are its albums on every server (Plex: rated above three stars).
     static let favoriteKinds: [MediaLibrary.LibraryKind] = videoFavoriteKinds + [.music]
 

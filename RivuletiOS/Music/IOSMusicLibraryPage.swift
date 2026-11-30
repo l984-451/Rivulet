@@ -4,21 +4,6 @@
 import Combine
 import SwiftUI
 
-/// Every signed-in server's music libraries, for the Library list. Music has no tab of its own.
-@MainActor
-final class IOSMusicLibraries: ObservableObject {
-    static let shared = IOSMusicLibraries()
-    @Published private(set) var libraries: [MediaLibrary] = []
-
-    /// Asks the servers again; a server that does not answer is left out until the registry's next generation.
-    func reload() async {
-        let found = await MusicProviderRegistry.shared.allMusicLibraries()
-        if !Task.isCancelled, found != libraries { libraries = found }
-    }
-
-    func clear() { libraries = [] }
-}
-
 /// Apple Music's Library page: a Recently Added shelf over Playlists, Artists, Albums, Songs and Genres.
 struct IOSMusicLibraryPage: View {
     let library: MediaLibrary
@@ -180,10 +165,10 @@ private struct IOSMusicHost: ViewModifier {
             }
             .task(id: "\(MusicProviderRegistry.shared.generation)|\(browse.sessionGeneration)|\(browse.hasServers)") {
                 if browse.hasServers {
-                    await IOSMusicLibraries.shared.reload()
+                    await MusicLibraries.shared.reload()
                     await MusicActions.loadPlaylists()
                 } else {
-                    IOSMusicLibraries.shared.clear()
+                    MusicLibraries.shared.clear()
                 }
             }
     }

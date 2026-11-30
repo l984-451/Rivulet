@@ -10,6 +10,9 @@ struct IOSAlbumPage: View {
     @State private var failed = false
 
     private var tracks: [MusicTrack] { detail?.tracks ?? [] }
+    /// The loaded album where it says more than the tile this page opened from.
+    private var artistName: String? { detail?.album.artistName ?? album.artistName }
+    private var year: Int? { detail?.album.year ?? album.year }
 
     var body: some View {
         List {
@@ -39,7 +42,7 @@ struct IOSAlbumPage: View {
                 .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
                 .padding(.bottom, 10)
             Text(album.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
-            if let artist = album.artistName {
+            if let artist = artistName {
                 Text(artist).font(.title3).foregroundStyle(Color.accentColor)
             }
             if let line = caption {
@@ -54,7 +57,7 @@ struct IOSAlbumPage: View {
 
     private var caption: String? {
         let genre = (detail?.genres ?? album.genres).first
-        return [genre, album.year.map(String.init)].compactMap { $0 }.joined(separator: " · ").nonEmpty
+        return [genre, year.map(String.init)].compactMap { $0 }.joined(separator: " · ").nonEmpty
     }
 
     /// One section per disc once there is more than one.

@@ -292,6 +292,9 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
         // A long-press just fired its menu; swallow the trailing Select so it
         // doesn't also toggle the row.
         if reorder.swallowsNextSelect { reorder.swallowsNextSelect = false; return }
+        // While a row moves, Select drops it, whichever of this callback and the drop
+        // recognizer sees the press first; it must never toggle the moving row.
+        if reorder.isMoving { reorder.drop(swallowingSelect: false); return }
         let item = rows[indexPath.item]
         switch item.kind {
         case .navigation(let target), .navigationValue(let target, _):

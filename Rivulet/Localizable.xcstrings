@@ -5033,9 +5033,7 @@
         }
       }
     },
-    "Recording in Progress" : {
-
-    },
+    "Recording in Progress" : {},
     "Rivulet is free and open source. A tip helps keep it going." : {
       "localizations" : {
         "de" : {
@@ -15292,9 +15290,7 @@
         }
       }
     },
-    "Playback Options" : {
-
-    },
+    "Playback Options" : {},
     "Playback Stopped" : {
       "localizations" : {
         "de" : {
@@ -15927,9 +15923,7 @@
         }
       }
     },
-    "Watch Live" : {
-
-    },
+    "Watch Live" : {},
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -27596,24 +27590,62 @@
         }
       }
     },
-    "Reloads the guide only, for when it stays empty or out of date." : {
-
+    "Reloads the guide only, for when it stays empty or out of date." : {},
+    "Refreshing Guide…" : {},
+    "Refresh Guide" : {},
+    "Processing…" : {},
+    "Loading guide" : {},
+    "Loading channels" : {},
+    "%@ (List)" : {},
+    "%lld channels" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld channel"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld channels"
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    "Refreshing Guide…" : {
-
-    },
-    "Refresh Guide" : {
-
-    },
-    "Processing…" : {
-
-    },
-    "Loading guide" : {
-
-    },
-    "Loading channels" : {
-
-    }
+    "Add to List…" : {},
+    "Add to List" : {},
+    "Add Rule…" : {},
+    "Africa" : {},
+    "Asia" : {},
+    "Word in the Channel Name" : {},
+    "This removes the list from this Apple TV. Its channels stay where they are." : {},
+    "The Guide lists every channel against the time. What's On shows rows of what is on now, with multiview, like the Apple TV app. List shows your categories beside their channels and what is on each." : {},
+    "Source" : {},
+    "Smart List" : {},
+    "Rename List" : {},
+    "Pin" : {},
+    "Original Version" : {},
+    "New Smart List…" : {},
+    "New Smart List" : {},
+    "New List…" : {},
+    "New List" : {},
+    "Name Contains…" : {},
+    "Name Contains" : {},
+    "Multilingual" : {},
+    "List Name" : {},
+    "List" : {},
+    "International" : {},
+    "Ex-Yugoslav" : {},
+    "Country or Language" : {},
+    "Search for a channel by name or number, or for what is on now." : {},
+    "Search channels" : {}
   },
   "version" : "1.0"
 }

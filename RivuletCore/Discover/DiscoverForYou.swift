@@ -16,8 +16,9 @@ final class DiscoverForYou {
     /// Builds the row once per `key`: coming back to the page keeps it, and a new key (Refresh, other
     /// servers or libraries) builds it again while the old row stays up.
     func load(key: [String], libraries: [MediaLibrary], providers: [any MediaProvider], ownership: DiscoverOwnership,
-              isShown: (MediaItem) -> Bool, service: DiscoverRecommendationService = DiscoverRecommendationService()) async {
+              isShown: (MediaItem) -> Bool, service: DiscoverRecommendationService? = nil) async {
         guard key != built else { return }
+        let service = service ?? DiscoverRecommendationService()
         let watched = await Self.watchHistory(libraries, providers: providers)
         guard !Task.isCancelled else { return }
         let candidates = await service.candidates(watched: watched).map(TMDBMediaMapper.item)

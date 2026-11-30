@@ -27,7 +27,7 @@ nonisolated struct WatchedTitle: Sendable {
     var userRating: Double?
 }
 
-extension WatchedTitle {
+nonisolated extension WatchedTitle {
     init(_ meta: PlexMetadata) {
         self.init(genres: meta.genreTags, cast: meta.castNames, directors: meta.directorNames,
                   tmdbID: meta.tmdbId, tmdbType: meta.tmdbMediaType, lastViewedAt: meta.lastViewedAt,
@@ -53,7 +53,7 @@ extension WatchedTitle {
     }
 }
 
-struct FeatureProfile {
+nonisolated struct FeatureProfile {
     var keywords: [String: Double] = [:]
     var genres: [String: Double] = [:]
     var cast: [String: Double] = [:]

@@ -473,7 +473,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         PictureNudge.setSteps(pictureNudge, for: picturePosition)
     }
 
-    /// Read again at each item: Settings may have changed it since.
+    /// The adjustment kept for the position in use.
     private func loadPictureNudge() {
         pictureNudge = PictureNudge.steps(for: picturePosition)
     }

@@ -34,7 +34,6 @@ enum SettingsDescriptorStore {
         // so they cannot have their own entry. Fall back on the row KIND, which
         // is what the panel wants to explain anyway.
         if id.hasPrefix("homeRow_") { return descriptors["homeRowItem"] }
-        if id.hasPrefix("pictureAdjust") { return descriptors["pictureAdjust"] }
         if id.hasPrefix("pinnedCollection_") { return descriptors["pinnedCollection"] }
         if id.hasPrefix("homePlaylist_") { return descriptors["homePlaylist"] }
         if id.hasPrefix("fav_") { return descriptors["liveTVFavoriteRow"] }
@@ -268,18 +267,6 @@ enum SettingsDescriptorStore {
         "stereoWithSubwoofer": SettingDescriptor(
             icon: "hifispeaker.2",
             description: "Plays surround soundtracks as stereo with the subwoofer channel mixed into left and right, for 2.1 speakers on a stereo connection."
-        ),
-        PicturePosition.key: SettingDescriptor(
-            icon: "arrow.up.and.down.square",
-            description: "Moves a wide film to the top or bottom of the screen instead of centering it between black bars. Titles with preview thumbnails on the server are placed sooner."
-        ),
-        PicturePosition.showsInPlayerKey: SettingDescriptor(
-            icon: "arrow.up.and.down.square",
-            description: "Shows a Picture Position button in the player's controls, to move the picture while watching."
-        ),
-        "pictureAdjust": SettingDescriptor(
-            icon: "arrow.up.and.down.square",
-            description: "Moves the picture up or down from its position in small steps. Top and Bottom each keep their own. Picture Position in Player adjusts it while watching."
         ),
         "dolbyVisionFEL": SettingDescriptor(
             icon: "4k.tv",
@@ -711,7 +698,6 @@ enum SettingsDescriptorStore {
         case .profilePickerPicker: return ("person.2.circle", .systemBlue)
         case .skipModePicker: return ("forward.end", .systemBlue)
         case .creditsPicker: return ("list.and.film", .systemPurple)
-        case .pictureAdjust: return ("arrow.up.and.down.square", .systemPurple)
         case .cinemaTrailersPicker: return ("film.stack", .systemPurple)
         case .skipIntervalPicker: return ("forward.fill", .systemBlue)
         case .skipBackIntervalPicker: return ("backward.fill", .systemBlue)

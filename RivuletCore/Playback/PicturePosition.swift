@@ -18,19 +18,6 @@ enum PicturePosition: String, CaseIterable, Sendable {
         get { UserDefaults.standard.string(forKey: key).flatMap(PicturePosition.init(rawValue:)) ?? .center }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
-
-    /// Whether the player's controls offer the Picture Position menu. Off by default:
-    /// it is for projector setups, and Settings has the same choice.
-    static let showsInPlayerKey = "picturePositionInPlayer"
-
-    static var showsInPlayer: Bool {
-        UserDefaults.standard.object(forKey: showsInPlayerKey) as? Bool ?? false
-    }
-
-    var next: PicturePosition {
-        let all = Self.allCases
-        return all[(all.firstIndex(of: self)! + 1) % all.count]
-    }
 }
 
 /// The viewer's adjustment on top of a Picture Position, in stepper steps (positive is

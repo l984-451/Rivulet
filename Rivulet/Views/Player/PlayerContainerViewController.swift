@@ -955,6 +955,10 @@ class PlayerContainerViewController: UIViewController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshQualityCard() }
             .store(in: &cancellables)
+        vm.$picturePosition.combineLatest(vm.$pictureNudge)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshPictureCard() }
+            .store(in: &cancellables)
 
         // Content filter: present only while filtering is on in Settings, so
         // nobody who doesn't use it pays a rail slot for it. Its menu pauses it
@@ -1332,11 +1336,14 @@ class PlayerContainerViewController: UIViewController {
         case .playbackOptions:
             // One card per setting; a new setting is one more entry here and one menu builder below.
             let quality = Self.qualityCardText(vm)
+            let picture = Self.pictureCardText(vm)
             let row = PlayerCardRowView(cards: [
                 .init(title: String(localized: "Speed"), value: Self.speedLabel(vm.playbackSpeed),
                       isCurrent: playbackCard == 0, onSelect: { [weak self] in self?.openPlaybackMenu(card: 0) }),
                 .init(title: String(localized: "Quality"), value: quality.value, detail: quality.detail,
                       isCurrent: playbackCard == 1, onSelect: { [weak self] in self?.openPlaybackMenu(card: 1) }),
+                .init(title: String(localized: "Picture"), value: picture.value, detail: picture.detail,
+                      isCurrent: playbackCard == 2, onSelect: { [weak self] in self?.openPlaybackMenu(card: 2) }),
             ])
             playbackOptionsRow = row
             return (row, nil)
@@ -1366,6 +1373,18 @@ class PlayerContainerViewController: UIViewController {
         guard let vm = viewModel, let row = playbackOptionsRow, openPaneTab == .playbackOptions else { return }
         let text = Self.qualityCardText(vm)
         row.setValue(text.value, detail: text.detail, at: 1)
+    }
+
+    /// The position, and the adjustment on it when there is one.
+    private static func pictureCardText(_ vm: UniversalPlayerViewModel) -> (value: String, detail: String?) {
+        (vm.picturePosition.title, vm.picturePosition != .center && vm.pictureNudge != 0
+            ? PictureNudge.formatted(vm.pictureNudge) : nil)
+    }
+
+    private func refreshPictureCard() {
+        guard let vm = viewModel, let row = playbackOptionsRow, openPaneTab == .playbackOptions else { return }
+        let text = Self.pictureCardText(vm)
+        row.setValue(text.value, detail: text.detail, at: 2)
     }
 
     /// Speed: AVKit's set, the current pick checked.
@@ -1398,11 +1417,51 @@ class PlayerContainerViewController: UIViewController {
         })
     }
 
+    /// Picture: where a letterboxed picture sits, saved for every title. Away from Center the
+    /// adjustment shows on the checked row, and Move Up, Move Down and Reset step it with the
+    /// menu left open so the picture can be watched while it moves.
+    private func pictureMenu(_ vm: UniversalPlayerViewModel) -> CardTrackListView {
+        let positions = PicturePosition.allCases
+        let current = vm.picturePosition
+        let adjustable = current != .center && vm.canAdjustPicture(in: view.bounds.size)
+        let rows = positions.enumerated().map { index, position in
+            CardTrackListView.Row(title: position.title,
+                                  subtitle: adjustable && position == current ? PictureNudge.formatted(vm.pictureNudge) : nil,
+                                  trackId: index, isSelected: position == current)
+        }
+        weak var menu: CardTrackListView?
+        func adjust(_ title: String, by steps: @escaping (Int) -> Int) -> CardActionConfig {
+            CardActionConfig(title: title) { [weak vm] _ in
+                guard let vm else { return }
+                vm.adjustPictureNudge(bySteps: steps(vm.pictureNudge))
+                if let index = positions.firstIndex(of: current) {
+                    menu?.updateTrack(index, subtitle: PictureNudge.formatted(vm.pictureNudge))
+                }
+            }
+        }
+        let actions = !adjustable ? [] : [
+            adjust(String(localized: "Move Up")) { _ in 1 },
+            adjust(String(localized: "Move Down")) { _ in -1 },
+            adjust(String(localized: "Reset")) { -$0 },
+        ]
+        let list = CardTrackListView(header: String(localized: "Picture"), rows: rows, actions: actions,
+                                     onSelect: { [weak vm, weak self] index in
+            if let index, positions.indices.contains(index) { vm?.setPicturePosition(positions[index]) }
+            self?.activeRailPanel?.dismissPanel()
+        })
+        menu = list
+        return list
+    }
+
     /// Opens a card's menu over the Playback Options pill. A pane and a popup cannot share the
     /// panel slot, so the pane closes under the menu and comes back when the menu does.
     private func openPlaybackMenu(card: Int) {
         guard let vm = viewModel, let rail else { return }
-        let menu = card == 0 ? speedMenu(vm) : qualityMenu(vm)
+        let menu = switch card {
+        case 0: speedMenu(vm)
+        case 1: qualityMenu(vm)
+        default: pictureMenu(vm)
+        }
         guard presentRailPanel(content: menu, width: CardTrackListView.menuWidth, from: rail.playbackOptionsButton),
               let popup = activeRailPanel else { return }
         playbackCard = card

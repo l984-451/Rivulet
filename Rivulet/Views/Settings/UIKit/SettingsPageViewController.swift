@@ -201,7 +201,7 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
     }
 
     /// Re-read every visible row's value in place, keeping focus where it is.
-    func refreshVisibleValues() {
+    private func refreshVisibleValues() {
         guard let collectionView else { return }
         for cell in collectionView.visibleCells {
             guard let cell = cell as? SettingsCell,
@@ -309,8 +309,8 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
             didChange?(get(), self)
         case .cycle(let value, let next):
             next()
-            // Another row's value can follow this one (Adjust shows Picture Position's own).
-            refreshVisibleValues()
+            (collectionView.cellForItem(at: indexPath) as? SettingsCell)?.updateValue(value())
+            refreshDimmedRows()
         case .action(_, let handler):
             handler(self)
         case .option(_, let select):

@@ -375,11 +375,8 @@ final class PicturePositionTests: XCTestCase {
         XCTAssertEqual(PictureNudge.formatted(-3), "-3")
     }
 
-    func testPositionCycles() {
-        // Listed as they sit on the screen; Center stays the default.
+    func testPositionOrder() {
+        // Listed as they sit on the screen, which is the order the menu lists them.
         XCTAssertEqual(PicturePosition.allCases, [.top, .center, .bottom])
-        XCTAssertEqual(PicturePosition.top.next, .center)
-        XCTAssertEqual(PicturePosition.center.next, .bottom)
-        XCTAssertEqual(PicturePosition.bottom.next, .top)
     }
 }

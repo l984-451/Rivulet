@@ -2973,28 +2973,6 @@
         }
       }
     },
-    "Adjust" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anpassen"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Προσαρμογή"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ajuster"
-          }
-        }
-      }
-    },
     "Ads" : {
       "localizations" : {
         "de" : {
@@ -12698,50 +12676,6 @@
         }
       }
     },
-    "Moves a wide film to the top or bottom of the screen instead of centering it between black bars. Titles with preview thumbnails on the server are placed sooner." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verschiebt einen breiten Film an den oberen oder unteren Bildschirmrand, statt ihn zwischen schwarzen Balken zu zentrieren. Titel mit Vorschaubildern auf dem Server werden schneller platziert."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Μετακινεί μια φαρδιά ταινία στο πάνω ή κάτω μέρος της οθόνης αντί για το κέντρο, ανάμεσα σε μαύρες μπάρες. Με μικρογραφίες στον διακομιστή τοποθετείται πιο γρήγορα."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Place un film large en haut ou en bas de l’écran au lieu de le centrer entre des bandes noires. Les titres avec des miniatures d’aperçu sur le serveur sont placés plus vite."
-          }
-        }
-      }
-    },
-    "Moves the picture up or down from its position in small steps. Top and Bottom each keep their own. Picture Position in Player adjusts it while watching." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verschiebt das Bild in kleinen Schritten nach oben oder unten. Oben und Unten haben je einen eigenen Wert. Auch im Player einstellbar."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Μετακινεί την εικόνα πάνω ή κάτω με μικρά βήματα. Το Πάνω και το Κάτω έχουν δική τους τιμή. Ρυθμίζεται και κατά την αναπαραγωγή."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Déplace l’image vers le haut ou le bas depuis sa position, par petits pas. Haut et Bas gardent chacun leur réglage. « Position de l’image dans le lecteur » permet de l’ajuster pendant la lecture."
-          }
-        }
-      }
-    },
     "Movie" : {
       "localizations" : {
         "de" : {
@@ -14948,50 +14882,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Image"
-          }
-        }
-      }
-    },
-    "Picture Position" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bildposition"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Θέση εικόνας"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Position de l’image"
-          }
-        }
-      }
-    },
-    "Picture Position in Player" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bildposition im Player"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Θέση εικόνας στη συσκευή αναπαραγωγής"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Position de l’image dans le lecteur"
           }
         }
       }
@@ -20063,28 +19953,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Demande confirmation avant de fermer la multivue."
-          }
-        }
-      }
-    },
-    "Shows a Picture Position button in the player's controls, to move the picture while watching." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zeigt in den Bedienelementen des Players eine Taste „Bildposition“, um das Bild während der Wiedergabe zu verschieben."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Εμφανίζει ένα κουμπί «Θέση εικόνας» στα χειριστήρια της συσκευής αναπαραγωγής, για μετακίνηση της εικόνας κατά την παρακολούθηση."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Affiche un bouton Position de l’image dans les commandes du lecteur, pour déplacer l’image pendant la lecture."
           }
         }
       }

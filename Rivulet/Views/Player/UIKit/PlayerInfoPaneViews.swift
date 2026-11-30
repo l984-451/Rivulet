@@ -436,6 +436,11 @@ final class PlayerCardRowView: UIView {
         /// "Watching", "Episode 4"... above the title.
         var eyebrow: String?
         var title: String
+        /// Set: a text-only setting card (`title` names it, this is its current value) with no image.
+        var value: String? = nil
+        /// A line under `value` on a setting card.
+        var detail: String? = nil
+        /// The card focus lands on when the row is entered.
         var isCurrent: Bool
         var onSelect: () -> Void
     }
@@ -498,6 +503,12 @@ final class PlayerCardRowView: UIView {
         (cells.first(where: \.isCurrent) ?? cells.first).map { [$0] } ?? []
     }
 
+    /// Rewrites a setting card's value in place.
+    func setValue(_ value: String, detail: String?, at index: Int) {
+        guard cells.indices.contains(index) else { return }
+        cells[index].setValue(value, detail: detail)
+    }
+
     /// Puts the current item in the second slot before the pane appears, the
     /// focus engine's resting place for it, so entering the row doesn't scroll.
     func scrollToCurrent() {
@@ -540,6 +551,11 @@ private final class PlayerThumbnailCardView: UIControl {
         clip.layer.borderColor = UIColor.white.withAlphaComponent(0.05).cgColor
         clip.clipsToBounds = true
         clip.isUserInteractionEnabled = false
+
+        if let value = card.value {
+            buildSettingCard(in: clip, name: card.title, value: value, detail: card.detail)
+            return
+        }
 
         imageView.contentMode = .scaleAspectFill
         let band = CardBandGradientView()
@@ -593,6 +609,55 @@ private final class PlayerThumbnailCardView: UIControl {
     deinit { imageTask?.cancel() }
 
     func setImage(_ image: UIImage) { imageView.image = image }
+
+    private let valueLabel = UILabel()
+    private let detailLabel = UILabel()
+
+    /// A setting card: its name over the current value, an optional line under it.
+    private func buildSettingCard(in clip: UIView, name: String, value: String, detail: String?) {
+        let nameLabel = UILabel()
+        nameLabel.text = name
+        nameLabel.font = .systemFont(ofSize: 25, weight: .medium)
+        nameLabel.textColor = UIColor.white.withAlphaComponent(0.5)
+        valueLabel.font = .systemFont(ofSize: 44, weight: .bold)
+        valueLabel.textColor = .white
+        valueLabel.adjustsFontSizeToFitWidth = true
+        valueLabel.minimumScaleFactor = 0.6
+        detailLabel.font = .systemFont(ofSize: 21, weight: .medium)
+        detailLabel.textColor = UIColor.white.withAlphaComponent(0.5)
+        detailLabel.numberOfLines = 2
+        setValue(value, detail: detail)
+        accessibilityLabel = name
+        isAccessibilityElement = true
+        [nameLabel, valueLabel, detailLabel].forEach {
+            clip.addSubview($0)
+            $0.translatesAutoresizingMaskIntoConstraints = false
+        }
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: PlayerCardRowView.cardSize.width),
+            heightAnchor.constraint(equalToConstant: PlayerCardRowView.cardSize.height),
+            clip.topAnchor.constraint(equalTo: topAnchor),
+            clip.bottomAnchor.constraint(equalTo: bottomAnchor),
+            clip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            clip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            nameLabel.topAnchor.constraint(equalTo: clip.topAnchor, constant: 24),
+            nameLabel.leadingAnchor.constraint(equalTo: clip.leadingAnchor, constant: 24),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: clip.trailingAnchor, constant: -24),
+            valueLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            valueLabel.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -24),
+            valueLabel.centerYAnchor.constraint(equalTo: clip.centerYAnchor, constant: 8),
+            detailLabel.topAnchor.constraint(equalTo: valueLabel.bottomAnchor, constant: 6),
+            detailLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -24),
+        ])
+    }
+
+    func setValue(_ value: String, detail: String?) {
+        valueLabel.text = value
+        detailLabel.text = detail
+        detailLabel.isHidden = detail == nil
+        accessibilityValue = [value, detail].compactMap { $0 }.joined(separator: ", ")
+    }
 
     override var canBecomeFocused: Bool { true }
 

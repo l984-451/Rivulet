@@ -372,11 +372,7 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
         if let genreID = filter.genreID {
             items.append(URLQueryItem(name: type == 9 ? "genre" : "album.genre", value: genreID))
         }
-        if filter.favoritesOnly {
-            // ">>=" is Plex's "greater than"; the threshold matches PlexUserRating.isFavorite.
-            let threshold = Int(PlexUserRating.favoriteStarThreshold * PlexUserRating.starScale)
-            items.append(URLQueryItem(name: "userRating>>", value: "\(threshold)"))
-        }
+        if filter.favoritesOnly { items.append(PlexUserRating.favoriteQueryItem) }
         return items
     }
 }

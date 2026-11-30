@@ -64,7 +64,8 @@ enum LibraryViewMode: String {
 
 // MARK: - LibraryFilterMenu
 
-/// The View menu's filter group: Genre and Decade submenus (All first) and an Unwatched Only toggle.
+/// The View menu's filter group: Genre and Decade submenus (All first), an Unwatched Only toggle and,
+/// where the page offers it (Favorites), a Watched Only one.
 enum LibraryFilterMenu {
     /// The View button's label while a filter is on, e.g. "Action · 1990s · Unwatched"; nil when none is.
     static func summary(_ filter: LibraryFilter) -> String? {
@@ -72,6 +73,7 @@ enum LibraryFilterMenu {
         if let genre = filter.genre { parts.append(genre.name) }
         if let decade = filter.decade { parts.append(LibraryFilter.decadeTitle(decade)) }
         if filter.unwatchedOnly { parts.append(String(localized: "Unwatched")) }
+        if filter.watchedOnly { parts.append(String(localized: "Watched")) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -101,8 +103,13 @@ enum LibraryFilterMenu {
             children.append(UIMenu(title: String(localized: "Decade"), children: [all] + decades))
         }
         children.append(UIAction(title: String(localized: "Unwatched Only"), state: filter.unwatchedOnly ? .on : .off) { _ in
-            var next = filter; next.unwatchedOnly.toggle(); change(next)
+            var next = filter; next.unwatchedOnly.toggle(); next.watchedOnly = false; change(next)
         })
+        if options.offersWatched {
+            children.append(UIAction(title: String(localized: "Watched Only"), state: filter.watchedOnly ? .on : .off) { _ in
+                var next = filter; next.watchedOnly.toggle(); next.unwatchedOnly = false; change(next)
+            })
+        }
         return UIMenu(options: .displayInline, children: children)
     }
 }
@@ -290,8 +297,10 @@ final class MediaLibrarySortControl: UICollectionViewCell {
     private lazy var sortAtEdge: NSLayoutConstraint = sortButton.trailingAnchor.constraint(
         equalTo: contentView.trailingAnchor)
 
-    // MARK: - Public API
-
+    /// A page too short to reach the buttons (one favorite): they take focus from any column below,
+    /// and Up from the header's leading side lands on the leftmost button.
+    private var reachableFromEveryColumn = false
+    private let leadingGuide = UIFocusGuide()
 
     // MARK: - Init
 
@@ -316,8 +325,16 @@ final class MediaLibrarySortControl: UICollectionViewCell {
         contentView.addSubview(sortButton)
         contentView.addSubview(viewButton)
         contentView.addSubview(shuffleButton)
+        contentView.addLayoutGuide(leadingGuide)
+        leadingGuide.preferredFocusEnvironments = [sortButton]
+        leadingGuide.isEnabled = false
 
         NSLayoutConstraint.activate([
+            leadingGuide.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            leadingGuide.trailingAnchor.constraint(equalTo: sortButton.leadingAnchor, constant: -16),
+            leadingGuide.topAnchor.constraint(equalTo: contentView.topAnchor),
+            leadingGuide.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
             // Shuffle: left of Sort, and shown only with it.
             shuffleButton.trailingAnchor.constraint(equalTo: sortButton.leadingAnchor, constant: -16),
             shuffleButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
@@ -361,7 +378,7 @@ final class MediaLibrarySortControl: UICollectionViewCell {
     /// buttons hide, which also takes them out of the focus graph.
     func configure(title: String, count: Int, sortName: String, sortMenu: UIMenu,
                    view: LibraryViewMode, viewMenu: UIMenu?, filterSummary: String? = nil,
-                   onShuffle: (() -> Void)? = nil) {
+                   reachableFromEveryColumn: Bool = false, onShuffle: (() -> Void)? = nil) {
         titleLabel.text = title
         countLabel.text = view == .collections ? String(localized: "\(count) collections") : String(localized: "\(count) items")
         sortButton.configure(sortName: sortName)
@@ -371,6 +388,8 @@ final class MediaLibrarySortControl: UICollectionViewCell {
         self.onShuffle = onShuffle
         shuffleButton.isHidden = sortButton.isHidden || onShuffle == nil
         shuffleClearsTitle.isActive = !shuffleButton.isHidden
+        self.reachableFromEveryColumn = reachableFromEveryColumn
+        leadingGuide.isEnabled = reachableFromEveryColumn && !sortButton.isHidden && shuffleButton.isHidden
         viewButton.configure(view: view, menu: viewMenu, filterSummary: filterSummary)
         // Deactivate before activate, so the two are never active together.
         let beside = !viewButton.isHidden
@@ -386,6 +405,7 @@ final class MediaLibrarySortControl: UICollectionViewCell {
     private func buttonsReachable() -> Bool {
         guard let window, let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView else { return true }
         if focused.isDescendant(of: self) { return true }
+        if reachableFromEveryColumn { return focused.convert(focused.bounds, to: window).minY >= convert(bounds, to: window).maxY }
         let left = [shuffleButton, sortButton, viewButton].filter { !$0.isHidden }.map { $0.convert($0.bounds, to: window).minX }.min()
         guard let left else { return false }
         return focused.convert(focused.bounds, to: window).maxX > left

@@ -512,22 +512,25 @@ final class PlexProvider: MediaProvider, @unchecked Sendable {
     /// `PlexUserRating.isFavorite` and Music's favorites filter have it.
     var supportsFavorites: Bool { true }
 
+    /// A music library's favorites are its albums (type 9; the section's default listing is artists).
     func favorites(in library: MediaLibrary, limit: Int) async throws -> [MediaItem] {
         try await plexCall {
-            let threshold = Int(PlexUserRating.favoriteStarThreshold * PlexUserRating.starScale)
             let result = try await networkManager.getLibraryItemsWithTotal(
                 serverURL: serverURL, authToken: authToken,
                 sectionId: library.id,
                 size: limit,
                 sort: "titleSort",
-                // ">>=" is Plex's "greater than", as in Music's favorites filter.
-                filters: [URLQueryItem(name: "userRating>>", value: "\(threshold)")]
+                type: Self.favoritesType(library.kind),
+                filters: [PlexUserRating.favoriteQueryItem]
             )
             return result.items.map {
                 PlexMediaMapper.item($0, providerID: id, serverURL: serverURL, authToken: authToken)
             }
         }
     }
+
+    /// Plex's album type for a music library, nil (the section's own) otherwise.
+    static func favoritesType(_ kind: MediaLibrary.LibraryKind) -> Int? { kind == .music ? 9 : nil }
 
     /// Five stars, or no rating, as `PlexMusicProvider.setFavorite` does.
     func setFavorite(_ favorite: Bool, for ref: MediaItemRef) async throws {

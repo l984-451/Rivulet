@@ -112,21 +112,25 @@ final class PersonalRowsTests: XCTestCase {
         XCTAssertEqual(same.count, 1, "a blip keeps the same user's row")
     }
 
-    /// Favorite albums come from Jellyfin and Emby music libraries; Plex's music favorites are artists.
-    func test_requests_albumsSkipPlexMusic() {
+    /// A music library's favorites are albums on every server; the hero and the video-only apps skip them.
+    func test_requests_albumsComeFromEveryServersMusicLibrary() {
         let plex = StubMediaProvider(id: "plex:a", kind: .plex)
         let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
         plex.favoritesSupported = true
         jf.favoritesSupported = true
         let requests = PersonalRows.requests(
             libraries: [(plex, library("1", .music, provider: "plex:a"), "1"),
-                        (jf, library("a", .music, provider: "jellyfin:s"), "jellyfin:s/a")],
+                        (jf, library("a", .music, provider: "jellyfin:s"), "jellyfin:s/a"),
+                        (jf, library("m", .movies, provider: "jellyfin:s"), "jellyfin:s/m")],
             kinds: [.music])
-        XCTAssertEqual(requests.map(\.provider.id), ["jellyfin:s"])
+        XCTAssertEqual(requests.map(\.provider.id), ["plex:a", "jellyfin:s"])
         XCTAssertFalse(PersonalRows.showsFavorites(.music), "off by default")
+        PersonalRows.setShowsFavorites(true, .music)
+        XCTAssertTrue(PersonalRows.showsFavorites(.music))
+        XCTAssertEqual(PersonalRows.favoritesIdentifier(.music), "rivulet.favorites.albums")
         XCTAssertNil(PersonalRows.heroSource(.music))
-        XCTAssertFalse(PersonalRows.offersAlbumFavorites([plex]))
-        XCTAssertTrue(PersonalRows.offersAlbumFavorites([plex, jf]))
+        XCTAssertFalse(PersonalRows.videoFavoriteKinds.contains(.music))
+        XCTAssertTrue(PersonalRows.favoriteKinds.contains(.music))
     }
 
     func test_keeping_dropsRowsNothingAsksFor() {

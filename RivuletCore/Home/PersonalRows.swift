@@ -29,12 +29,11 @@ nonisolated enum PersonalRows {
     /// Tiles per row. None of these rows pages; a playlist's own page lists the rest.
     static let rowLimit = 50
 
-    /// The video kinds with a favorites row: the hero, the Favorites page and iOS read only these.
+    /// The video kinds with a favorites row: the hero and, until they have a music browser, iOS and Mac read only these.
     static let videoFavoriteKinds: [MediaLibrary.LibraryKind] = [.movies, .shows]
 
-    /// The library kinds with a favorites row on tvOS Home. Mixed libraries (home videos) have none.
-    /// A music library's favorites are albums on Jellyfin and Emby; Plex is left out (`requests`),
-    /// its music section's favorites are artists.
+    /// The library kinds with a favorites row on tvOS. Mixed libraries (home videos) have none.
+    /// A music library's favorites are its albums on every server (Plex: rated above three stars).
     static let favoriteKinds: [MediaLibrary.LibraryKind] = videoFavoriteKinds + [.music]
 
     static let favoritesChangedNotification = Notification.Name("homeFavoritesSettingChanged")
@@ -115,8 +114,7 @@ nonisolated enum PersonalRows {
     static func requests(libraries: [(provider: any MediaProvider, library: MediaLibrary, key: String)],
                          kinds: [MediaLibrary.LibraryKind]) -> [FavoritesRequest] {
         var found: [FavoritesRequest] = []
-        for (provider, library, key) in libraries where kinds.contains(library.kind) && provider.supportsFavorites
-            && !(library.kind == .music && provider.kind == .plex) {
+        for (provider, library, key) in libraries where kinds.contains(library.kind) && provider.supportsFavorites {
             if let i = found.firstIndex(where: { $0.provider.id == provider.id && $0.kind == library.kind }) {
                 found[i].libraries.append(library)
             } else {
@@ -129,11 +127,6 @@ nonisolated enum PersonalRows {
     /// Whether any server has favorites, so Settings offers the rows.
     static func offersFavorites(_ providers: [any MediaProvider]) -> Bool {
         providers.contains { $0.supportsFavorites }
-    }
-
-    /// Whether a server has favorite albums (Jellyfin, Emby), so Settings offers Favorite Albums.
-    static func offersAlbumFavorites(_ providers: [any MediaProvider]) -> Bool {
-        providers.contains { $0.supportsFavorites && $0.kind != .plex }
     }
 
     /// Fetches the rows. A row whose fetch fails keeps its last items from `previous`, so a

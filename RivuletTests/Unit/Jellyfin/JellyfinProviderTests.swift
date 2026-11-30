@@ -297,6 +297,22 @@ final class JellyfinProviderTests: XCTestCase {
         XCTAssertEqual(query["limit"], "25")
     }
 
+    /// A music library's favorites are its albums, mapped as music tiles.
+    func test_favorites_inAMusicLibraryAreItsAlbums() async throws {
+        server.respond("/Items", body: """
+        {"Items":[{"Name":"Tokyo","Id":"c262","SortName":"tokyo","ProductionYear":2014,"Type":"MusicAlbum",
+                   "UserData":{"IsFavorite":true},"ImageTags":{"Primary":"879b"}}],"TotalRecordCount":1}
+        """)
+        let library = MediaLibrary(id: "lib-music", providerID: "jellyfin:srv", title: "Music", kind: .music)
+        let items = try await provider().favorites(in: library, limit: 25)
+        let query = URLComponents(url: try XCTUnwrap(server.requests.first?.url), resolvingAgainstBaseURL: false)?
+            .queryItems?.reduce(into: [String: String]()) { $0[$1.name.lowercased()] = $1.value } ?? [:]
+        XCTAssertEqual(query["includeitemtypes"], "MusicAlbum")
+        XCTAssertEqual(query["filters"], "IsFavorite")
+        XCTAssertEqual(items.map(\.title), ["Tokyo"])
+        XCTAssertEqual(items.first?.isMusic, true)
+    }
+
     func test_fullDetail_series_fetchesNextUp() async throws {
         server.respond("/Items/show1", body: JellyfinFixtures.series)
         server.respond("/Shows/NextUp", body: #"{"Items":[\#(JellyfinFixtures.episode)],"TotalRecordCount":1}"#)

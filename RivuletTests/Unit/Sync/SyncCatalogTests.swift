@@ -24,6 +24,7 @@ final class SyncCatalogTests: XCTestCase {
         XCTAssertTrue(SyncCatalog.isSynced("homePlaylistPins_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("showHomeFavoriteMovies_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("showHomeFavoriteShows_user_7"))
+        XCTAssertTrue(SyncCatalog.isSynced("showHomeFavoriteAlbums_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("homeHeroSources_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("homeHeroSources"), "a profile-less device")
         XCTAssertTrue(SyncCatalog.isSynced("heroPlaylistPins_user_7"))

@@ -96,7 +96,7 @@ protocol MediaProvider: Sendable, Identifiable {
     /// Whether the server has favorites (Jellyfin's flag; Plex: rated above
     /// three stars). Settings offers the favorites rows only then.
     var supportsFavorites: Bool { get }
-    /// The library's favorites, by name, at most `limit`.
+    /// The library's favorites, by name, at most `limit`. A music library's are its albums.
     /// Home asks for them per movie or TV library while that kind's favorites
     /// row is on in Settings > Home > Rows. Default: none.
     func favorites(in library: MediaLibrary, limit: Int) async throws -> [MediaItem]

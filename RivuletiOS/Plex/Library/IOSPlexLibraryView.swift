@@ -116,6 +116,7 @@ struct IOSLibraryMenu: View {
                 if let name = group.name {
                     Text(name).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, 16).padding(.vertical, 4)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 ForEach(group.libraries) { library in
                     row(Text(verbatim: library.title), icon: library.iosIcon, .library(library))
@@ -134,10 +135,10 @@ struct IOSLibraryMenu: View {
     private func row(_ title: Text, icon: String, _ value: IOSLibrarySelection) -> some View {
         Button { pick(value) } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 24)
+                Image(systemName: icon).frame(width: 24).accessibilityHidden(true)
                 title.lineLimit(1)
                 Spacer(minLength: 16)
-                if value == selection { Image(systemName: "checkmark").fontWeight(.semibold) }
+                if value == selection { Image(systemName: "checkmark").fontWeight(.semibold).accessibilityHidden(true) }
             }
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 44)

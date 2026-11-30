@@ -35,6 +35,7 @@ struct IOSRootView: View {
     @State private var tabBarPlacement: TabBarPlacement?
     /// The library menu on the top bar's Library item.
     @State private var showingLibraryMenu = false
+    @State private var tabViewReported = false
     @Namespace private var homeZoom
     @Namespace private var discoverZoom
     @Namespace private var libraryZoom
@@ -94,6 +95,7 @@ struct IOSRootView: View {
                         sidebarStack("favorites") { IOSFavoritesView(showsAccount: true) }
                     }
                     .defaultVisibility(.hidden, for: .tabBar)
+                    .customizationID("favorites")
                 }
                 // Not by `id`: that is the server's own section number, so two servers collide and UIKit's sidebar throws.
                 ForEach(showsSidebarLibraries ? videoLibraries : [], id: \.self) { library in
@@ -241,7 +243,12 @@ struct IOSRootView: View {
     /// selects whichever of its tabs was picked last, so any of them counts.
     private var tabSelection: Binding<String> {
         Binding(get: { selectedTab }, set: { tab in
-            if tab == "library" || Self.isSidebarTab(tab), showsSidebarLibraries, tabBarPlacement == .topBar {
+            // The tab view reports its starting selection once, unchanged, on first appearance.
+            let startup = !tabViewReported && tab == selectedTab
+            tabViewReported = true
+            // A library the user dragged into the top bar is its own item: it selects, no menu.
+            let ownItem = tabCustomization[tab: tab].tabBarVisibility == .visible
+            if !startup, !ownItem, tab == "library" || Self.isSidebarTab(tab), showsSidebarLibraries, tabBarPlacement == .topBar {
                 showingLibraryMenu = true
             }
             selectedTab = tab

@@ -42,6 +42,8 @@ actor JellyfinLiveTVProvider: LiveTVProvider {
 
     /// Each sync supersedes the last, so a probe still in flight at sign-out cannot install a source.
     @MainActor private static var syncTask: Task<Void, Never>?
+    /// The user the installed source belongs to: a user switch keeps the source id, not the channels or token.
+    @MainActor private static var sourceUserID: String?
 
     /// Shows or hides the signed-in server's Live TV; the task ends once the source is found again.
     @MainActor
@@ -59,8 +61,13 @@ actor JellyfinLiveTVProvider: LiveTVProvider {
         syncTask?.cancel()
         guard let provider else {
             hiddenSource = nil
+            sourceUserID = nil
             store.setServerSource(nil, of: .jellyfin)
             return nil
+        }
+        if sourceUserID != provider.userID {
+            sourceUserID = nil
+            store.setServerSource(nil, of: .jellyfin)
         }
         let task = Task { @MainActor in
             let probe: JFLiveQuery<JFLiveChannel>
@@ -90,6 +97,7 @@ actor JellyfinLiveTVProvider: LiveTVProvider {
                 guard !Task.isCancelled else { return }
                 let canRecord = me?.policy?.isAdministrator == true || me?.policy?.enableLiveTvManagement == true
                 store.setServerSource(JellyfinLiveTVProvider(provider: provider, canRecord: canRecord), of: .jellyfin)
+                sourceUserID = provider.userID
             }
         }
         syncTask = task

@@ -2,6 +2,31 @@
 
 import Foundation
 
+/// How a switch to a saved Jellyfin or Emby user ended. The user's token is tried before anything changes.
+enum ServerUserSwitchResult: Equatable {
+    case switched
+    /// Already the active user: nothing to do.
+    case unchanged
+    /// The server no longer accepts this user's token.
+    case signInAgain
+    case unreachable
+    case failed
+
+    var didSwitch: Bool { self == .switched }
+
+    static var failureTitle: String { String(localized: "Couldn't Switch User") }
+
+    /// What the picker tells the user; nil when the switch went through or had nothing to do.
+    func message(userName: String) -> String? {
+        switch self {
+        case .switched, .unchanged: nil
+        case .signInAgain: String(localized: "\(userName)'s sign-in has expired. Remove this user and add them again.")
+        case .unreachable: String(localized: "Couldn't reach the server. Check the connection and try again.")
+        case .failed: String(localized: "Couldn't switch to \(userName).")
+        }
+    }
+}
+
 /// The Jellyfin and Emby users the profile pickers offer, the way Plex Home users are offered.
 /// A server with one signed-in user offers none: there is nothing to switch to.
 @MainActor
@@ -38,14 +63,14 @@ enum ServerUserProfiles {
 
     static var canSwitch: Bool { JellyfinSession.users.count > 1 || EmbySession.users.count > 1 }
 
-    /// Makes `profile` its server's active user. True when it already was.
+    /// Makes `profile` its server's active user.
     @discardableResult
-    static func switchTo(_ profile: Profile) async -> Bool {
-        guard !profile.isActive else { return true }
+    static func switchTo(_ profile: Profile) async -> ServerUserSwitchResult {
+        guard !profile.isActive else { return .unchanged }
         switch profile.kind {
         case .jellyfin: return await JellyfinSession.switchUser(to: profile.userID)
         case .emby: return await EmbySession.switchUser(to: profile.userID)
-        default: return false
+        default: return .failed
         }
     }
 

@@ -41,6 +41,7 @@ final class PlexSession: ObservableObject {
     /// The registry is being rebuilt by `authChanged()`, which refreshes itself.
     private var repopulating = false
     private var secondaryIDs: [String] = []
+    private var secondaryServers: [String] = []
 
     init() {
         // The auth manager owns identity and hands content off to the host's
@@ -61,14 +62,18 @@ final class PlexSession: ObservableObject {
             Task { await PlexExtraServers.shared.refresh(plexToken: token) }
         }
         // Jellyfin and Emby sign in and out through the registry; follow it.
-        secondaryIDs = MediaProviderRegistry.shared.secondaryProviders.map(\.id)
+        secondaryIDs = MediaProviderRegistry.shared.secondaryProviders.map(\.sessionKey)
+        secondaryServers = MediaProviderRegistry.shared.secondaryProviders.map(\.id)
         MediaProviderRegistry.shared.onSecondaryProvidersChanged = { [weak self] providers in
             // The servers' Live TV follows every sign-in, sign-out and profile change (shared with tvOS).
             OtherServerKind.configureLiveTV(secondary: providers, restricted: PlexUserProfileManager.shared.isRestrictedProfile)
             guard let self else { return }
-            let ids = providers.map(\.id)
-            defer { secondaryIDs = ids }
+            let ids = providers.map(\.sessionKey)
+            let servers = providers.map(\.id)
+            defer { secondaryIDs = ids; secondaryServers = servers }
             guard !repopulating, ids != secondaryIDs else { return }
+            // The same servers under another user: open pages belong to the last one, as after a profile change.
+            if servers == secondaryServers { contentSessionChanged() }
             Task { await self.refresh() }
         }
         // The registry was filled before this ran, so the first pass is ours.

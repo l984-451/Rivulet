@@ -40,8 +40,8 @@ struct OtherServerKind {
     let addUser: (String, String) async throws -> Void
     /// `addUser` by a code approved on a device signed in as that user; nil where the server has none.
     let addUserWithQuickConnect: (((String) -> Void) async throws -> Void)?
-    /// Makes a kept user the active one. False when nothing changed.
-    let switchUser: (String) async -> Bool
+    /// Makes a kept user the active one, after trying that user's token.
+    let switchUser: (String) async -> ServerUserSwitchResult
     let removeUser: (String) async -> Void
 
     struct ServerUser: Identifiable, Equatable {

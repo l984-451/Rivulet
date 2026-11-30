@@ -12,6 +12,8 @@ struct IOSServerSignInView: View {
     @State private var password = ""
     @State private var isChecking = false
     @State private var failure: String?
+    /// Why a user switch did not happen.
+    @State private var switchFailure: String?
     @State private var quickConnectCode: String?
     @State private var quickConnectTask: Task<Void, Never>?
     /// Bumped after a sign-in or sign-out, so the page re-reads the stored account.
@@ -57,6 +59,11 @@ struct IOSServerSignInView: View {
         } message: {
             Text(failure ?? "")
         }
+        .alert(ServerUserSwitchResult.failureTitle, isPresented: Binding(get: { switchFailure != nil }, set: { if !$0 { switchFailure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: switchFailure ?? "")
+        }
         .alert(quickConnectCode ?? "", isPresented: Binding(get: { quickConnectCode != nil },
                                                              set: { if !$0 { quickConnectCode = nil } })) {
             Button("Cancel", role: .cancel) { quickConnectTask?.cancel() }
@@ -74,7 +81,8 @@ struct IOSServerSignInView: View {
                 ForEach(users.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { user in
                     Button {
                         Task {
-                            await server.switchUser(user.id)
+                            let result = await server.switchUser(user.id)
+                            switchFailure = result.message(userName: user.name)
                             revision += 1
                         }
                     } label: {

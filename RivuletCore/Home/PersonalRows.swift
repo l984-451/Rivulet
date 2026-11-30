@@ -20,6 +20,8 @@ nonisolated struct PersonalRow: Sendable, Equatable {
     /// The library a favorites row follows on Home; nil for a playlist.
     var libraryKey: String?
     var items: [MediaItem]
+    /// The server user the items were fetched for (`MediaProvider.accountID`); a row of another user is never kept.
+    var accountID: String?
 }
 
 nonisolated enum PersonalRows {
@@ -128,11 +130,14 @@ nonisolated enum PersonalRows {
                 if !items.isEmpty {
                     next.append(PersonalRow(id: id, providerID: request.provider.id, title: favoritesTitle(request.kind),
                                             identifier: favoritesIdentifier(request.kind),
-                                            libraryKey: request.libraryKey, items: Array(items.prefix(rowLimit))))
+                                            libraryKey: request.libraryKey, items: Array(items.prefix(rowLimit)),
+                                            accountID: request.provider.accountID))
                 }
             } catch {
                 DiagLog.error(.servers, "\(request.provider.kind) favorites failed: \(DiagLog.describe(error))")
-                if let kept = previous.first(where: { $0.id == id }) { next.append(kept) }
+                if let kept = previous.first(where: { $0.id == id && $0.accountID == request.provider.accountID }) {
+                    next.append(kept)
+                }
             }
         }
         for pin in pins {
@@ -143,20 +148,24 @@ nonisolated enum PersonalRows {
                 let items = try await provider.playlistEntries(ref).entries.prefix(rowLimit).map(\.item)
                 guard !items.isEmpty else { continue }
                 next.append(PersonalRow(id: id, providerID: pin.providerID, title: currentTitle(pin) ?? pin.title,
-                                        identifier: id, libraryKey: nil, items: items))
+                                        identifier: id, libraryKey: nil, items: items, accountID: provider.accountID))
             } catch {
                 DiagLog.error(.servers, "\(provider.kind) pinned playlist failed: \(DiagLog.describe(error))")
-                if let kept = previous.first(where: { $0.id == id }) { next.append(kept) }
+                if let kept = previous.first(where: { $0.id == id && $0.accountID == provider.accountID }) {
+                    next.append(kept)
+                }
             }
         }
         return next
     }
 
     /// Drops the rows nothing asks for now, so a row just switched off leaves Home before the refetch ends.
-    static func keeping(_ rows: [PersonalRow], kinds: [MediaLibrary.LibraryKind], pins: [HomePlaylistPins.Pin]) -> [PersonalRow] {
+    /// A row fetched for another user of its server goes too (`accountFor` names the server's current one).
+    static func keeping(_ rows: [PersonalRow], kinds: [MediaLibrary.LibraryKind], pins: [HomePlaylistPins.Pin],
+                        accountFor: (String) -> String? = { _ in nil }) -> [PersonalRow] {
         let wanted = Set(pins.map { playlistRowID(providerID: $0.providerID, playlistID: $0.playlistID) }
             + kinds.map(favoritesIdentifier))
-        return rows.filter { wanted.contains($0.identifier) }
+        return rows.filter { wanted.contains($0.identifier) && $0.accountID == accountFor($0.providerID) }
     }
 
     /// The rows Home draws, not those fetched for the hero alone.

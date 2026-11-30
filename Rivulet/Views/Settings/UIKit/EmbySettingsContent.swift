@@ -80,8 +80,13 @@ extension SettingsContent {
                     value: { nil },
                     handler: { vc in
                         Task { @MainActor in
-                            await EmbySession.switchUser(to: user.userID)
-                            reloadAfterServerLoad(vc as? SettingsPageViewController)
+                            let result = await EmbySession.switchUser(to: user.userID)
+                            let page = vc as? SettingsPageViewController
+                            if let message = result.message(userName: user.userName) {
+                                fail(nil, page: page, title: ServerUserSwitchResult.failureTitle, message: message)
+                            } else {
+                                reloadAfterServerLoad(page)
+                            }
                         }
                     }))
             }

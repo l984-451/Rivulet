@@ -82,8 +82,13 @@ extension SettingsContent {
                     value: { nil },
                     handler: { vc in
                         Task { @MainActor in
-                            await JellyfinSession.switchUser(to: user.userID)
-                            reloadAfterServerLoad(vc as? SettingsPageViewController)
+                            let result = await JellyfinSession.switchUser(to: user.userID)
+                            let page = vc as? SettingsPageViewController
+                            if let message = result.message(userName: user.userName) {
+                                fail(nil, page: page, title: ServerUserSwitchResult.failureTitle, message: message)
+                            } else {
+                                reloadAfterServerLoad(page)
+                            }
                         }
                     }))
             }

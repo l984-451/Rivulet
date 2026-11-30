@@ -20,6 +20,8 @@ struct ServerProfileSwitcherPopup: View {
 
     @State private var profiles = ServerUserProfiles.profiles
     @State private var switchingID: String?
+    /// Why the last switch did not happen, shown over the panel.
+    @State private var failure: String?
     @FocusState private var focusedID: String?
 
     // `ProfileSwitcherPopup`'s measurements, the Apple TV app's profile panel: 384 wide at
@@ -56,6 +58,11 @@ struct ServerProfileSwitcherPopup: View {
         }
         .onExitCommand {
             isPresented = false
+        }
+        .alert(ServerUserSwitchResult.failureTitle, isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(verbatim: failure ?? "")
         }
     }
 
@@ -140,10 +147,14 @@ struct ServerProfileSwitcherPopup: View {
         }
         switchingID = profile.id
         Task { @MainActor in
-            let switched = await ServerUserProfiles.switchTo(profile)
+            let result = await ServerUserProfiles.switchTo(profile)
             switchingID = nil
-            if switched { onSwitched() }
-            isPresented = false
+            if result.didSwitch { onSwitched() }
+            if let message = result.message(userName: profile.name) {
+                failure = message
+            } else {
+                isPresented = false
+            }
         }
     }
 }

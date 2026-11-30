@@ -92,7 +92,7 @@ final class PersonalHomeRows: ObservableObject {
         let favorites = PersonalRows.requests(libraries: candidates, kinds: kinds)
         let pins = PersonalRows.wantedPins.filter { shown.contains($0.providerID) }
 
-        let kept = PersonalRows.keeping(rows, kinds: kinds, pins: pins)
+        let kept = PersonalRows.keeping(rows, kinds: kinds, pins: pins, accountFor: { registry.provider(for: $0)?.accountID })
         if kept.count != rows.count { rows = kept }
         guard !favorites.isEmpty || !pins.isEmpty else { return }
 

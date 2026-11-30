@@ -41,6 +41,8 @@ actor EmbyLiveTVProvider: LiveTVProvider {
     @MainActor static var hiddenSource: LiveTVDataStore.LiveTVSourceInfo?
     /// Each sync supersedes the last, so a probe still in flight at sign-out cannot install a source.
     @MainActor private static var syncTask: Task<Void, Never>?
+    /// The user the installed source belongs to: a user switch keeps the source id, not the channels or token.
+    @MainActor private static var sourceUserID: String?
 
     /// Shows or hides the signed-in server's Live TV; the task ends once the source is found again.
     @MainActor
@@ -58,8 +60,13 @@ actor EmbyLiveTVProvider: LiveTVProvider {
         syncTask?.cancel()
         guard let provider else {
             hiddenSource = nil
+            sourceUserID = nil
             store.setServerSource(nil, of: .emby)
             return nil
+        }
+        if sourceUserID != provider.userID {
+            sourceUserID = nil
+            store.setServerSource(nil, of: .emby)
         }
         let task = Task { @MainActor in
             let probe: EmbyLiveQuery<EmbyLiveChannel>
@@ -87,6 +94,7 @@ actor EmbyLiveTVProvider: LiveTVProvider {
             hiddenSource = nil
             if !store.hasSource(id: provider.id) {
                 store.setServerSource(EmbyLiveTVProvider(provider: provider), of: .emby)
+                sourceUserID = provider.userID
             }
         }
         syncTask = task

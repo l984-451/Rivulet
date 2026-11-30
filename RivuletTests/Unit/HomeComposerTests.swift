@@ -77,11 +77,18 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     func favorites(in library: MediaLibrary, limit: Int) async throws -> [MediaItem] { favoritesByLibrary[library.id] ?? [] }
 
     var supportsPlaylists = false
+    var playlistEntriesError: Error?
+    func playlistEntries(_ playlist: MediaItemRef) async throws -> PlaylistContents {
+        if let playlistEntriesError { throw playlistEntriesError }
+        return PlaylistContents(entries: [], isSmart: false)
+    }
     var playlistList: [MediaPlaylist] = []
     /// Awaited before `videoPlaylists()` answers, so a test can hold a refresh open.
     var playlistsGate: (@Sendable () async -> Void)?
+    var playlistsError: Error?
     func videoPlaylists() async throws -> [MediaPlaylist] {
         await playlistsGate?()
+        if let playlistsError { throw playlistsError }
         return playlistList
     }
     func libraries() async throws -> [MediaLibrary] {

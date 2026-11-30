@@ -27693,6 +27693,46 @@
           }
         }
       }
+    },
+    "Couldn't Switch User" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benutzer konnte nicht gewechselt werden"
+          }
+        }
+      }
+    },
+    "%@'s sign-in has expired. Remove this user and add them again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anmeldung von %@ ist abgelaufen. Entferne diesen Benutzer und füge ihn erneut hinzu."
+          }
+        }
+      }
+    },
+    "Couldn't reach the server. Check the connection and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut."
+          }
+        }
+      }
+    },
+    "Couldn't switch to %@." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wechsel zu %@ nicht möglich."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

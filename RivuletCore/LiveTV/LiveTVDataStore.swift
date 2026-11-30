@@ -1069,6 +1069,12 @@ class LiveTVDataStore: ObservableObject {
 
     // MARK: - EPG Loading
 
+    /// Re-reads one source's guide from its server, past the provider's cache.
+    func refreshGuide(sourceID: String) async {
+        await providers[sourceID]?.discardGuideCache()
+        await loadEPG(startDate: Date(), hours: Self.refreshWindowHours)
+    }
+
     /// How far before now a full EPG load keeps programmes: the live player's
     /// timeline splits a stream's rewind window at the programmes it reaches
     /// into, and those have ended (`LiveTimelineLayout.maximumLookback`).

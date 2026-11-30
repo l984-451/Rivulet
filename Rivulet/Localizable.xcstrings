@@ -27595,6 +27595,24 @@
           }
         }
       }
+    },
+    "Reloads the guide only, for when it stays empty or out of date." : {
+
+    },
+    "Refreshing Guide…" : {
+
+    },
+    "Refresh Guide" : {
+
+    },
+    "Processing…" : {
+
+    },
+    "Loading guide" : {
+
+    },
+    "Loading channels" : {
+
     }
   },
   "version" : "1.0"

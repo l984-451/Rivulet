@@ -587,6 +587,8 @@ actor PlexLiveTVProvider: LiveTVProvider {
 
     // MARK: - Cache Management
 
+    func discardGuideCache() { lastEPGFetch = nil }
+
     func clearCache() {
         cachedChannels = []
         cachedEPG = [:]

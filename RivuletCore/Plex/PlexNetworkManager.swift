@@ -2304,6 +2304,8 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             URLQueryItem(name: "X-Plex-Client-Profile-Name", value: "Generic"),
             URLQueryItem(name: "X-Plex-Client-Profile-Extra", value: [
                 "add-direct-play-profile(type=videoProfile&protocol=http&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
+                // Plex's online trailers are `protocol="mp4"`; without this the server refuses them (#783).
+                "add-direct-play-profile(type=videoProfile&protocol=mp4&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
                 "add-direct-play-profile(type=subtitleProfile&container=*&subtitleCodec=*)",
                 "add-settings(DirectPlayStreamSelection=true)"
             ].joined(separator: "+")),

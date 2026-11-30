@@ -132,7 +132,7 @@ Rivulet/                # The tvOS app — everything below.
 │   │                   #   MusicMenus, MusicPresenter. A measured clone of Apple Music on tvOS 26.
 │   ├── Photos/UIKit/   # PhotoLibraryViewController, PhotoGridViewController, PhotoViewerViewController
 │   ├── Discover/       # DiscoverViewModel (SwiftUI Discover* views removed; UIKit home renders Discover)
-│   ├── LiveTV/         # EPGGuideView + GuideLayoutView (56-style guide), LiveChannelsPaneView,
+│   ├── LiveTV/         # EPGGuideView + GuideLayoutView (56-style guide), LiveChannelSidebarView (the channel list),
 │   │                   #   LiveTVAetherPlayerViewController (UIKit live rail), LiveTVContainerView,
 │   │                   #   MultiStreamViewModel; UIKit/: LiveBrowseViewController ("What's On"),
 │   │                   #   LiveMultiviewViewController, LiveCardCell, LiveMiniPlayerView

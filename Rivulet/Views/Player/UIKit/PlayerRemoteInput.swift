@@ -64,6 +64,10 @@ protocol PlayerRemoteInputHost: AnyObject {
     func chapterSnap()
     /// Runs a play/pause toggle inside the chrome's own animation.
     func animatePlaybackToggle(_ body: () -> Void)
+    /// A Right swipe on the bare picture opens a side list (Live: channels). The swipe
+    /// recognizer begins only while this is true.
+    var swipeOpensSideList: Bool { get }
+    func openSideList()
     /// Called first on an Up/Down from the content state, before the chrome is read.
     func contentVerticalBegan()
     /// Down with something to offer instead of the Info pane (VOD: Insights over the pause screen).
@@ -90,6 +94,8 @@ protocol PlayerRemoteInputHost: AnyObject {
 extension PlayerRemoteInputHost {
     var pauseInsightsUp: Bool { false }
     var skipPillOwnsFocus: Bool { false }
+    var swipeOpensSideList: Bool { false }
+    func openSideList() {}
     func chapterSnap() {}
     func animatePlaybackToggle(_ body: () -> Void) { body() }
     func contentVerticalBegan() {}
@@ -218,16 +224,21 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
         // Nor in a ring jog or a swipe-scrub; a swipe that acts here spends the touch.
         contentSwipeBinding = DirectionalInputBinding(
             gatedSwipesOn: contentAnchor,
-            directions: [.up, .down],
+            directions: [.up, .down, .right],
             shouldHandle: { [weak self] direction in
                 guard let self, !RemoteInputHandler.isClickpadDown,
                       !RemoteInputHandler.isRingJogging, !self.swipeScrubEntered else { return false }
+                if direction == .right { return self.sideListSwipeAllowed }
                 return self.contentOwnsPress(direction == .up ? .upArrow : .downArrow)
             },
             onSwipe: { [weak self] direction in
                 guard let self else { return }
                 self.swipeTouchSpent = true
-                self.handleContentVertical(up: direction == .up)
+                if direction == .right {
+                    self.host?.openSideList()
+                } else {
+                    self.handleContentVertical(up: direction == .up)
+                }
             }
         )
 
@@ -454,6 +465,14 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
         guard let focusedView = focused as? UIView else { return false }
         if focusedView === contentAnchor { return true }
         return host.claimsContentPress(focusedView: focusedView, type: type)
+    }
+
+    /// A Right swipe may open the host's side list: playing, nothing of the chrome up, and not
+    /// the touch half of a click (a Right click still skips). Paused, the swipe scrubs.
+    private var sideListSwipeAllowed: Bool {
+        guard let host, host.swipeOpensSideList, !host.isPaused, !host.controlsVisible,
+              !host.descriptionUp, !host.isScrubbing, !tapWasClick else { return false }
+        return contentOwnsPress(.rightArrow)
     }
 
     private func beginContentArrow(_ type: UIPress.PressType) {

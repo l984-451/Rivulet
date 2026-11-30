@@ -60,6 +60,8 @@ final class ServerDataStore: ObservableObject {
     private static let trendingLifetime: TimeInterval = 3600
 
     private var slices: [String: Slice] = [:]
+    /// The user each slice was fetched for: a switch keeps the provider id, not the user's rows.
+    private var sliceUsers: [String: String] = [:]
     private var loadTask: Task<Void, Never>?
     private var loadsInFlight = 0
     private var refreshObserver: NSObjectProtocol?
@@ -140,8 +142,9 @@ final class ServerDataStore: ObservableObject {
         update(\.sources, providers.map { Source(providerID: $0.id, name: $0.displayName) })
         // The server's Live TV follows the account into and out of Live TV (shared with iOS).
         OtherServerKind.configureLiveTV(restricted: restricted)
-        let gone = Set(slices.keys).subtracting(providers.map(\.id))
-        gone.forEach { slices.removeValue(forKey: $0) }
+        let switched = providers.filter { slices[$0.id] != nil && sliceUsers[$0.id] != ($0.accountID ?? "") }.map(\.id)
+        let gone = Set(slices.keys).subtracting(providers.map(\.id)).union(switched)
+        gone.forEach { slices.removeValue(forKey: $0); sliceUsers.removeValue(forKey: $0) }
         if !gone.isEmpty || providers.isEmpty { publish() }
         guard !providers.isEmpty else {
             update(\.isLoading, false)
@@ -237,6 +240,7 @@ final class ServerDataStore: ObservableObject {
         DiagLog.notice(.servers, "\(provider.kind) loaded: \(browsable.count) libraries, continue watching \(continuingRow.first?.items.count ?? 0), recent rows \(recent.count)")
         slices[provider.id] = Slice(libraries: browsable, rows: continuingRow + recent,
                                     trending: previous.trending, trendingAt: previous.trendingAt)
+        sliceUsers[provider.id] = provider.accountID ?? ""
         publish()
     }
 

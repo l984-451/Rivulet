@@ -236,7 +236,7 @@ final class BrowseStore: ObservableObject {
     /// The servers and the Plex token: a change of either means different rows, not a refresh.
     private static func signature(selected: (any MediaProvider)?, secondary: [any MediaProvider]) -> String {
         let plex = (selected as? PlexProvider).map { "\($0.id)|\($0.serverURL)|\($0.authToken)" } ?? ""
-        return ([plex] + secondary.map { ($0 as? PlexProvider).map { "\($0.id)|\($0.authToken)" } ?? $0.id }).joined(separator: ",")
+        return ([plex] + secondary.map { ($0 as? PlexProvider).map { "\($0.id)|\($0.authToken)" } ?? $0.sessionKey }).joined(separator: ",")
     }
 
     private func apply(_ assembled: HomeFeed.Assembled) {

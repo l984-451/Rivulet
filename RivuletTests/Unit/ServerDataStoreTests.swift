@@ -125,6 +125,27 @@ final class ServerDataStoreTests: XCTestCase {
         XCTAssertEqual(store.homeRows.map(\.id), [], "a library with nothing new drops its row")
     }
 
+    func test_reload_afterAUserSwitch_dropsTheLastUsersRows() async throws {
+        let account = JellyfinSession.Account(serverURL: URL(string: "http://127.0.0.1:9")!, serverID: "srv",
+                                              serverName: "S", userID: "u1", userName: "A")
+        UserDefaults.standard.set(try JSONEncoder().encode(account), forKey: JellyfinSession.accountKey)
+        let registry = MediaProviderRegistry.shared
+        registry.register(jellyfin)
+        defer { registry.unregister(providerID: jellyfin.id) }
+        jellyfin.accountIDValue = "u1"
+        jellyfin.libraryList = [library("m", .movies)]
+        jellyfin.hubsByLibrary = ["m": [recentlyAdded("m", "b")]]
+        let store = ServerDataStore(observesRefresh: false)
+        await store.load(from: jellyfin)
+        XCTAssertFalse(store.homeRows.isEmpty)
+
+        jellyfin.accountIDValue = "u2"
+        store.reload()
+
+        XCTAssertTrue(store.homeRows.isEmpty, "the same server id, another user: nothing of the last user's stays")
+        XCTAssertTrue(store.libraries.isEmpty)
+    }
+
     func test_reload_withoutAccount_clearsEverything() async {
         UserDefaults.standard.removeObject(forKey: JellyfinSession.accountKey)
         jellyfin.libraryList = [library("m", .movies)]

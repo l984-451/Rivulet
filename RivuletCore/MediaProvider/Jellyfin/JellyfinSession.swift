@@ -154,6 +154,7 @@ enum JellyfinSession {
     private static func persist(_ account: Account, token: String) async throws {
         try await CredentialRegistry.shared.setToken(token, for: .server(providerID: account.providerID))
         UserDefaults.standard.set(try JSONEncoder().encode(account), forKey: accountKey)
+        UserDefaults.standard.removeObject(forKey: vaultUserKey)
         MediaProviderRegistry.shared.populateFromCurrentAuth()
         MusicProviderRegistry.shared.populateFromCurrentAuth()
         onChanged?()
@@ -185,15 +186,19 @@ enum JellyfinSession {
     /// `.everywhere` revokes it; a caller that does not ask gets this device only.
     static func signOut(
         scope signOutScope: SignOutScope? = nil,
+        isShared: @MainActor (String) -> Bool = { CloudSync.shared.wasShared(accountID: $0) },
         transport: @escaping JellyfinClient.Transport = { try await URLSession.shared.data(for: $0) }
     ) async {
         guard let account else { return }
         let signOutScope = signOutScope ?? .thisDevice
-        let shared = CloudSync.shared.wasShared(accountID: account.providerID)
+        let shared = isShared(account.providerID)
+        let vaultID = vaultUserID
         let scope = CredentialScope.server(providerID: account.providerID)
         let token = CredentialRegistry.shared.token(for: scope)
         await CredentialRegistry.shared.clearToken(for: scope)
+        await removeAllSavedUsers(scope: signOutScope, vaultUserID: vaultID, shared: shared, transport: transport)
         UserDefaults.standard.removeObject(forKey: accountKey)
+        UserDefaults.standard.removeObject(forKey: vaultUserKey)
         MediaProviderRegistry.shared.populateFromCurrentAuth()
         MusicProviderRegistry.shared.populateFromCurrentAuth()
         onChanged?()
@@ -201,7 +206,7 @@ enum JellyfinSession {
             CloudSync.shared.signedOut(accountID: account.providerID, identity: nil, scope: signOutScope)
         }
 
-        guard let token, signOutScope.revokesToken(everShared: shared) else { return }
+        guard let token, signOutScope.revokesOwnToken(sharedViaICloud: shared && account.userID == vaultID) else { return }
         let client = JellyfinClient(baseURL: account.serverURL, token: token, transport: transport)
         Task { try? await client.post("Sessions/Logout") }
     }

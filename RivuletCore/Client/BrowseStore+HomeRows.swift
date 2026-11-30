@@ -65,7 +65,7 @@ extension BrowseStore {
         let favorites = PersonalRows.requests(libraries: candidates, kinds: kinds)
         let pins = PersonalRows.wantedPins.filter { shown.contains($0.providerID) }
 
-        let kept = PersonalRows.keeping(personalRows, kinds: kinds, pins: pins)
+        let kept = PersonalRows.keeping(personalRows, kinds: kinds, pins: pins, accountFor: { registry.provider(for: $0)?.accountID })
         if kept != personalRows { personalRows = kept }
         guard !favorites.isEmpty || !pins.isEmpty else { return }
 

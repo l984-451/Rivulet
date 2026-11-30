@@ -16,10 +16,10 @@ extension SyncedAccountKind {
         SyncedAccountKind(
             kind: "jellyfin", updatesInPlace: false,
             export: {
-                guard let account = JellyfinSession.account,
-                      let token = CredentialRegistry.shared.token(for: .server(providerID: account.providerID)) else { return [] }
-                return [AccountExport(id: account.providerID, kind: "jellyfin", identity: nil,
-                                      body: SyncBodies.encode(MediaServerSyncBody(account: account, token: token)))]
+                // The user the server was signed in with, wherever a switch has put them.
+                guard let vault = JellyfinSession.vaultCredential else { return [] }
+                return [AccountExport(id: vault.account.providerID, kind: "jellyfin", identity: nil,
+                                      body: SyncBodies.encode(MediaServerSyncBody(account: vault.account, token: vault.token)))]
             },
             adopt: { entry in
                 guard let body = SyncBodies.decode(MediaServerSyncBody<JellyfinSession.Account>.self, entry.body) else { return .refused }
@@ -35,10 +35,10 @@ extension SyncedAccountKind {
         SyncedAccountKind(
             kind: "emby", updatesInPlace: false,
             export: {
-                guard let account = EmbySession.account,
-                      let token = CredentialRegistry.shared.token(for: .server(providerID: account.providerID)) else { return [] }
-                return [AccountExport(id: account.providerID, kind: "emby", identity: nil,
-                                      body: SyncBodies.encode(MediaServerSyncBody(account: account, token: token)))]
+                // The user the server was signed in with, wherever a switch has put them.
+                guard let vault = EmbySession.vaultCredential else { return [] }
+                return [AccountExport(id: vault.account.providerID, kind: "emby", identity: nil,
+                                      body: SyncBodies.encode(MediaServerSyncBody(account: vault.account, token: vault.token)))]
             },
             adopt: { entry in
                 guard let body = SyncBodies.decode(MediaServerSyncBody<EmbySession.Account>.self, entry.body) else { return .refused }

@@ -41,6 +41,10 @@ nonisolated extension SignOutScope {
         }
     }
 
+    /// A token this device opened itself (a saved user's, or the active user's after a switch)
+    /// ends with its sign-out in every scope; only one iCloud shared is spared, except by "everywhere".
+    func revokesOwnToken(sharedViaICloud: Bool) -> Bool { self == .everywhere || !sharedViaICloud }
+
     func tombstones(synced: Bool) -> Bool { self == .everywhere && synced }
 }
 

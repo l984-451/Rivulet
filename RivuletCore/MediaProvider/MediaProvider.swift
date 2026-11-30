@@ -408,3 +408,9 @@ nonisolated struct CollectionRow: Sendable {
     let members: [MediaItem]
     let collection: MediaItem?
 }
+
+extension MediaProvider {
+    /// What a Home or browse pass is for: the server, and for Jellyfin and Emby its signed-in user,
+    /// so a user switch (same provider id) reads as a new session. Plex keys on its own token elsewhere.
+    var sessionKey: String { kind == .plex ? id : "\(id)|\(accountID ?? "")" }
+}

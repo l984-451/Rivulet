@@ -17,6 +17,8 @@ final class PlaylistAvailability {
     /// Each server's video playlists, by provider id. Only servers with at least one.
     private(set) var playlistsByProvider: [String: [MediaPlaylist]] = [:]
     private(set) var providerIDs: Set<String> = []
+    /// The user each server's answer was for, so a failed ask never shows the previous user's playlists.
+    @ObservationIgnored private var answeredFor: [String: String] = [:]
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
     /// Asks the selected Plex server and the other signed-in servers.
@@ -32,17 +34,21 @@ final class PlaylistAvailability {
         refreshTask?.cancel()
         let task = Task {
             var next: [String: [MediaPlaylist]] = [:]
+            var users: [String: String] = [:]
             await withTaskGroup(of: (String, [MediaPlaylist]?).self) { group in
                 for provider in providers where provider.supportsPlaylists {
                     let id = provider.id
+                    users[id] = provider.accountID ?? ""
                     group.addTask { (id, try? await provider.videoPlaylists()) }
                 }
                 for await (id, lists) in group {
-                    if let lists = lists ?? playlistsByProvider[id], !lists.isEmpty { next[id] = lists }
+                    let kept = answeredFor[id] == users[id] ? playlistsByProvider[id] : nil
+                    if let lists = lists ?? kept, !lists.isEmpty { next[id] = lists }
                 }
             }
             guard !Task.isCancelled else { return }
             playlistsByProvider = next
+            answeredFor = users
             let ids = Set(next.keys)
             if ids != providerIDs { providerIDs = ids }
         }

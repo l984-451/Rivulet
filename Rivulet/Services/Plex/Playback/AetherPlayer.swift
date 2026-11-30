@@ -261,7 +261,6 @@ final class AetherPlayer: PlayerProtocol {
                 // Convert here: each cue's type is inferred as
                 // AetherEngine.SubtitleCue (it cannot be named explicitly),
                 // and the body cases are pattern-matched without naming them.
-                let isDVB = self?.activeSubtitleIsDVB ?? false
                 self?.subtitleCues = cues.map { cue in
                     let body: AetherSubtitleCue.Body
                     switch cue.body {
@@ -295,10 +294,6 @@ final class AetherPlayer: PlayerProtocol {
                             )
                         })
                     case .image(let image):
-                        if isDVB {
-                            ReleaseFixChecks.dvbSubtitle(position: image.position, canvas: image.canvasSize,
-                                                         video: self?.videoSize ?? .zero)
-                        }
                         body = .image(cgImage: image.cgImage, position: image.position)
                     }
                     // Placement the source asked for (ASS \an / \pos), nil for
@@ -317,8 +312,6 @@ final class AetherPlayer: PlayerProtocol {
                 }
             }
             .store(in: &cancellables)
-
-        observeReleaseFixChecks()
 
         engine.$isSubtitleActive
             .receive(on: DispatchQueue.main)
@@ -568,6 +561,14 @@ final class AetherPlayer: PlayerProtocol {
             .first
         else { return false }
         return screen.currentEDRHeadroom > 1.001
+    }
+
+    /// Leaving the app drops a stopped title's kept read-ahead (#777): it only serves an in-app Resume.
+    static func discardsKeptCacheInBackground() {
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                               object: nil, queue: nil) { _ in
+            AetherEngine.discardRetainedSessionCache()
+        }
     }
 
     // MARK: - Background / foreground lifecycle
@@ -849,9 +850,10 @@ final class AetherPlayer: PlayerProtocol {
 
     /// Live TV load. HLS sources go to AVPlayer directly (`nativeRemoteHLS`), anything else
     /// through the engine's remux. `forceEngineDemux` makes the engine open the playlist, the
-    /// fallback when a server rejects AVPlayer's request pattern.
+    /// fallback when a server rejects AVPlayer's request pattern. `joinsAtRecordingStart` plays a
+    /// Plex recording in progress from its first segment (`LiveRecordingStart`).
     func loadLive(url: URL, headers: [String: String]?, forceEngineDemux: Bool = false,
-                  role: LiveLoadRole = .fullscreen) async throws {
+                  joinsAtRecordingStart: Bool = false, role: LiveLoadRole = .fullscreen) async throws {
         finishAVCapture()
         dropFrameExtractor()
         if role == .fullscreen { startAVCapture(url: url) }
@@ -907,6 +909,11 @@ final class AetherPlayer: PlayerProtocol {
                 // Field-rate deinterlacing on a quarter-screen tile only
                 // doubles decoder output for nothing.
                 options.deinterlaceFieldRate = .frame
+            }
+            if joinsAtRecordingStart {
+                // #444: play from the recording's first segment; the window reaches back to it.
+                options.liveJoinsAtPlaylistStart = true
+                options.dvrWindowSeconds = 4 * 3600
             }
             if joinsWirelessAudio {
                 // AVPlayer's own start-up wait is what rides out the receiver's
@@ -1211,7 +1218,12 @@ final class AetherPlayer: PlayerProtocol {
         options.audioDelaySeconds = AudioSync.seconds()
         options.audioShaping = Self.audioShaping()
         // Read ahead as far as the engine's disk budget allows; live sizes its own window.
-        if !isLive { options.forwardBufferSegments = .max }
+        if !isLive {
+            options.forwardBufferSegments = .max
+            options.sessionCacheByteBudget = PlaybackDiskBudget.sessionCacheBytes
+        }
+        // Reopening the same title within the session plays from the segments already fetched.
+        options.retainsSessionCacheAfterStop = true
         // New content, so the previous item's aspect ratio describes nothing.
         // Reset HERE rather than when `currentItem` goes nil: the engine also
         // swaps its player for SAME-content reasons (audio track switch,
@@ -1867,27 +1879,5 @@ private extension PlaybackPhase {
         case .rebuffering: .rebuffering
         default: .loading
         }
-    }
-}
-
-// MARK: - Release fix checks (temporary: delete with ReleaseFixChecks)
-
-extension AetherPlayer {
-    var activeSubtitleIsDVB: Bool {
-        engine.subtitleTracks.first { $0.id == engine.activeSubtitleTrackIndex }?.codec == "dvb_subtitle"
-    }
-
-    func observeReleaseFixChecks() {
-        EngineLog.structuredHandler = { @Sendable line, _, _ in ReleaseFixChecks.engineLine(line) }
-        engine.$audioShapingState
-            .removeDuplicates()
-            .filter { $0 != .off }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                guard let self else { return }
-                let track = self.engine.audioTracks.first { $0.id == self.engine.activeAudioTrackIndex }
-                ReleaseFixChecks.audioShaping(state: state.rawValue, codec: track?.codec, channels: track?.channels)
-            }
-            .store(in: &cancellables)
     }
 }

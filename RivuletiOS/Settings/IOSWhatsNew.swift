@@ -8,6 +8,28 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.3.1 (134)", [
+            "## Fixes",
+            "Playback no longer fills gigabytes of storage",
+            "Fixed a freeze in the Live TV guide on very large channel lineups",
+            "Libraries open on Recommended without having to switch pages",
+        ]),
+        ("1.3.1 (133)", [
+            "New Discover tab with popular, upcoming and top rated titles. @priyanshuppal",
+            "Versions lists every copy of a title across all your servers. @nachoferre",
+            "Siri and the next-track button play the next episode. @nachoferre",
+            "The Live TV tab appears once you add a Live TV source",
+            "On iPad, you can drag a library from the sidebar into the top bar",
+            "After Start from Beginning, you can skip through the recording all the way to live",
+            "Detail pages list each language's audio formats",
+            "German covers Watch Together and new settings. @DennisR-git",
+        ]),
+        ("1.3.1 (132)", [
+            "Live TV can start a show from the beginning when Plex is recording it",
+            "On iPad, Library in the top bar opens your list of libraries",
+            "Libraries you hide from Home stay out of the Home hero",
+            "Updated AetherEngine to 7.71.0",
+        ]),
         ("1.3.1 (131)", [
             "Plex titles play the original file again instead of a server conversion",
         ]),

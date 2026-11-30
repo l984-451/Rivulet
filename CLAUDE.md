@@ -35,7 +35,7 @@ The video player is **AetherPlayer** — an adapter around AetherEngine (FFmpeg 
 - **Language**: Swift 6
 - **UI Framework**: UIKit for the primary surfaces (see above); SwiftUI for the rest
 - **Video Player**: AetherPlayer for VOD and Live TV; AVPlayer only for the `hls` route (server transcode, primary-when-no-direct-URL or Aether fallback). See `Docs/RIVULET_PLAYER.md`.
-- **AetherEngine**: consumed as an **upstream** SwiftPM dependency (`superuser404notfound/AetherEngine`), pinned `exactVersion` (7.69.0), with one optional package trait, `DolbyVisionFelCurves` (P7 FEL curve fold), set in `project.pbxproj`; the other four stay off in every committed build. `Scripts/enthusiast-build.py --fel --height-audio` turns on `DualLayerDolbyVision` + `DolbyVisionStillReshaping` and `TrueHDObjectAudio` + `DTSXObjectAudio` for a self-built copy (#609); the app finds them through `AetherEngine.OptionalComponent` (`AetherPlayer.buildsFEL` / `buildsHeightAudio`) and only then shows the Dolby Vision FEL and Height Speakers rows. `restore-package-traits.py` fails CI if any of the four is committed. A bump must keep it: CI's `Scripts/restore-package-traits.py` puts it back after `use-profiles`. **There is no fork** — engine fixes need an upstream release or a host-side workaround; do not propose editing engine sources. Bumping it has a procedure: use the `aether-update` skill. Every bump gets a changelog line. FFmpeg + libdovi arrive **only transitively through Aether**; there is no app-level FFmpeg layer and no direct FFmpegBuild dependency. Since FFmpegBuild 2.0.0 the FFmpeg libs ship as **embedded dynamic frameworks** in `Rivulet.app/Frameworks/` — their `MinimumOSVersion` (26.0) must stay >= `TVOS_DEPLOYMENT_TARGET` (26.0), so do not raise the deployment target.
+- **AetherEngine**: consumed as an **upstream** SwiftPM dependency (`superuser404notfound/AetherEngine`), pinned `exactVersion` (7.71.0), with one optional package trait, `DolbyVisionFelCurves` (P7 FEL curve fold), set in `project.pbxproj`; the other four stay off in every committed build. `Scripts/enthusiast-build.py --fel --height-audio` turns on `DualLayerDolbyVision` + `DolbyVisionStillReshaping` and `TrueHDObjectAudio` + `DTSXObjectAudio` for a self-built copy (#609); the app finds them through `AetherEngine.OptionalComponent` (`AetherPlayer.buildsFEL` / `buildsHeightAudio`) and only then shows the Dolby Vision FEL and Height Speakers rows. `restore-package-traits.py` fails CI if any of the four is committed. A bump must keep it: CI's `Scripts/restore-package-traits.py` puts it back after `use-profiles`. **There is no fork** — engine fixes need an upstream release or a host-side workaround; do not propose editing engine sources. Bumping it has a procedure: use the `aether-update` skill. Every bump gets a changelog line. FFmpeg + libdovi arrive **only transitively through Aether**; there is no app-level FFmpeg layer and no direct FFmpegBuild dependency. Since FFmpegBuild 2.0.0 the FFmpeg libs ship as **embedded dynamic frameworks** in `Rivulet.app/Frameworks/` — their `MinimumOSVersion` (26.0) must stay >= `TVOS_DEPLOYMENT_TARGET` (26.0), so do not raise the deployment target.
 - **Design Guide**: See `Docs/DESIGN_GUIDE.md` for UI/UX patterns
 - **Repo is public**: keep commit messages short and plain; no internal detail.
 
@@ -161,6 +161,12 @@ Standing exceptions:
 - Delete is offered on an episode in a show or season page's episode list, which animates it out. A detail page never deletes its own title (an episode's page included): it would be left showing what it deleted.
 - The pause screen is tvOS only: iOS and the Mac app keep their controls up while paused, as the system player does.
 - CarPlay and Apple HomeView are iPhone only, and video only: Apple allows one CarPlay category per app, so music is not offered there.
+- Start from Beginning on Live TV is Plex only: Jellyfin, Emby and IPTV have no recorder session to join.
+
+**The iPhone tab bar holds at most five**: Home, Discover, Library, Live TV (only while a Live TV
+source exists, as tvOS's sidebar) and Search. Music libraries sit under Library, never a tab of
+their own. There is no tab setting: iPad users drag a library into the top bar through the
+system's tab customization (`IOSRootView`).
 
 ## Platform Boundary (tvOS / iOS)
 
@@ -471,15 +477,21 @@ focusless AND single-transport, or when a needed hand-off is press-only.
   `guard presentedViewController == nil else { super.pressesBegan(...); return }`
   and gate its swipe recognizers the same way. Without it, Down on the show
   page's Watched alert also scrolled `PreviewCarouselViewController` behind it.
-- **The VOD player's content state has ONE press owner.**
-  `PlayerContainerViewController`'s `pressesBegan`/`Ended` ("Content-state
-  presses") handle Left/Right/Up/Down/Select whenever no control holds focus,
-  reached from `ContentFocusAnchorView`, an invisible UIKit focus stop. Do not
+- **Both players share one control source: `PlayerRemoteInput`** (`Views/Player/UIKit/`).
+  VOD (`PlayerContainerViewController`) and Live TV (`LiveTVAetherPlayerViewController`)
+  forward presses to it and implement `PlayerRemoteInputHost`; each scrubs through its own
+  `PlayerScrubSession` (VOD over the duration, Live over the timeshift window). How a click,
+  tap, swipe, hold, edge click or ring jog is read lives there once, matching Apple's player
+  (a click pauses and shows the timeline, a tap only shows it, swipes scrub only while
+  paused). Never add input handling to one player alone.
+- **The players' content state has ONE press owner.**
+  `PlayerRemoteInput`'s press grammar handles Left/Right/Up/Down/Select whenever no
+  control holds focus, reached from `ContentFocusAnchorView`, an invisible UIKit focus stop. Do not
   put focus back on a SwiftUI layer there (arrow presses to a focused SwiftUI
   item never reliably reached UIKit, which is why IR/CEC and clicks-only Siri
   Remotes could not skip: #212, #232, #305), and do not add a GameController
   listener for anything that also arrives as a `UIPress`:
-  `RemoteInputHandler` (in `UniversalPlayerView.swift`) acts only on input
+  `RemoteInputHandler` (in `UniversalPlayerView.swift`, started by `PlayerRemoteInput`) acts only on input
   with no `UIPress` (clickpad rotation, shoulders, X). Tap-vs-hold is
   still duration-based (`DirectionalPressDetector`); how a held IR button
   arrives (#212) still wants InputProbe field data.
@@ -647,6 +659,7 @@ most servers and fails on the ones reached by raw IP (#314, #337).
 The guide fills 24 hours ahead at launch and the full 8 days once a Live TV screen has appeared
 in the session (`LiveTVDataStore.fillHorizonHours`, raised by `elevatePreloadPriority`).
 Two layouts: What's On (`LiveBrowseViewController`, the default) and the Guide (`GuideLayoutView`). Both play through `LiveTVAetherPlayerViewController` on the VOD glass rail. Multiview (`LiveMultiviewViewController`) runs **AetherPlayer** per slot (`MultiStreamViewModel` instantiates `AetherPlayer()`, each tile binds the engine surface), up to 4 concurrent slots. HDHomeRun delivers a direct stream; DVB tuners require a Plex transcode URL with full client-profile parameters (see Plex Live TV section below).
+**Start from Beginning (#444)** asks on any tune whose channel Plex is recording now (`LiveRecordingStart`, `LiveStartQuestion`; Plex direct-play grants only). The tune joins the recorder's session; its part key with `offset=0` lists every segment since the recording began, and the engine joins there with `liveJoinsAtPlaylistStart`. Such a session trails live by `liveLag` (the grant's edge `offset` plus the time spent asking), which each app subtracts from its rail clock; Go Live from it is a fresh join that does not ask again. A grab's airing is `Media[mediaIndex]`, not `Media.first`: a repeating programme lists every airing.
 **Xtream Codes** (`RivuletCore/IPTV/XtreamService.swift`) is live channels only, never VOD or series: account check on `player_api.php` with no `action`, channels from `get_live_streams` + `get_live_categories` (not `get.php`), guide from one bulk `xmltv.php`, streams `/live/<user>/<pass>/<id>.ts`. Panels mix ints and strings for the same field, so replies are walked by hand; never put a reply body in a log or error, `player_api.php` echoes the password. Never loop `get_short_epg` across channels: it gets users rate-banned.
 iOS reads the same `LiveTVDataStore` and saved sources and adds sources through the same `LiveTVSourceConnector`. Dispatcharr API keys and M3U playlist/guide URLs (which often embed credentials) live in the Keychain (`liveTVSourceToken_`, `liveTVSourceM3U_`, `liveTVSourceEPG_` + source id); the saved source JSON keeps one only if the Keychain write fails. An M3U source id is a hash of its URL (`m3uSourceId`), never the URL itself; older URL-keyed sources are re-keyed on launch with their saved channel ids renamed.
 
@@ -730,6 +743,9 @@ Hosting is the player's Watch Together button on every app; joining is the sideb
   for the SDK's own 4% nudge.
 - **The host decides what follows.** `blocksLocalAdvance` stops a guest's Up Next; a
   guest parks on the last frame until the host's `setMedia` re-presents its player.
+- **Copies are found by `TitleCopies`** (`RivuletCore/MediaProvider/`), the same matcher
+  the detail page's Versions lists from (#466): the plex:// guid on Plex, else a title
+  search that `sameTitle` confirms, an episode through its show. Fix matching there once.
 - **A resolver has 30 s in total**, so servers are asked at once with 12 s each
   (`within`). `/library/all?guid=` matches `plex://` guids across sections but NOT
   `imdb://` or `tmdb://`, and rounds durations (6480000 for 6455934, PMS 1.43.5): take
@@ -1238,6 +1254,12 @@ One-time setup: `RivuletCore/Config/Secrets.swift` is gitignored and required fo
 ```bash
 cp RivuletCore/Config/Secrets.swift.template RivuletCore/Config/Secrets.swift
 ```
+
+**TMDB in a self-build**: the TMDB proxy answers only App-Attested App Store builds.
+`Scripts/enthusiast-build.py --tmdb-key <key>` writes the gitignored `RivuletCore/Config/TMDBKey.txt`,
+and `TMDBTransport` then asks TMDB directly through `TMDBDirectAPI`, which mirrors the private
+`tmdb-proxy` worker's routes and reply trimming. A new or changed proxy route must be added there
+too, or self-builds lose that feature (App Store builds are unaffected).
 
 It lives in `RivuletCore/` rather than `Rivulet/Config/` because tvOS and iOS both start Sentry through `RivuletCore/Diagnostics/SentryStartup.swift`. The rest of `Rivulet/Config/` (`TMDBConfig`, `InsightsConfig`, `InputConfig`) is tracked, tvOS-only, and present in a fresh clone. Copying the template is the whole step: every target uses Xcode buildable-folder references (`PBXFileSystemSynchronizedRootGroup`), so files are picked up from disk and never need adding to the project. Both `RivuletApp.swift` and `RivuletiOSApp.swift` read `Secrets.sentryDSN`, so neither app compiles without it.
 

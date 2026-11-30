@@ -155,6 +155,41 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.3.1 (134)", [
+            "Click the remote to play and pause, and tap to show the controls",
+            "Live TV has the same controls as movies, with fast forward in the rewind window",
+            "Plex artist pages include singles and EPs",
+            "## Fixes",
+            "Playback no longer fills gigabytes of storage",
+            "Fixed a freeze in the Live TV guide on very large channel lineups",
+            "Live TV channels that stayed black now play",
+            "Jellyfin and Emby links from Siri or a smart home now open the title",
+            "What's On no longer opens with nothing selected",
+            "Detail pages no longer go blank when you scroll down right away",
+            "A Plex song played to the end counts as one play",
+        ]),
+        ("1.3.1 (133)", [
+            "Versions lists every copy of a title across all your servers. @nachoferre",
+            "Say \"next episode\" to Siri to play the next episode. @nachoferre",
+            "After Start from Beginning, you can skip through the recording all the way to live",
+            "Swiping scrubs only while paused",
+            "Detail pages list each language's audio formats, and unrated titles show Unknown",
+            "German covers Watch Together, the pause screen and new settings. @DennisR-git",
+            "## Fixes",
+            "Fixed a black screen when lowering an HDR title's quality during playback. @rcork",
+            "The launch animation now plays for Jellyfin and Emby users too. @DennisR-git",
+        ]),
+        ("1.3.1 (132)", [
+            "Live TV can start a show from the beginning when Plex is recording it",
+            "Swipe to scrub follows your finger. @268htvgzs6-art",
+            "Up or Down from the Skip button brings up the controls in one press. @268htvgzs6-art",
+            "Surround music plays as multichannel on a receiver instead of stereo",
+            "Updated AetherEngine to 7.71.0",
+            "## Fixes",
+            "Libraries you hide from Home stay out of the Home hero",
+            "Sideloaded copies on a free Apple ID no longer crash. @stackempty",
+            "Fixed a black screen on server conversions with Match Dynamic Range on",
+        ]),
         ("1.3.1 (131)", [
             "Plex titles play the original file again instead of a server conversion",
             "With the autoplay countdown off, episodes end like movies, with no Up Next",

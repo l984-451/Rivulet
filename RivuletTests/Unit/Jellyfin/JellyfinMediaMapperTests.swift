@@ -153,9 +153,9 @@ final class JellyfinMediaMapperTests: XCTestCase {
         let subs = source().subtitleTracks
         XCTAssertEqual(subs.count, 3)
         XCTAssertEqual(subs[0].externalURL?.absoluteString,
-                       "http://jf.local:8096/Videos/ep1/src-4k/Subtitles/0/Stream.srt")
+                       "http://jf.local:8096/Videos/ep1/src-4k/Subtitles/0/Stream.srt?ApiKey=tok")
         XCTAssertEqual(subs[1].externalURL?.absoluteString,
-                       "http://jf.local:8096/Videos/ep1/src-4k/Subtitles/1/Stream.ass")
+                       "http://jf.local:8096/Videos/ep1/src-4k/Subtitles/1/Stream.ass?ApiKey=tok")
         XCTAssertTrue(subs[0].isForced)
         XCTAssertTrue(subs[0].isSelected)
         XCTAssertTrue(subs[2].isEmbedded)

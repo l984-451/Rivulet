@@ -68,8 +68,6 @@ class PlayerContainerViewController: UIViewController {
     /// read when the rail's Insights panel is presented (P2a).
     private var insightsTriviaCache: TitleTrivia?
     private var suppressedTriviaIDsCache: Set<String> = []
-    private var panGestureRecognizer: UIPanGestureRecognizer?
-    private var touchSurfaceTapGesture: UITapGestureRecognizer?
 
     /// Opaque black plate that covers the whole player while it fades out on
     /// exit. Created lazily on the first exit and never removed, since the
@@ -86,26 +84,13 @@ class PlayerContainerViewController: UIViewController {
     /// the player behind a fully opaque plate.
     private var isFadingOut = false
 
-    /// Focus stop for the content state (see `ContentFocusAnchorView`).
-    private var contentAnchor: ContentFocusAnchorView?
-    /// Touch twin for the content state's Up/Down (see `setupContentAnchor`).
-    private var contentSwipeBinding: DirectionalInputBinding?
-    /// Tap-vs-hold for a content-state Left/Right press, the same detector the
-    /// scrubber proxy uses, so both focus regimes behave identically.
-    private let contentPressDetector = DirectionalPressDetector()
-    /// The press type that began the detector's current press, so only that
-    /// press's release ends it.
-    private var contentDirectionalPressType: UIPress.PressType?
-    /// A content-state Select is waiting for its release (it acts on the UP,
-    /// like the SwiftUI tap gesture it replaces).
-    private var contentSelectPending = false
-    /// Set once an arrow press arrives with the clickpad physically down: this
-    /// remote reports its edge clicks as arrows, so a `.select` is never an
-    /// edge click (see `edgeClickDirection`). Static because the remote
-    /// outlives any one player.
-    private static var clickpadRingSeen = false
-
-    private let inputCoordinator: PlaybackInputCoordinator
+    /// The remote's one reading: presses, clicks, taps, swipes, the content anchor.
+    private let remoteInput: PlayerRemoteInput
+    /// Touch twin for the floating skip pill's Up/Down (see `skipPillVertical`).
+    private var skipPillSwipeBinding: DirectionalInputBinding?
+    private var contentAnchor: ContentFocusAnchorView { remoteInput.contentAnchor }
+    /// The rail's state at the last content Up/Down, read before that press brings the chrome up.
+    private var railWasUpAtVerticalPress = false
 
     /// Reference to the player view model for handling Menu button logic
     weak var viewModel: UniversalPlayerViewModel?
@@ -121,8 +106,9 @@ class PlayerContainerViewController: UIViewController {
         inputCoordinator: PlaybackInputCoordinator
     ) {
         self.viewModel = viewModel
-        self.inputCoordinator = inputCoordinator
+        self.remoteInput = PlayerRemoteInput(coordinator: inputCoordinator)
         super.init(nibName: nil, bundle: nil)
+        remoteInput.host = self
 
         self.modalPresentationStyle = .fullScreen
         // State the transition explicitly, like every other modal in the app
@@ -168,7 +154,7 @@ class PlayerContainerViewController: UIViewController {
 
         // Created here so it exists before any chrome binding runs; restacked
         // just below the rail once the chrome is built (see below).
-        setupContentAnchor()
+        remoteInput.install(in: view, above: hostingController?.view)
 
         // Captions sit directly above the video and BELOW every chrome layer
         // added afterwards, so the rail can never be drawn behind them. A plain
@@ -218,15 +204,29 @@ class PlayerContainerViewController: UIViewController {
                     Task { await vm.skipActiveMarker() }
                 }
             }
-            // Up/Down while the pill owns focus (chrome hidden) surfaces the
-            // controls; while the chrome is up, let the engine move focus back
-            // to the rail on Down (return false → not consumed).
-            pill.onDirectionalPress = { [weak self] _ in
-                guard let vm = self?.viewModel else { return false }
+            // Up/Down while the pill owns focus bring the controls up (`skipPillVertical`);
+            // with the chrome up the engine moves focus.
+            pill.onDirectionalPress = { [weak self] type in
+                guard let self, let vm = self.viewModel else { return false }
                 if vm.showControls { return false }
-                vm.showControlsTemporarily()
+                self.skipPillVertical(up: type == .upArrow)
                 return true
             }
+            // The press's touch twin, on the same predicate; never mid-scrub, click or ring jog.
+            skipPillSwipeBinding = DirectionalInputBinding(
+                gatedSwipesOn: pill,
+                directions: [.up, .down],
+                shouldHandle: { [weak self, weak pill] _ in
+                    guard let self, let vm = self.viewModel, pill?.isFocused == true else { return false }
+                    return !vm.showControls && !self.remoteInput.swipeScrubEntered
+                        && !RemoteInputHandler.isClickpadDown && !RemoteInputHandler.isRingJogging
+                },
+                onSwipe: { [weak self] direction in
+                    guard let self else { return }
+                    self.remoteInput.markTouchSpent()
+                    self.skipPillVertical(up: direction == .up)
+                }
+            )
 
             [chromeScrim, dim, railView, bar, proxy, pill].forEach {
                 view.addSubview($0)
@@ -306,16 +306,14 @@ class PlayerContainerViewController: UIViewController {
             // scrims and below every control. Nothing full-screen may sit over
             // a focus item (the engine's occlusion test is geometric), and the
             // anchor must not sit over any control for the same reason.
-            if let contentAnchor {
-                view.insertSubview(contentAnchor, belowSubview: railView)
-            }
+            view.insertSubview(contentAnchor, belowSubview: railView)
 
             // The pause screen covers the video and captions and stays below the
             // anchor: full-screen, so above it the anchor could not take focus.
             let pause = PauseScreenView(frame: view.bounds)
             pause.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             pause.progress = { [weak vm] in (vm?.currentTime ?? 0, vm?.duration ?? 0) }
-            view.insertSubview(pause, belowSubview: contentAnchor ?? railView)
+            view.insertSubview(pause, belowSubview: contentAnchor)
             pauseScreen = pause
 
             rail = railView
@@ -327,17 +325,10 @@ class PlayerContainerViewController: UIViewController {
             bindChrome(to: vm)
         }
 
-        // Every press is handled in pressesBegan/Ended (see "Content-state
-        // presses"), not by gesture recognizers: a recognizer on this view did
-        // not reliably see arrow presses while SwiftUI held focus, and once a
-        // UIKit view holds focus it races that view's own press handling.
-
-        // Pan gesture for swipe-to-scrub on Siri Remote touchpad
-        setupPanGesture()
-
-        // Bare-tap on the Siri Remote touch surface surfaces the timeline
-        // overlay briefly (matches Plex's tvOS client behavior).
-        setupTouchSurfaceTapGesture()
+        // Every press is handled in pressesBegan/Ended (forwarded to `remoteInput`),
+        // not by gesture recognizers: a recognizer on this view did not reliably see
+        // arrow presses while SwiftUI held focus, and once a UIKit view holds focus
+        // it races that view's own press handling.
 
         // Observe viewModel's shouldDismiss property for programmatic dismissal
         viewModel?.$shouldDismiss
@@ -357,6 +348,7 @@ class PlayerContainerViewController: UIViewController {
         // the focused view and bubble up the responder chain; the first
         // responder only receives them directly in the focusless case.
         becomeFirstResponder()
+        remoteInput.start()
     }
 
     override var canBecomeFirstResponder: Bool {
@@ -395,7 +387,7 @@ class PlayerContainerViewController: UIViewController {
         }
         // Everything else is the content state. Falls through to the hosting
         // view only when the anchor is gated off, i.e. the error overlay.
-        if let contentAnchor, contentAnchor.canBecomeFocused {
+        if contentAnchor.canBecomeFocused {
             return [contentAnchor]
         }
         return super.preferredFocusEnvironments
@@ -411,53 +403,11 @@ class PlayerContainerViewController: UIViewController {
         if isFadingOut { return }
 
         // If we just handled a menu action that closed something, block this dismiss
-        if blockNextDismiss {
-            blockNextDismiss = false
-            return
-        }
+        if remoteInput.consumesDismissEcho() { return }
 
-        // Check if we have something to close before allowing dismiss
-        if let vm = viewModel {
-            // Cancel auto-skip countdown if active
-            if vm.skipCountdownSeconds > 0 {
-                vm.cancelSkipCountdown()
-                return
-            }
-            // Back closes the Up Next page and puts the video back at full
-            // size; it does NOT leave the player. Every other layer here
-            // (scrub, rail panel, ambient pause) already unwinds one step per
-            // press, and post-video was the odd one out — it took the whole
-            // player down with it, so a user who only wanted the credits back
-            // had to restart the episode. A second press then exits, through
-            // the checks below.
-            if vm.postVideoState != .hidden {
-                vm.closePostVideo()
-                return
-            }
-            if vm.isScrubbing {
-                vm.cancelScrub()
-                return
-            }
-            if let panel = activeRailPanel {
-                panel.dismissPanel()
-                return
-            }
-            // Pause screen: back returns to the paused frame, it does not
-            // exit the player.
-            if vm.backReturnsToPausedFrame {
-                vm.dismissPauseScreen()
-                return
-            }
-            // Back from the transport buttons closes the whole chrome in one
-            // press (not first de-focusing onto the scrubber). Hiding
-            // showControls cascades to clear controlsFocusActive via its didSet.
-            if (vm.controlsFocusActive || vm.showControls) && !vm.showPausedPoster {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    vm.showControls = false
-                }
-                return
-            }
-        }
+        // Something to close first (the order is `PlayerRemoteInput.peelForSystemDismiss`)
+        if remoteInput.peelForSystemDismiss() { return }
+
         // Nothing to close, allow normal dismiss
         fadeOutThenDismiss(animated: flag, completion: completion)
     }
@@ -549,8 +499,7 @@ class PlayerContainerViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        blockDismissResetWorkItem?.cancel()
-        blockDismissResetWorkItem = nil
+        remoteInput.stop()
 
         // Notify when dismissed
         if isBeingDismissed || isMovingFromParent {
@@ -558,14 +507,9 @@ class PlayerContainerViewController: UIViewController {
         }
     }
 
-    // MARK: - Button Interception
-    // Menu, Play/Pause, and the content state's arrows and Select. See
-    // "Content-state presses" below.
+    // MARK: - Press forwarding
+    // Every press goes to `PlayerRemoteInput`, the one reading of the remote (see its header).
 
-    /// Track if we're currently consuming presses
-    private var isHandlingMenuPress = false
-    private var isHandlingSelectPress = false
-    private var isHandlingPlayPausePress = false
     /// False until the first `.playing` of the current load; gates the
     /// paused presentation so a transient startup `.paused` never flashes
     /// "Paused" chrome before playback has begun.
@@ -577,562 +521,38 @@ class PlayerContainerViewController: UIViewController {
     /// The pause screen was up on the last chrome pass; its arrival sets the fade's clock.
     private var lastAmbient = false
 
-    /// Flag to block dismiss calls that occur immediately after we handled a menu action
-    /// This prevents the double-handling issue where handleMenuButton() closes something,
-    /// then SwiftUI's responder chain also calls dismiss().
-    private var blockNextDismiss = false
-    private var blockDismissResetWorkItem: DispatchWorkItem?
-
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         restartPaneIdleTimer()
-        for press in presses {
-            if press.type == .menu {
-                isHandlingMenuPress = true
-                handleMenuButton()
-                return
-            }
-            if press.type == .select {
-                if let vm = viewModel, vm.isScrubbing {
-                    isHandlingSelectPress = true
-                    // A 1st-gen Siri Remote edge click while shuttling bumps the
-                    // speed, as an arrow press does on later remotes; a centre
-                    // click commits.
-                    if vm.scrubSpeed != 0, contentOwnsPress(.select), let forward = edgeClickDirection() {
-                        inputCoordinator.handle(action: .scrubNudge(forward: forward), source: .irPress)
-                    } else {
-                        inputCoordinator.handle(action: .scrubCommit, source: .irPress)
-                    }
-                    return
-                }
-                if contentOwnsPress(.select) {
-                    beginContentSelect()
-                }
-                return
-            }
-            if press.type == .playPause {
-                // Always honored, whatever holds focus — rail buttons, the
-                // scrubber stop, the content anchor, or an open panel. Commits
-                // an active scrub, else toggles.
-                isHandlingPlayPausePress = true
-                inputCoordinator.handle(action: .playPause, source: .irPress)
-                return
-            }
-            if Self.isArrow(press.type) {
-                if RemoteInputHandler.isClickpadDown { Self.clickpadRingSeen = true }
-                if contentOwnsPress(press.type) {
-                    beginContentArrow(press.type)
-                }
-                return
-            }
-        }
+        if remoteInput.pressesBegan(presses) { return }
         super.pressesBegan(presses, with: event)
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        for press in presses {
-            if press.type == .menu {
-                // Menu is always handled at the began phase, either by a
-                // popup or by handleMenuButton. If focus moved mid-press
-                // (a popup closed itself), the ended phase arrives on a
-                // responder chain that never saw the began - letting it
-                // bubble triggers the system's default dismiss and peels
-                // an extra unwind layer (focus "goes to nil").
-                isHandlingMenuPress = false
-                return
-            }
-            if press.type == .select && isHandlingSelectPress {
-                isHandlingSelectPress = false
-                return
-            }
-            if press.type == .playPause && isHandlingPlayPausePress {
-                isHandlingPlayPausePress = false
-                return
-            }
-            if press.type == .select || Self.isArrow(press.type) {
-                endContentPress(press.type)
-                return
-            }
-        }
+        if remoteInput.pressesEnded(presses) { return }
         super.pressesEnded(presses, with: event)
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        for press in presses {
-            if press.type == .menu && isHandlingMenuPress {
-                isHandlingMenuPress = false
-                return
-            }
-            if press.type == .select && isHandlingSelectPress {
-                isHandlingSelectPress = false
-                return
-            }
-            if press.type == .playPause && isHandlingPlayPausePress {
-                isHandlingPlayPausePress = false
-                return
-            }
-            if press.type == .select || Self.isArrow(press.type) {
-                cancelContentPress(press.type)
-                return
-            }
-        }
+        if remoteInput.pressesCancelled(presses) { return }
         super.pressesCancelled(presses, with: event)
     }
 
     override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // Same types, same rule as the other phases: arrows and Select stop here.
-        if presses.contains(where: { $0.type == .select || Self.isArrow($0.type) }) { return }
+        if remoteInput.pressesChanged(presses) { return }
         super.pressesChanged(presses, with: event)
     }
 
-    // MARK: - Content-state presses
-    //
-    // The one handler for directional and Select presses when no chrome control
-    // owns them: focus on the content anchor, the skip pill, or nowhere. Do not
-    // move these back to a focused SwiftUI layer or GameController (#212, #232, #305).
-    // Arrow and Select presses never travel past this controller, so the
-    // presenter behind the player cannot react to them.
-
-    private static func isArrow(_ type: UIPress.PressType) -> Bool {
-        switch type {
-        case .upArrow, .downArrow, .leftArrow, .rightArrow: return true
-        default: return false
-        }
-    }
-
-    /// Whether a directional or Select press that reached this controller
-    /// belongs to the content-state grammar.
-    private func contentOwnsPress(_ type: UIPress.PressType) -> Bool {
-        guard let vm = viewModel,
-              vm.postVideoState == .hidden,
-              !vm.playbackState.isFailed
-        else { return false }
-        // A presented rail panel owns its own content's presses.
-        if let panel = activeRailPanel, panel.window != nil { return false }
-        guard let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem else { return true }
-        // Rail buttons and the scrubber proxy: the focus engine (or the proxy's
-        // own press handling) already acted on this press.
-        guard let focusedView = focused as? UIView else { return false }
-        if focusedView === contentAnchor { return true }
-        if focusedView === skipPill {
-            // Only Left/Right seek behind the floating pill. An Up here is usually the
-            // press that just moved focus onto it, so claiming it bounces focus back.
-            // In the rail's tool row the engine moves focus instead.
-            return vm.skipPillOwnsFocus && (type == .leftArrow || type == .rightArrow)
-        }
-        return false
-    }
-
-    private func setupContentAnchor() {
-        let anchor = ContentFocusAnchorView()
-        // The player opens in the content state; enabled before the first focus
-        // pass so it is the initial landing (applyChromeVisibility owns it after).
-        anchor.isFocusEnabled = true
-        anchor.frame = view.bounds
-        anchor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if let hostingView = hostingController?.view {
-            view.insertSubview(anchor, aboveSubview: hostingView)
-        } else {
-            view.addSubview(anchor)
-        }
-        contentAnchor = anchor
-
-        // Up/Down's touch twin (the iPhone Remote sends no arrow presses).
-        // Not while the clickpad is down: a click jolts the touch into a fake swipe.
-        contentSwipeBinding = DirectionalInputBinding(
-            gatedSwipesOn: anchor,
-            directions: [.up, .down],
-            shouldHandle: { [weak self] direction in
-                guard let self, !RemoteInputHandler.isClickpadDown else { return false }
-                return self.contentOwnsPress(direction == .up ? .upArrow : .downArrow)
-            },
-            onSwipe: { [weak self] direction in self?.handleContentVertical(up: direction == .up) }
-        )
-
-        contentPressDetector.onTap = { [weak self] forward in
-            // Shift+arrow on a keyboard jumps, as it did on the GameController path.
-            let action: PlaybackInputAction = RemoteInputHandler.isShiftHeld
-                ? .jumpSeek(forward: forward) : .stepSeek(forward: forward)
-            self?.inputCoordinator.handle(action: action, source: .irPress)
-        }
-        contentPressDetector.onHold = { [weak self] forward in
-            self?.inputCoordinator.handle(action: .scrubNudge(forward: forward), source: .irPress)
-        }
-    }
-
-    private func beginContentArrow(_ type: UIPress.PressType) {
-        switch type {
-        case .upArrow:
-            handleContentVertical(up: true)
-        case .downArrow:
-            handleContentVertical(up: false)
-        case .leftArrow, .rightArrow:
-            beginContentDirectional(forward: type == .rightArrow, pressType: type)
-        default:
-            break
-        }
-    }
-
-    /// Left/Right: a quick release skips (`tapSeekSeconds`), a hold starts the
-    /// FF/RW shuttle, and any press while already shuttling bumps or redirects
-    /// it at once (ShuttleGrammar) with no tap-vs-hold wait.
-    private func beginContentDirectional(forward: Bool, pressType: UIPress.PressType) {
+    /// Up/Down from the floating skip pill bring the controls up in one move:
+    /// Up keeps focus on the pill in its tool-row slot, Down lands on the scrubber.
+    private func skipPillVertical(up: Bool) {
         guard let vm = viewModel else { return }
-        if vm.isScrubbing && vm.scrubSpeed != 0 {
-            inputCoordinator.handle(action: .scrubNudge(forward: forward), source: .irPress)
-            return
-        }
-        contentDirectionalPressType = pressType
-        contentPressDetector.begin(forward: forward)
-    }
-
-    /// Up/Down: while scrubbing, Up snaps to the next chapter in the direction
-    /// of travel and Down cancels. Otherwise they surface the controls as AVKit
-    /// does: Up lands on the first tool button, Down opens the Info pane
-    /// (Insights over the pause screen, from its hint). With the controls
-    /// already up, Down lands on the first tab instead, as Down from the bar does.
-    private func handleContentVertical(up: Bool) {
-        guard let vm = viewModel else { return }
-        if !up, pauseScreen?.showsInsightsHint == true, !vm.isScrubbing {
-            openPauseInsights()
-            return
-        }
-        // Whether the rail, tabs included (they hide while loading), was on screen
-        // before this press: a touch tap, Play/Pause, a scrub commit or the player
-        // opening show it while focus stays here. Read before anything below
-        // brings the chrome up.
-        let railWasUp = (rail?.alpha ?? 0) > 0.5 && rail?.pillRowView.isHidden == false
-        vm.hidePausedPoster()
-        if vm.isScrubbing {
-            if up {
-                vm.chapterSnap()
-            } else {
-                inputCoordinator.handle(action: .scrubCancel, source: .irPress)
-            }
-            return
-        }
-        if !vm.showControls {
-            vm.showControlsTemporarily()
-        }
-        // The chrome sink runs a pass later; the rail must be up now for the
-        // landing and the pane.
+        vm.showControlsTemporarily()
+        guard up, let skipPill else { landOnScrubber(); return }
         applyChromeVisibility()
-        if up {
-            if let tool = rail?.firstToolButton { rail?.setFocusLanding(tool) }
-            vm.enterControlsFocus()
-        } else {
-            if let info = rail?.infoButton { rail?.setFocusLanding(info) }
-            vm.enterControlsFocus()
-            if !railWasUp { presentPane(.info) }
-        }
-        setNeedsFocusUpdate()
-        updateFocusIfNeeded()
-    }
-
-    /// Select acts on its release, like the tap gesture it replaces: acting on
-    /// the down can move focus mid-press (hiding the chrome hands focus to the
-    /// skip pill when a marker is up), and the release would then land on
-    /// whatever took focus.
-    private func beginContentSelect() {
-        if let forward = edgeClickDirection() {
-            contentDirectionalPressType = .select
-            contentPressDetector.begin(forward: forward)
-        } else {
-            contentSelectPending = true
-        }
-    }
-
-    /// A 1st-generation Siri Remote reports EVERY click as `.select`, so its
-    /// "click the right edge to skip" can only be recovered from where the
-    /// finger rested before the click (tracked by RemoteInputHandler). Later
-    /// remotes report edge clicks as arrow presses, which is authoritative;
-    /// once one has been seen, a `.select` is only ever a centre click. The
-    /// clickpad must be physically down, so a Select from anything else (IR,
-    /// CEC, a keyboard's Return, a gamepad's A) never reads a stale touch.
-    private func edgeClickDirection() -> Bool? {
-        guard !Self.clickpadRingSeen, RemoteInputHandler.isClickpadDown else { return nil }
-        return RemoteInputHandler.active?.clickpadEdge
-    }
-
-    private func endContentPress(_ type: UIPress.PressType) {
-        if type == .select, contentSelectPending {
-            contentSelectPending = false
-            selectFromContent()
-            return
-        }
-        if type == contentDirectionalPressType {
-            contentDirectionalPressType = nil
-            contentPressDetector.end()
-        }
-    }
-
-    private func cancelContentPress(_ type: UIPress.PressType) {
-        if type == .select { contentSelectPending = false }
-        if type == contentDirectionalPressType {
-            contentDirectionalPressType = nil
-            contentPressDetector.cancel()
-        }
-    }
-
-    /// Select with nothing else focused brings the controls up on the scrubber,
-    /// where the next Select toggles playback (#410). With the controls already
-    /// on screen it toggles playback at once.
-    private func selectFromContent() {
-        guard let vm = viewModel, !vm.playbackState.isFailed else { return }
-        let chromeUp = vm.showControls && !vm.showPausedPoster
-        withAnimation(.easeInOut(duration: 0.25)) {
-            if chromeUp {
-                inputCoordinator.handle(action: .playPause, source: .irPress)
-            } else {
-                vm.showControlsTemporarily()
-            }
-        }
-        // The chrome sink runs a pass later; the proxy must be focusable now.
-        applyChromeVisibility()
-        guard scrubberProxy?.isFocusEnabled == true else { return }
-        rail?.resetFocusMemory()
+        rail?.setFocusLanding(skipPill)
         vm.enterControlsFocus()
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
-    }
-
-    /// Handle Menu button press with priority:
-    /// 1. Fold the Up Next page into its pill if showing
-    /// 2. Cancel auto-skip countdown if active
-    /// 3. Cancel scrubbing if active
-    /// 4. Close an open pill popup (Subtitles/Audio/Info) if any
-    /// 5. Hide controls if visible
-    /// 6. Dismiss player if nothing else to close
-    private func handleMenuButton() {
-        guard let vm = viewModel else {
-            print("🎮 [MENU] No viewModel - dismissing player")
-            dismissPlayer()
-            return
-        }
-
-        if descriptionOverlay != nil {
-            dismissDescription()
-            blockDismissTemporarily()
-            return
-        }
-
-        // The error overlay is all that is up: Menu closes it, as its Dismiss button does.
-        if vm.playbackState.isFailed {
-            dismissPlayer()
-            return
-        }
-
-        // Up Next folds into its pill. The block matters: the system's own dismiss for this
-        // press lands after the page is gone, finds nothing to close, and exits the player.
-        if vm.postVideoState != .hidden {
-            vm.closePostVideo()
-            blockDismissTemporarily()
-            return
-        }
-
-        // Cancel auto-skip countdown if active (highest priority)
-        if vm.skipCountdownSeconds > 0 {
-            vm.cancelSkipCountdown()
-            blockDismissTemporarily()
-            return
-        }
-
-        // Menu on the floating pill hides it for this marker; the controls still offer it (#556).
-        if vm.skipPillOwnsFocus {
-            vm.dismissSkipPill()
-            blockDismissTemporarily()
-            return
-        }
-
-        // An open popup or pane closes first, even with focus outside it
-        // (on a pane's pills). Inside it, its own pressesBegan got there first.
-        if let panel = activeRailPanel, panel.window != nil {
-            if !panel.contentHandlesMenuPress() {
-                panel.dismissPanel()
-            }
-            blockDismissTemporarily()
-            return
-        }
-
-        if inputCoordinator.target == nil {
-            if vm.isScrubbing {
-                vm.cancelScrub()
-            } else if let panel = activeRailPanel {
-                // Edge case only: while focus is inside the panel, Menu is
-                // consumed by PlayerRailPanelView.pressesBegan (presses go
-                // to the focused view and bubble up — they reach the panel
-                // before this VC). This branch covers a Menu press arriving
-                // with focus OUTSIDE the panel; same content-first-refusal
-                // contract, see RailPanelMenuHandling.
-                if !panel.contentHandlesMenuPress() {
-                    panel.dismissPanel()
-                }
-            } else if vm.backReturnsToPausedFrame {
-                vm.dismissPauseScreen()
-            } else if vm.showPausedPoster {
-                dismissPlayer()
-            } else if vm.controlsFocusActive {
-                vm.exitControlsFocus()
-            } else if vm.showControls {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    vm.showControls = false
-                }
-            } else {
-                dismissPlayer()
-            }
-            return
-        }
-
-        // If we're consuming this menu press in-app (not dismissing), block SwiftUI fallback dismiss briefly.
-        // showPausedPoster counts: the coordinator's .back consumes the press by
-        // returning to the paused frame, and by the time the fallback dismiss
-        // fires the poster flag is already cleared — without this term the
-        // fallback would exit the player anyway.
-        let shouldBlockDismiss = vm.isScrubbing || vm.backReturnsToPausedFrame
-            || (vm.showControls && !vm.showPausedPoster)
-        if shouldBlockDismiss {
-            blockDismissTemporarily()
-        }
-
-        inputCoordinator.handle(action: .back, source: .irPress)
-    }
-
-    // MARK: - Swipe-to-Scrub Gesture
-
-    private func setupPanGesture() {
-        let panRecognizer = UIPanGestureRecognizer(target: self, action: #selector(handlePanGesture(_:)))
-        // Only recognize indirect touches (Siri Remote touchpad, not direct screen touches)
-        panRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
-        // A pan that begins cancels the focus engine's move, so the delegate
-        // lets it begin only on a clearly horizontal, actionable swipe.
-        panRecognizer.delegate = self
-        view.addGestureRecognizer(panRecognizer)
-        panGestureRecognizer = panRecognizer
-    }
-
-    /// True when a touch-surface swipe should drive the scrubber. Mirrors the
-    /// bail conditions in `handlePanGesture`, since beginning steals the gesture
-    /// from the focus engine. Only focus on a transport button blocks it.
-    private var panCanDriveScrub: Bool {
-        guard let vm = viewModel else { return false }
-        return !vm.playbackState.isFailed
-            && vm.postVideoState == .hidden
-            && descriptionOverlay == nil
-            && !focusIsOnTransportButton
-    }
-
-    /// Focus is parked on a transport button rather than the scrubber. While
-    /// `controlsFocusActive`, the scrubber proxy is the only focusable element
-    /// that wants swipes (see `updateScrubberFocusEnabled`); anything else in
-    /// the rail needs left/right to move focus, not to seek.
-    private var focusIsOnTransportButton: Bool {
-        guard viewModel?.controlsFocusActive == true else { return false }
-        return scrubberProxy?.isFocused != true
-    }
-
-    // MARK: - Touch-Surface Tap (timeline overlay)
-
-    /// Bare-tap on the Siri Remote touch surface (no force/click). Fires
-    /// only on `.indirect` touches — the touchpad — and not on `.select`
-    /// presses (those are the click and are routed to play/pause via the
-    /// micro-gamepad buttonA handler). Coexists with the pan recognizer:
-    /// if the user starts moving, pan takes over and tap doesn't fire.
-    private func setupTouchSurfaceTapGesture() {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTouchSurfaceTap))
-        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
-        // On tvOS, UITapGestureRecognizer defaults allowedPressTypes to
-        // [.select], so without this it would silently wait for a click
-        // rather than a bare finger tap.
-        tap.allowedPressTypes = []
-        view.addGestureRecognizer(tap)
-        touchSurfaceTapGesture = tap
-
-        // Double tap zooms, as AVKit's tap-to-zoom does (#589). The single tap
-        // waits it out, which is the same short delay AVKit pays.
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleTouchSurfaceDoubleTap))
-        doubleTap.numberOfTapsRequired = 2
-        doubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
-        doubleTap.allowedPressTypes = []
-        view.addGestureRecognizer(doubleTap)
-        tap.require(toFail: doubleTap)
-    }
-
-    /// True when the touch-surface tap was the touch half of a clickpad click.
-    private var tapWasClick: Bool {
-        RemoteInputHandler.isClickpadDown
-            || CACurrentMediaTime() - RemoteInputHandler.lastClickpadDownAt < 0.6
-            || CACurrentMediaTime() - MenuPressInterceptor.lastPressBeganAt < 0.6
-    }
-
-    private var touchSurfaceTapAllowed: Bool {
-        guard let vm = viewModel else { return false }
-        return !vm.isScrubbing
-            && vm.postVideoState == .hidden
-            && !vm.playbackState.isFailed
-            && descriptionOverlay == nil
-    }
-
-    @objc private func handleTouchSurfaceTap() {
-        guard let vm = viewModel, touchSurfaceTapAllowed else { return }
-
-        // With the controls up, a bare tap (not a click) cycles the bar
-        // between play time and the clock.
-        if vm.showControls, !tapWasClick, let bar = progressBar {
-            bar.setShowsClockTimes(!bar.showsClockTimes)
-            SettingsStore.setBool(Self.clockTimesKey, bar.showsClockTimes)
-        }
-        vm.showControlsTemporarily()
-    }
-
-    @objc private func handleTouchSurfaceDoubleTap() {
-        // A double click is two play/pause presses, never a zoom.
-        guard let vm = viewModel, touchSurfaceTapAllowed, !tapWasClick else { return }
-        vm.fillsScreen.toggle()
-    }
-
-    private static let clockTimesKey = "playerShowsClockTimes"
-
-    @objc private func handlePanGesture(_ gesture: UIPanGestureRecognizer) {
-        // Kept in sync with `panCanDriveScrub`, which stops the recognizer from
-        // beginning (and thus stealing the gesture) in these same states.
-        // A touch that turned into a ring jog belongs to the jog from then on.
-        // A scrub that stalls mid-touch says why once, when the touch ends (#632).
-        guard panCanDriveScrub, !RemoteInputHandler.isRingJogging else {
-            if gesture.state == .ended {
-                DiagLog.notice(.playback, "[scrub] swipe ended blocked: "
-                    + (RemoteInputHandler.isRingJogging ? "ring jog" : focusIsOnTransportButton ? "focus is on a control" : "player state"))
-            }
-            return
-        }
-
-        // Swipe-to-scrub works whether playing or paused.
-
-        let translation = gesture.translation(in: view)
-        let velocity = gesture.velocity(in: view)
-
-        switch gesture.state {
-        case .began:
-            DiagLog.notice(.playback, "[scrub] swipe started a scrub")
-            inputCoordinator.handle(action: .scrubRelative(seconds: 0), source: .irPress)
-
-        case .changed:
-            // Proportional scrubbing: horizontal translation maps to seek time
-            // Sensitivity: ~1 second per 2 points of horizontal movement
-            // Positive translation.x = swipe right = forward
-            let seekDelta = translation.x * 0.5
-            inputCoordinator.handle(action: .scrubRelative(seconds: seekDelta), source: .irPress)
-            gesture.setTranslation(.zero, in: view)
-
-        case .ended, .cancelled:
-            // If significant horizontal velocity, apply a final "flick" adjustment
-            if abs(velocity.x) > 500 {
-                let flickSeekDelta = velocity.x * 0.02  // Small multiplier for flick
-                inputCoordinator.handle(action: .scrubRelative(seconds: flickSeekDelta), source: .irPress)
-            }
-            // Don't auto-commit - wait for user to press play/select to confirm position
-
-        default:
-            break
-        }
     }
 
     private func dismissPlayer() {
@@ -1145,64 +565,17 @@ class PlayerContainerViewController: UIViewController {
         }
     }
 
-    private func blockDismissTemporarily() {
-        blockNextDismiss = true
-        blockDismissResetWorkItem?.cancel()
-
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.blockNextDismiss = false
-            self?.blockDismissResetWorkItem = nil
-        }
-        blockDismissResetWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + InputConfig.blockDismissTimeout, execute: workItem)
-    }
-
     // MARK: - Chrome Bindings
 
     private func bindChrome(to vm: UniversalPlayerViewModel) {
-        guard let rail, let bar = progressBar else { return }
-        bar.setShowsClockTimes(SettingsStore.bool(Self.clockTimesKey, default: false))
+        guard let rail, progressBar != nil else { return }
 
         // Static metadata (re-applied on episode advance via itemGeneration).
         applyRailMetadata(vm: vm)
 
         // Scrubber focus proxy: an invisible view below the rail's buttons, so a
-        // Down from any of them lands here. It owns tap-vs-hold detection.
-        // Controls-focus mode stays active so the GameController seek path stays
-        // swallowed and no press seeks twice.
-        scrubberProxy?.isScrubbingProvider = { [weak vm] in vm?.isScrubbing ?? false }
-        scrubberProxy?.onSkip = { [weak self, weak vm] forward in
-            guard let vm else { return }
-            self?.inputCoordinator.handle(action: .stepSeek(forward: forward), source: .irPress)
-            vm.showControlsTemporarily()
-        }
-        scrubberProxy?.onShuttle = { [weak vm] forward in
-            guard let vm else { return }
-            vm.scrubInDirection(forward: forward)
-            vm.showControlsTemporarily()
-        }
-        scrubberProxy?.onSelect = { [weak self, weak vm] in
-            guard let vm else { return }
-            // Center commits an active scrub; otherwise it toggles play/pause,
-            // matching Apple's system player and the touch-remote flow.
-            if vm.isScrubbing {
-                self?.inputCoordinator.handle(action: .scrubCommit, source: .irPress)
-            } else if !vm.showControls {
-                // The proxy KEEPS focus after the rail auto-hides (see the
-                // `proxyHasFocus` term on its focus gate), so a Select with the
-                // chrome down arrives here rather than at the content layer's
-                // tap handler. That press means "bring the rail back", not
-                // "toggle playback" — reopen at whatever the current play state
-                // is and leave the transport alone.
-                vm.showControlsTemporarily()
-            } else if let forward = self?.edgeClickDirection() {
-                // A 1st-gen Siri Remote edge click skips here too, as it does from the content state.
-                self?.inputCoordinator.handle(action: .stepSeek(forward: forward), source: .irPress)
-                vm.showControlsTemporarily()
-            } else {
-                self?.inputCoordinator.handle(action: .playPause, source: .irPress)
-            }
-        }
+        // Down from any of them lands here. `remoteInput` owns its Left/Right/Select.
+        if let scrubberProxy { remoteInput.wire(scrubberProxy: scrubberProxy) }
 
         vm.$itemGeneration
             .dropFirst()
@@ -1780,10 +1153,10 @@ class PlayerContainerViewController: UIViewController {
     /// The live player, for DEBUG launch hooks (RIVULET_AUTOPLAY_PANE).
     static weak var debugCurrent: PlayerContainerViewController?
 
-    func debugMenu() { handleMenuButton() }
+    func debugMenu() { remoteInput.handleMenuPress() }
     func debugHideChrome() { viewModel?.showControls = false }
     func debugResume() { viewModel?.resume() }
-    func debugContentVertical(up: Bool) { handleContentVertical(up: up) }
+    func debugContentVertical(up: Bool) { remoteInput.handleContentVertical(up: up) }
 
     func debugPresentPane(_ name: String) {
         if name == "watchTogether" { return presentWatchTogetherMenu() }
@@ -2006,7 +1379,7 @@ class PlayerContainerViewController: UIViewController {
         // responder-chain consumption and calls dismiss(animated:) on this
         // VC afterwards — arm the block so that echo is swallowed instead
         // of force-dismissing a panel that just handled Menu internally.
-        panel.onMenuHandled = { [weak self] in self?.blockDismissTemporarily() }
+        panel.onMenuHandled = { [weak self] in self?.remoteInput.blockDismissTemporarily() }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
             // Identity guard: a superseding presentation can make this
@@ -2224,17 +1597,15 @@ class PlayerContainerViewController: UIViewController {
             // focus, so the request is made from an environment that holds it.
             scheduleErrorOverlayHandoff()
         } else {
-            anchorNeedsFocusUpdate = (contentAnchor?.isFocused == true && !anchorEnabled)
-                || contentAnchor?.isHidden == true
-            contentAnchor?.isFocusEnabled = anchorEnabled
-            contentAnchor?.isHidden = false
+            anchorNeedsFocusUpdate = (contentAnchor.isFocused && !anchorEnabled)
+                || contentAnchor.isHidden
+            contentAnchor.isFocusEnabled = anchorEnabled
+            contentAnchor.isHidden = false
         }
         if vm.postVideoState != .hidden || failed {
             // Drop a press in flight. Keyed on these states, not `anchorEnabled`,
             // because the skip pill takes content presses while the anchor is off.
-            contentPressDetector.cancel()
-            contentDirectionalPressType = nil
-            contentSelectPending = false
+            remoteInput.cancelPendingPress()
         }
 
         // The skip pill: over the video while the controls are hidden (unless Menu
@@ -2271,6 +1642,9 @@ class PlayerContainerViewController: UIViewController {
         let captionLiftChanged = captionOverlay.map { $0.controlsVisible != chromeVisible || $0.paneOpen != paneOpen } ?? false
         captionOverlay?.controlsVisible = chromeVisible
         captionOverlay?.paneOpen = paneOpen
+        // The clock toggle lasts while the controls are up; they come back on play time.
+        // Reset as they appear, not as they fade, so the labels never change on their way out.
+        if chromeVisible, let bar = progressBar, bar.alpha < 0.01 { bar.setShowsClockTimes(false) }
         guard targetsChanged || ownershipChanged || captionLiftChanged
                 || pillHomeChanged else {
             if anchorNeedsFocusUpdate {
@@ -2346,7 +1720,7 @@ class PlayerContainerViewController: UIViewController {
         let panel = PauseInsightsView(insights: insights)
         panel.onClose = { [weak self] in self?.closePauseInsights() }
         // Above the anchor, which would otherwise occlude it; the anchor is gated off meanwhile.
-        view.insertSubview(panel, aboveSubview: contentAnchor ?? pauseScreen)
+        view.insertSubview(panel, aboveSubview: contentAnchor)
         panel.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: PlayerRailView.sideInset),
@@ -2385,7 +1759,7 @@ class PlayerContainerViewController: UIViewController {
     private var errorOverlayHandoffPending = false
 
     private func scheduleErrorOverlayHandoff() {
-        guard let contentAnchor, !contentAnchor.isHidden, !errorOverlayHandoffPending else { return }
+        guard !contentAnchor.isHidden, !errorOverlayHandoffPending else { return }
         errorOverlayHandoffPending = true
         // The overlay makes its own focus claim 0.05s after it appears for the
         // same reason (the engine takes a beat to register a new SwiftUI focus
@@ -2402,7 +1776,7 @@ class PlayerContainerViewController: UIViewController {
     /// of a UIKit view outside its hosting view.
     private func handOffFocusToErrorOverlay() {
         errorOverlayHandoffPending = false
-        guard viewModel?.playbackState.isFailed == true, let contentAnchor else { return }
+        guard viewModel?.playbackState.isFailed == true else { return }
         contentAnchor.isFocusEnabled = false
         contentAnchor.isHidden = true
         setNeedsFocusUpdate()
@@ -2489,24 +1863,6 @@ class PlayerContainerViewController: UIViewController {
     }
 }
 
-/// Invisible, full-screen focus stop for the content state. Presses bubble to
-/// the container's "Content-state presses". Full screen so the engine never
-/// finds a move from it; above video and scrims, below every control.
-private final class ContentFocusAnchorView: UIView {
-
-    /// Focus gate, set by `PlayerContainerViewController.applyChromeVisibility()`.
-    var isFocusEnabled = false
-
-    override var canBecomeFocused: Bool { isFocusEnabled }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
 /// AVKit's control dimming, measured from its pixels: clear down to y 384 of
 /// 1080, darkening linearly to black 0.55 at y 985, flat below.
 final class ChromeScrimView: UIView {
@@ -2546,42 +1902,187 @@ final class SideScrimView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
+// MARK: - PlayerRemoteInputHost
 
-// MARK: - UIGestureRecognizerDelegate
+extension PlayerContainerViewController: PlayerRemoteInputHost {
 
-extension PlayerContainerViewController: UIGestureRecognizerDelegate {
+    var isScrubbing: Bool { viewModel?.isScrubbing ?? false }
+    var scrubSpeed: Int { viewModel?.scrubSpeed ?? 0 }
+    var scrubSpan: TimeInterval { viewModel?.duration ?? 0 }
+    var isPaused: Bool { viewModel?.playbackState == .paused }
+    var postVideoUp: Bool { viewModel.map { $0.postVideoState != .hidden } ?? false }
+    var playbackFailed: Bool { viewModel?.playbackState.isFailed ?? true }
+    var descriptionUp: Bool { descriptionOverlay != nil }
+    var controlsVisible: Bool { viewModel?.showControls ?? false }
+    var controlsFocusActive: Bool { viewModel?.controlsFocusActive ?? false }
+    var controlsOwnFocus: Bool { viewModel.map { $0.controlsFocusActive || $0.isRailPanelOpen } ?? false }
+    var scrubberFocused: Bool { scrubberProxy?.isFocused == true }
+    var scrubberOwnsFocus: Bool { viewModel?.scrubberOwnsFocus ?? false }
+    var panelOwnsPresses: Bool { activeRailPanel?.window != nil }
+    var pauseInsightsUp: Bool { pauseInsights != nil }
+    var skipPillOwnsFocus: Bool { viewModel?.skipPillOwnsFocus ?? false }
 
-    /// Only let the swipe-to-scrub pan claim a clearly horizontal gesture it will
-    /// act on. Refusing here, not in the action, leaves vertical swipes to the engine.
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
-              pan === panGestureRecognizer
-        else { return true }
+    func showControlsTemporarily() { viewModel?.showControlsTemporarily() }
 
-        let velocity = pan.velocity(in: view)
-        guard panCanDriveScrub else {
-            return refuseScrub(focusIsOnTransportButton ? "focus is on a control" : "player state", velocity)
+    func hideControls() {
+        withAnimation(.easeOut(duration: 0.25)) { viewModel?.showControls = false }
+    }
+
+    func toggleClockTimes() {
+        if let bar = progressBar { bar.setShowsClockTimes(!bar.showsClockTimes) }
+    }
+
+    func toggleFill() { viewModel?.fillsScreen.toggle() }
+    func cancelScrub() { viewModel?.cancelScrub() }
+    func scrubInDirection(forward: Bool) { viewModel?.scrubInDirection(forward: forward) }
+    func chapterSnap() { viewModel?.chapterSnap() }
+
+    func animatePlaybackToggle(_ body: () -> Void) {
+        withAnimation(.easeInOut(duration: 0.25), body)
+    }
+
+    /// Whether the rail, tabs included (they hide while loading), was on screen
+    /// before this press, read before anything brings the chrome up: a touch tap,
+    /// Play/Pause, a scrub commit or the player opening show it while focus stays here.
+    func contentVerticalBegan() {
+        railWasUpAtVerticalPress = (rail?.alpha ?? 0) > 0.5 && rail?.pillRowView.isHidden == false
+        viewModel?.hidePausedPoster()
+    }
+
+    func openPauseInsightsIfOffered() -> Bool {
+        guard pauseScreen?.showsInsightsHint == true else { return false }
+        openPauseInsights()
+        return true
+    }
+
+    func claimsContentPress(focusedView: UIView, type: UIPress.PressType) -> Bool {
+        guard focusedView === skipPill else { return false }
+        // Only Left/Right seek behind the floating pill. An Up here is usually the
+        // press that just moved focus onto it, so claiming it bounces focus back.
+        // In the rail's tool row the engine moves focus instead.
+        return viewModel?.skipPillOwnsFocus == true && (type == .leftArrow || type == .rightArrow)
+    }
+
+    func focusControls(on landing: PlayerControlsLanding) {
+        guard let vm = viewModel else { return }
+        switch landing {
+        case .scrubber:
+            landOnScrubber()
+        case .firstTool, .infoPane:
+            if !vm.showControls { vm.showControlsTemporarily() }
+            // The chrome sink runs a pass later; the rail must be up now for the
+            // landing and the pane.
+            applyChromeVisibility()
+            if landing == .firstTool {
+                if let tool = rail?.firstToolButton { rail?.setFocusLanding(tool) }
+                vm.enterControlsFocus()
+            } else {
+                if let info = rail?.infoButton { rail?.setFocusLanding(info) }
+                vm.enterControlsFocus()
+                if !railWasUpAtVerticalPress { presentPane(.info) }
+            }
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
         }
+    }
 
-        // Never while the clickpad is down: a click jolts the touch into a fake swipe.
-        guard !RemoteInputHandler.isClickpadDown else { return refuseScrub("clickpad down", velocity) }
-        guard !RemoteInputHandler.isRingJogging else { return refuseScrub("ring jog", velocity) }
+    /// Puts focus on the scrubber with the controls up, starting the controls
+    /// focus mode, for Select from the content and Down from the skip pill.
+    private func landOnScrubber() {
+        guard let vm = viewModel else { return }
+        // The chrome sink runs a pass later; the proxy must be focusable now.
+        applyChromeVisibility()
+        guard scrubberProxy?.isFocusEnabled == true else { return }
+        rail?.resetFocusMemory()
+        vm.enterControlsFocus()
+        setNeedsFocusUpdate()
+        updateFocusIfNeeded()
+    }
 
-        // Decide on velocity: translation is still near zero at this point.
-        // A 2:1 horizontal bias leaves diagonal drift to the focus engine.
-        guard velocity != .zero else { return refuseScrub("no velocity yet", velocity) }
-        guard abs(velocity.x) > abs(velocity.y) * 2 else {
-            return refuseScrub("not 2:1 sideways, v=\(Int(velocity.x)),\(Int(velocity.y))", velocity)
+    func closeDescription() { dismissDescription() }
+    func exitPlayer() { dismissPlayer() }
+
+    /// Menu: Up Next folds into its pill, the skip countdown cancels, the floating pill hides
+    /// for this marker (the controls still offer it, #556). A system dismiss has no pill step.
+    func closeHostLayer(for source: PlayerBackSource) -> Bool {
+        guard let vm = viewModel else { return false }
+        switch source {
+        case .menuPress:
+            if vm.postVideoState != .hidden {
+                vm.closePostVideo()
+            } else if vm.skipCountdownSeconds > 0 {
+                vm.cancelSkipCountdown()
+            } else if vm.skipPillOwnsFocus {
+                vm.dismissSkipPill()
+            } else {
+                return false
+            }
+        case .systemDismiss:
+            if vm.skipCountdownSeconds > 0 {
+                vm.cancelSkipCountdown()
+            } else if vm.postVideoState != .hidden {
+                vm.closePostVideo()
+            } else {
+                return false
+            }
         }
         return true
     }
 
-    /// A sideways swipe that did not start a scrub leaves a line for Send Diagnostics (#632).
-    /// Vertical swipes are the focus engine's and say nothing.
-    private func refuseScrub(_ why: String, _ velocity: CGPoint) -> Bool {
-        if abs(velocity.x) >= abs(velocity.y) {
-            DiagLog.notice(.playback, "[scrub] swipe did not start a scrub: \(why)")
+    /// An open popup or pane closes first, even with focus outside it (on a pane's pills).
+    /// Inside it, its own pressesBegan got there first.
+    func closeOpenPanel(for source: PlayerBackSource) -> Bool {
+        switch source {
+        case .menuPress:
+            guard let panel = activeRailPanel, panel.window != nil else { return false }
+            if !panel.contentHandlesMenuPress() { panel.dismissPanel() }
+        case .systemDismiss:
+            guard let panel = activeRailPanel else { return false }
+            panel.dismissPanel()
+        }
+        return true
+    }
+
+    /// The pause screen returns to the paused frame; else the whole chrome closes in one press.
+    func peelChromeLayer() -> Bool {
+        guard let vm = viewModel else { return false }
+        if vm.backReturnsToPausedFrame {
+            vm.dismissPauseScreen()
+            return true
+        }
+        if (vm.controlsFocusActive || vm.showControls) && !vm.showPausedPoster {
+            hideControls()
+            return true
         }
         return false
+    }
+
+    /// showPausedPoster counts: the coordinator's .back consumes the press by returning to the
+    /// paused frame, and by the time the fallback dismiss fires the poster flag is already cleared.
+    var backClosesChrome: Bool {
+        guard let vm = viewModel else { return false }
+        return vm.isScrubbing || vm.backReturnsToPausedFrame || (vm.showControls && !vm.showPausedPoster)
+    }
+
+    /// The coordinator has no target: the same ladder the VOD target walks, on the view model.
+    func handleBackWithoutTarget() {
+        guard let vm = viewModel else { return dismissPlayer() }
+        if vm.isScrubbing {
+            vm.cancelScrub()
+        } else if let panel = activeRailPanel {
+            // A Menu press arriving with focus outside the panel; same content-first-refusal
+            // contract, see RailPanelMenuHandling.
+            if !panel.contentHandlesMenuPress() { panel.dismissPanel() }
+        } else if vm.backReturnsToPausedFrame {
+            vm.dismissPauseScreen()
+        } else if vm.showPausedPoster {
+            dismissPlayer()
+        } else if vm.controlsFocusActive {
+            vm.exitControlsFocus()
+        } else if vm.showControls {
+            hideControls()
+        } else {
+            dismissPlayer()
+        }
     }
 }

@@ -255,14 +255,17 @@ enum JellyfinMediaMapper {
     /// External image subtitles (sidecar .sup/.sub) are dropped: the sidecar
     /// path only carries text formats. A sidecar keeps Jellyfin's Index: it is
     /// in the stream URL, and sidecars never join on index (`MediaTrack`).
+    /// Jellyfin serves sidecars anonymously, but servers emulating its API want `ApiKey=` (#787).
     static func subtitleTrack(
-        _ s: JFMediaStream, itemID: String, sourceID: String, defaultIndex: Int?, externalCount: Int, baseURL: URL
+        _ s: JFMediaStream, itemID: String, sourceID: String, defaultIndex: Int?, externalCount: Int, baseURL: URL,
+        token: String
     ) -> SubtitleTrack? {
         guard s.type == "Subtitle", let index = s.index else { return nil }
         let external = s.isExternal ?? false
         if external && s.isTextSubtitleStream != true { return nil }
         let externalURL: URL? = external
             ? baseURL.appending(path: "Videos/\(itemID)/\(sourceID)/Subtitles/\(index)/Stream.\(sidecarFormat(s.codec))")
+                .appending(queryItems: [URLQueryItem(name: "ApiKey", value: token)])
             : nil
         let label = external ? SidecarSubtitleLabel.make(
             language: s.language, title: s.title, path: s.path, fallbackNumber: index) : nil
@@ -331,7 +334,7 @@ enum JellyfinMediaMapper {
             },
             subtitleTracks: streams.compactMap {
                 subtitleTrack($0, itemID: itemID, sourceID: sourceID, defaultIndex: src.defaultSubtitleStreamIndex,
-                              externalCount: externalCount, baseURL: baseURL)
+                              externalCount: externalCount, baseURL: baseURL, token: token)
             },
             streamKind: transcodeURL == nil ? .directPlay : .hlsTranscode,
             streamURL: transcodeURL ?? components?.url

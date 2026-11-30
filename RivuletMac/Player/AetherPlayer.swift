@@ -314,7 +314,6 @@ final class AetherPlayer: ObservableObject {
             .sink { [weak self] cues in
                 guard let self else { return }
                 // The engine's cue type cannot be named here (module and class share a name).
-                let isDVB = self.activeSubtitleIsDVB
                 self.subtitleCues = cues.map { cue in
                     let body: SubtitleCue.Body
                     switch cue.body {
@@ -337,9 +336,6 @@ final class AetherPlayer: ObservableObject {
                             )
                         })
                     case .image(let image):
-                        if isDVB {
-                            ReleaseFixChecks.dvbSubtitle(position: image.position, canvas: image.canvasSize, video: self.videoSize)
-                        }
                         body = .image(NSImage(cgImage: image.cgImage, size: .zero), image.position)
                     }
                     return SubtitleCue(
@@ -352,8 +348,6 @@ final class AetherPlayer: ObservableObject {
                 }
             }
             .store(in: &cancellables)
-
-        observeReleaseFixChecks()
 
         engine.$currentAVPlayer
             .receive(on: DispatchQueue.main)
@@ -442,12 +436,16 @@ final class AetherPlayer: ObservableObject {
         StereoWithSubwoofer.isOn() ? AudioShaping(maxChannels: 2, lfeMixDB: StereoWithSubwoofer.lfeMixDB) : AudioShaping()
     }
 
-    func loadLive(url: URL, headers: [String: String]? = nil, forceEngineDemux: Bool = false) async throws {
+    /// `joinsAtRecordingStart` plays a Plex recording in progress from its first segment; a retry joins live.
+    func loadLive(url: URL, headers: [String: String]? = nil, forceEngineDemux: Bool = false,
+                  joinsAtRecordingStart: Bool = false) async throws {
         lastLoad = .live(url: url, headers: headers ?? [:], forceEngineDemux: forceEngineDemux)
-        try await performLiveLoad(url: url, headers: headers ?? [:], forceEngineDemux: forceEngineDemux)
+        try await performLiveLoad(url: url, headers: headers ?? [:], forceEngineDemux: forceEngineDemux,
+                                  joinsAtRecordingStart: joinsAtRecordingStart)
     }
 
-    private func performLiveLoad(url: URL, headers: [String: String], forceEngineDemux: Bool) async throws {
+    private func performLiveLoad(url: URL, headers: [String: String], forceEngineDemux: Bool,
+                                 joinsAtRecordingStart: Bool = false) async throws {
         beginLoad()
         let isNativeHLS = Self.isHLSURL(url) && !forceEngineDemux
         // Forced onto the engine demuxer AND a playlist: the Plex direct-play grant.
@@ -479,6 +477,11 @@ final class AetherPlayer: ObservableObject {
             options.liveJoinProfile = .fastZap
             options.audioDelaySeconds = AudioSync.seconds()
             options.audioShaping = Self.audioShaping()
+            if joinsAtRecordingStart {
+                // #444: play from the recording's first segment; the window reaches back to it.
+                options.liveJoinsAtPlaylistStart = true
+                options.dvrWindowSeconds = 4 * 3600
+            }
             return options
         }
 
@@ -619,6 +622,9 @@ final class AetherPlayer: ObservableObject {
         options.audioShaping = Self.audioShaping()
         // Read ahead as far as the engine's disk budget allows.
         options.forwardBufferSegments = .max
+        options.sessionCacheByteBudget = PlaybackDiskBudget.sessionCacheBytes
+        // Reopening the same title within the session plays from the segments already fetched.
+        options.retainsSessionCacheAfterStop = true
         // Engine takes it only for SDR below the screen's size and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)
 
@@ -1420,27 +1426,5 @@ private extension PlaybackPhase {
         case .rebuffering: .rebuffering
         default: .loading
         }
-    }
-}
-
-// MARK: - Release fix checks (temporary: delete with ReleaseFixChecks)
-
-extension AetherPlayer {
-    var activeSubtitleIsDVB: Bool {
-        engine.subtitleTracks.first { $0.id == engine.activeSubtitleTrackIndex }?.codec == "dvb_subtitle"
-    }
-
-    func observeReleaseFixChecks() {
-        EngineLog.structuredHandler = { @Sendable line, _, _ in ReleaseFixChecks.engineLine(line) }
-        engine.$audioShapingState
-            .removeDuplicates()
-            .filter { $0 != .off }
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] state in
-                guard let self else { return }
-                let track = self.engine.audioTracks.first { $0.id == self.engine.activeAudioTrackIndex }
-                ReleaseFixChecks.audioShaping(state: state.rawValue, codec: track?.codec, channels: track?.channels)
-            }
-            .store(in: &cancellables)
     }
 }

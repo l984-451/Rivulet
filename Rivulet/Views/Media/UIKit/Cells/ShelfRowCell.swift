@@ -515,7 +515,17 @@ final class ShelfRowCell: UICollectionViewCell {
     }
 
     private func maxColumn() -> Int {
-        max(0, displayCount - tileKind.fullCount)
+        max(0, displayCount - visibleCount)
+    }
+
+    /// Tiles fully in view at once: the kind's grid count on a full-width row, fewer on a narrower
+    /// one (Search beside its grid keyboard). With the grid count there, focus walked off the
+    /// visible edge before the row scrolled.
+    private var visibleCount: Int {
+        let width = rowCollectionView.bounds.width - panelOvershoot.left - panelOvershoot.right
+        guard width > 0 else { return tileKind.fullCount }
+        let fit = Int((width - 2 * tileKind.leading + tileKind.gap + 0.5) / tileKind.pitch)
+        return min(tileKind.fullCount, max(1, fit))
     }
 
     /// Smallest window shift that brings `itemIndex` fully into view. While a
@@ -525,7 +535,7 @@ final class ShelfRowCell: UICollectionViewCell {
     private func snappedOffset(toShow itemIndex: Int) -> CGFloat {
         let logicalX = offsetLink != nil ? animTargetX : rowCollectionView.contentOffset.x
         let fCur = column(for: logicalX)
-        var f = min(max(fCur, itemIndex - (tileKind.fullCount - 1)), itemIndex)
+        var f = min(max(fCur, itemIndex - (visibleCount - 1)), itemIndex)
         f = min(max(0, f), maxColumn())
         return CGFloat(f) * tileKind.pitch
     }

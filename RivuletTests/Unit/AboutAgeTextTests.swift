@@ -17,4 +17,18 @@ final class AboutAgeTextTests: XCTestCase {
             XCTAssertEqual(AboutCollectionCell.ageText(rating), rating)
         }
     }
+
+    /// The cards fill the row 2 : 1 : 2, or 2 : 1 without ratings.
+    func test_cardsFillTheRow() {
+        let all = AboutCollectionCell.cardWidths(rowWidth: 1760, showsRatings: true)
+        XCTAssertEqual(all.about, 672)
+        XCTAssertEqual(all.advisory, 336)
+        XCTAssertEqual(all.ratings, 672)
+        XCTAssertEqual(all.about + all.advisory + all.ratings + 2 * MediaRowMetrics.tileGap, 1760)
+
+        let noRatings = AboutCollectionCell.cardWidths(rowWidth: 1760, showsRatings: false)
+        XCTAssertEqual(noRatings.about, 2 * noRatings.advisory)
+        XCTAssertEqual(noRatings.ratings, 0)
+        XCTAssertLessThanOrEqual(noRatings.about + noRatings.advisory + MediaRowMetrics.tileGap, 1760)
+    }
 }

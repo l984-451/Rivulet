@@ -8,6 +8,19 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.0 (135)", [
+            "Music for your Plex, Jellyfin and Emby libraries, under Library",
+            "Discover adds a hero, For You and Watchlist buttons. @priyanshuppal",
+            "The player shows video details, like the Dolby Vision profile",
+            "Switch between Jellyfin and Emby users. @DennisR-git",
+            "Choose how Dolby Vision Profile 7 plays in Settings",
+            "Smoother scrolling at 120 Hz on ProMotion iPhones. @priyanshuppal",
+            "On iPad, Library lists your libraries once. @priyanshuppal",
+            "Updated AetherEngine to 7.78.0",
+            "## Fixes",
+            "Libraries no longer stay empty on Browse",
+            "Pull to refresh shows below the bar",
+        ]),
         ("1.3.1 (134)", [
             "## Fixes",
             "Playback no longer fills gigabytes of storage",

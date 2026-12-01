@@ -155,6 +155,18 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.0 (135)", [
+            "Choose how Dolby Vision Profile 7 plays in Settings > Playback > Dolby Vision",
+            "Playback Options in the player for speed, quality and picture position. @hngu-os",
+            "Swipe right in Live TV for a channel list. @jhelgert",
+            "Switch between Jellyfin and Emby users from the profile row. @DennisR-git",
+            "Favorites looks like a library now. @DennisR-git @DIYtechie",
+            "Music plays gapless",
+            "Updated AetherEngine to 7.78.0",
+            "## Fixes",
+            "HDR titles converted by Plex no longer play as a black screen",
+            "Audio and subtitle picks from Home Assistant and other remotes now work. @AndersTao",
+        ]),
         ("1.3.1 (134)", [
             "Click the remote to play and pause, and tap to show the controls",
             "Live TV has the same controls as movies, with fast forward in the rewind window",

@@ -8,6 +8,14 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.0 (135)", [
+            "Music for your Plex, Jellyfin and Emby libraries, with media keys",
+            "Discover has its own tab, with a hero, For You and Watchlist buttons. @priyanshuppal",
+            "The player shows video details, like the Dolby Vision profile",
+            "Switch between Jellyfin and Emby users. @DennisR-git",
+            "Choose how Dolby Vision Profile 7 plays in Settings",
+            "Updated AetherEngine to 7.78.0",
+        ]),
         ("1.3.1 (134)", [
             "## Fixes",
             "Playback no longer fills gigabytes of disk space",

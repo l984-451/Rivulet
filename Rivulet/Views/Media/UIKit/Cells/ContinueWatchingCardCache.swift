@@ -61,12 +61,12 @@ nonisolated extension ContinueWatchingCardCompositor {
         return image
     }
 
-    /// One serial queue for Vision and drawing. Run on Swift's cooperative pool,
-    /// a few cards' analysis held every thread on a 3-core Apple TV and stalled
-    /// all other async work (image loads, Plex requests) behind it.
+    /// One serial queue for Vision and drawing, Top Shelf's composites included. Run on
+    /// Swift's cooperative pool, a few cards' analysis held every thread on a 3-core
+    /// Apple TV and stalled all other async work (image loads, Plex requests) behind it.
     private static let workQueue = DispatchQueue(label: "rivulet.artwork-analysis", qos: .utility)
 
-    private static func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    static func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             workQueue.async { continuation.resume(returning: work()) }
         }

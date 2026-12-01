@@ -49,8 +49,8 @@ enum TopShelfComposer {
             }
 
             // 2. Compose only when we have both a backdrop and a logo, and only
-            //    when this item's file is not already there. Off the main thread:
-            //    the compositor analyses the backdrop.
+            //    when this item's file is not already there. On the artwork queue,
+            //    never the cooperative pool: the compositor analyses the backdrop.
             let backdropURLString = item.wideImageURL.isEmpty ? item.imageURL : item.wideImageURL
             if !logoURLString.isEmpty {
                 let fileName = TopShelfImageCompositor.fileName(
@@ -62,10 +62,10 @@ enum TopShelfComposer {
                           let logoURL = URL(string: logoURLString),
                           let backdrop = await ImageCacheManager.shared.image(for: backdropURL, quality: .full),
                           let logo = await ImageCacheManager.shared.image(for: logoURL, quality: .full),
-                          let data = await Task.detached(priority: .utility, operation: {
+                          let data = await ContinueWatchingCardCompositor.offPool({
                               TopShelfImageCompositor.compose(backdrop: backdrop, logo: logo)
                                   .jpegData(compressionQuality: 0.9)
-                          }).value,
+                          }),
                           TopShelfCache.shared.writeComposite(data, fileName: fileName) {
                     compositeFileName = fileName
                 }

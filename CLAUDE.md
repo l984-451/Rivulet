@@ -813,7 +813,9 @@ functions over those signals in the same file (`cost`, `chooseSlot`, `choose`,
   (`offPool`), never in a `Task`.** On Swift's cooperative pool a few cards'
   analysis held every thread of a 3-core Apple TV (2nd-gen 4K), and image
   loads and Plex requests queued behind it: Home stayed empty on some
-  launches. The simulator has the Mac's cores and never shows it.
+  launches. The simulator has the Mac's cores and never shows it. Top Shelf's
+  composites (`TopShelfComposer`) run on the same queue, one at a time with the
+  cards.
 - **Tune the weights, never special-case a title.** A bad placement is fixed in
   `subjectWeight`, `faceWeight`, `travelWeight`, `comfortableLuma` or
   `trailingCost`, with the still added as a test case. A per-title exception fixes

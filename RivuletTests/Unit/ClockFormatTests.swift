@@ -17,13 +17,15 @@ final class ClockFormatTests: XCTestCase {
     }
 
     func test_24HourRegions_showHoursAndMinutes() {
-        for id in ["fr_FR", "de_DE", "el_GR"] {
+        for id in ["fr_FR", "de_DE", "en_GB"] {
             XCTAssertEqual(ClockFormat.string(from: evening, locale: Locale(identifier: id), timeZone: utc), "21:05", id)
         }
     }
 
-    func test_12HourRegion_showsTheDayPeriod() {
+    func test_12HourRegions_showTheDayPeriod() {
         XCTAssertEqual(plain(ClockFormat.string(from: evening, locale: Locale(identifier: "en_US"), timeZone: utc)), "9:05 PM")
+        // Greece counts 12 hours too: the region decides, not the language list.
+        XCTAssertEqual(plain(ClockFormat.string(from: evening, locale: Locale(identifier: "el_GR"), timeZone: utc)), "9:05 μμ")
     }
 
     func test_turnsOverOnTheMinute() {

@@ -72,6 +72,11 @@ final class BrowseStore: ObservableObject {
     private var cwCopies: [MediaItemRef: [MediaItem]] = [:]
     private var refreshGeneration = 0
     private var lastContentRefresh: Date?
+    private var lastContinueWatchingRefresh: Date?
+    /// Cards hidden ahead of the server's answer (see `setWatched`, `removeFromContinueWatching`).
+    private var hiddenContinueWatching: Set<MediaItemRef> = []
+    private var isVideoPlaying = false
+    private var continueWatchingPoll: Task<Void, Never>?
     private var signature = ""
     private var checkedPermissions: Set<String> = []
     private var refreshBlocked: Set<String> = []
@@ -93,6 +98,7 @@ final class BrowseStore: ObservableObject {
         ContinueWatchingRow.shared.$version.dropFirst()
             .sink { [weak self] _ in self?.mergeContinueWatching() }
             .store(in: &cancellables)
+        observeContinueWatchingTriggers()
     }
 
     // MARK: - Providers
@@ -191,7 +197,69 @@ final class BrowseStore: ObservableObject {
         PlexNetworkManager.shared.forgetRecentReads()
         TitleCopies.Cache.shared.removeAll()
         watchStateRevision += 1
+        // Continue Watching answers alone, ahead of the full refresh beside it. Not awaited:
+        // a server that is down must not hold the refresh.
+        Task { await refreshContinueWatching() }
         await refresh()
+    }
+
+    // MARK: - Continue Watching alone
+
+    /// Refetches each loaded server's Continue Watching and nothing else. The loader orders
+    /// its answer against a full refresh in flight.
+    func refreshContinueWatching() async {
+        lastContinueWatchingRefresh = .now
+        await loader.refreshContinueWatching(allProviders)
+    }
+
+    /// Lifts a card's hide once the servers holding it have answered for their rows, so the
+    /// row it returns to was asked for after the change.
+    private func showAfterRefetch(_ item: MediaItem, copies: [MediaItem]) async {
+        var asked = Set<String>()
+        let servers = ([item] + copies).compactMap { registry.provider(for: $0.ref.providerID) }
+            .filter { asked.insert($0.id).inserted }
+        await loader.refreshContinueWatching(servers)
+        setHiddenFromContinueWatching(false, item.ref)
+    }
+
+    /// For Home appearing and the app coming forward: skips a fetch made in the last `interval`.
+    func refreshContinueWatchingIfStale(olderThan interval: TimeInterval = 10) async {
+        if let last = lastContinueWatchingRefresh, Date.now.timeIntervalSince(last) < interval { return }
+        await refreshContinueWatching()
+    }
+
+    /// The row follows the server every 30 s while the app is in front and no video plays,
+    /// when the player closes (the server has its position already), and on the way forward.
+    private func observeContinueWatchingTriggers() {
+        let center = NotificationCenter.default
+        center.publisher(for: .plexPlaybackStarted)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.isVideoPlaying = true }
+            .store(in: &cancellables)
+        center.publisher(for: .plexPlaybackStopped)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.isVideoPlaying = false
+                Task { await self?.refreshContinueWatching() }
+            }
+            .store(in: &cancellables)
+        center.publisher(for: HostPlatform.willEnterForeground)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in Task { await self?.refreshContinueWatchingIfStale() } }
+            .store(in: &cancellables)
+        continueWatchingPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self else { return }
+                if HostPlatform.isForeground(), !self.isVideoPlaying { await self.refreshContinueWatchingIfStale() }
+            }
+        }
+    }
+
+    /// Hides or returns a card; a ref with no card changes nothing.
+    private func setHiddenFromContinueWatching(_ hidden: Bool, _ ref: MediaItemRef) {
+        let changed = hidden ? hiddenContinueWatching.insert(ref).inserted : hiddenContinueWatching.remove(ref) != nil
+        if changed { mergeContinueWatching() }
     }
 
     func clearContent() {
@@ -253,7 +321,7 @@ final class BrowseStore: ObservableObject {
     private func mergeContinueWatching() {
         let cards = HomeFeed.continueWatchingCards(cwRows)
         cwCopies = Dictionary(cards.filter { !$0.others.isEmpty }.map { ($0.item.ref, $0.others) }, uniquingKeysWith: { first, _ in first })
-        continueWatching = cards.map(\.item)
+        continueWatching = cards.filter { card in !card.copies.contains { hiddenContinueWatching.contains($0.ref) } }.map(\.item)
     }
 
     struct FailedServer: Identifiable {
@@ -353,9 +421,19 @@ final class BrowseStore: ObservableObject {
     // MARK: - Actions on items
 
     /// Marks a show or season as a whole, like any client; a merged card reaches its other copies too.
+    /// A card with nothing to follow it leaves at once; it returns if the server refuses.
     func setWatched(_ watched: Bool, for item: MediaItem) async throws {
-        try await WatchStateRouting.setPlayed(watched, item: item, copies: cwCopies[item.ref] ?? [],
-                                              provider: { MediaProviderRegistry.shared.provider(for: $0) })
+        let copies = cwCopies[item.ref] ?? []
+        let hides = watched && WatchStateRouting.leavesNoSuccessor(item) && continueWatching.contains { $0.ref == item.ref }
+        if hides { setHiddenFromContinueWatching(true, item.ref) }
+        do {
+            try await WatchStateRouting.setPlayed(watched, item: item, copies: copies,
+                                                  provider: { MediaProviderRegistry.shared.provider(for: $0) })
+        } catch {
+            if hides { setHiddenFromContinueWatching(false, item.ref) }
+            throw error
+        }
+        if hides { await showAfterRefetch(item, copies: copies) }
         await watchStateDidChange()
     }
 
@@ -364,10 +442,19 @@ final class BrowseStore: ObservableObject {
         continueWatching.contains { $0.ref == item.ref } && registry.provider(for: item.ref.providerID)?.canRemoveFromContinueWatching(item) == true
     }
 
-    /// Drops the card; a merged card's other copies go with it, or the row brings it back.
+    /// The card leaves at once and returns if the server refuses. A merged card's other copies
+    /// go with it, or the row brings it back.
     func removeFromContinueWatching(_ item: MediaItem) async throws {
-        try await provider(for: item.ref).removeFromContinueWatching(item)
-        for copy in cwCopies[item.ref] ?? [] { try? await registry.provider(for: copy.ref.providerID)?.removeFromContinueWatching(copy) }
+        let copies = cwCopies[item.ref] ?? []
+        setHiddenFromContinueWatching(true, item.ref)
+        do {
+            try await provider(for: item.ref).removeFromContinueWatching(item)
+        } catch {
+            setHiddenFromContinueWatching(false, item.ref)
+            throw error
+        }
+        for copy in copies { try? await registry.provider(for: copy.ref.providerID)?.removeFromContinueWatching(copy) }
+        await showAfterRefetch(item, copies: copies)
         await watchStateDidChange()
     }
 

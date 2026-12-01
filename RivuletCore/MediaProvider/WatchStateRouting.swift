@@ -27,4 +27,8 @@ nonisolated enum WatchStateRouting {
             try await own.markUnplayed(item.ref)
         }
     }
+
+    /// Whether marking it watched empties its Continue Watching card, so the card can go ahead of
+    /// the server. An episode's card becomes the next episode, which only the server can name.
+    static func leavesNoSuccessor(_ item: MediaItem) -> Bool { item.kind != .episode }
 }

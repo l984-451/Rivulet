@@ -65,6 +65,8 @@ final class ServerDataStore: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var loadsInFlight = 0
     private var refreshObserver: NSObjectProtocol?
+    /// Orders each server's Continue Watching answers: a load and a fetch of the row alone overlap.
+    private var continueWatchingOrder = AnswerOrder<String>()
 
     init(observesRefresh: Bool = true) {
         guard observesRefresh else { return }
@@ -77,7 +79,12 @@ final class ServerDataStore: ObservableObject {
         refreshObserver = NotificationCenter.default.addObserver(
             forName: .plexDataNeedsRefresh, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Continue Watching first: the reload also waits on every library row.
+                Task { await self.refreshContinueWatching() }
+                self.reload()
+            }
         }
     }
 
@@ -124,9 +131,9 @@ final class ServerDataStore: ObservableObject {
     /// Re-reads the signed-in servers and refetches each. Called at launch,
     /// from each server session's `onChanged`, when the extra Plex servers change,
     /// on `.plexDataNeedsRefresh`, and on foreground.
-    // ponytail: no timed poll; content added on a server shows on the next
-    // foreground or watch-state change. Add one like PlexDataStore's 30s
-    // poll if that proves too slow.
+    // ponytail: no timed poll for libraries and Recently Added; content added on a
+    // server shows on the next foreground or watch-state change. Continue Watching
+    // alone rides PlexDataStore's 30s poll (`refreshContinueWatching`).
     func reload() {
         loadTask?.cancel()
         // The sidebar's Playlists rows follow every server reload, the selected Plex server's included.
@@ -140,6 +147,8 @@ final class ServerDataStore: ObservableObject {
         // Assigned only on change: Plex-only users reach here on every launch,
         // foreground and watch-state change, and each publish redraws Home.
         update(\.sources, providers.map { Source(providerID: $0.id, name: $0.displayName) })
+        // The Continue Watching poll runs for any server: a sign-in with no Plex server starts it here.
+        if self === Self.shared { PlexDataStore.shared.startPollingIfNeeded() }
         // The server's Live TV follows the account into and out of Live TV (shared with iOS).
         OtherServerKind.configureLiveTV(restricted: restricted)
         let switched = providers.filter { slices[$0.id] != nil && sliceUsers[$0.id] != ($0.accountID ?? "") }.map(\.id)
@@ -163,6 +172,42 @@ final class ServerDataStore: ObservableObject {
         }
     }
 
+    /// Continue Watching alone, for the poll and the way back to Home: `reload` also
+    /// refetches every library and Recently Added row, and the row would wait on them.
+    func refreshContinueWatching() async {
+        await refreshContinueWatching(from: MediaProviderRegistry.shared.secondaryProviders)
+    }
+
+    /// Only servers already loaded for the same user; `reload` brings in the rest.
+    func refreshContinueWatching(from providers: [any MediaProvider]) async {
+        let loaded = providers.filter { slices[$0.id] != nil && sliceUsers[$0.id] == ($0.accountID ?? "") }
+        guard !loaded.isEmpty else { return }
+        let ticket = continueWatchingOrder.ask()
+        await withTaskGroup(of: (String, [MediaItem]?).self) { group in
+            for provider in loaded {
+                group.addTask { (provider.id, try? await provider.continueWatching(limit: 20)) }
+            }
+            // Each answer shows as it arrives: a server that is down must not hold the others' rows.
+            for await (id, items) in group {
+                // A user switch or sign-out during the fetch: `reload` owns that server now.
+                guard let items, let provider = loaded.first(where: { $0.id == id }),
+                      sliceUsers[id] == (provider.accountID ?? ""), var slice = slices[id],
+                      continueWatchingOrder.takes(ticket, for: id),
+                      (slice.rows.first(where: \.isContinueWatching)?.items ?? []) != items else { continue }
+                slice.rows = Self.continueWatchingRow(providerID: id, items: items) + slice.rows.filter { !$0.isContinueWatching }
+                slices[id] = slice
+                publish()
+            }
+        }
+    }
+
+    private static func continueWatchingRow(providerID: String, items: [MediaItem]) -> [CachedHomeHub] {
+        guard !items.isEmpty else { return [] }
+        let id = rowID(providerID, "continueWatching")
+        return [CachedHomeHub(id: id, title: String(localized: "Continue Watching"), isContinueWatching: true, hubKey: nil,
+                              hubIdentifier: id, totalSize: nil, items: items)]
+    }
+
     static func shown(_ providers: [any MediaProvider], accountIDs: [MediaProviderKind: String]) -> [any MediaProvider] {
         OtherServerKind.shown(providers, accountIDs: accountIDs)
     }
@@ -181,6 +226,7 @@ final class ServerDataStore: ObservableObject {
             if loadsInFlight == 0 { update(\.isLoading, false) }
         }
         let previous = slices[provider.id] ?? Slice()
+        let ticket = continueWatchingOrder.ask()
         async let fetchedContinuing = provider.continueWatching(limit: 20)
         let fetched: [MediaLibrary]
         do {
@@ -226,17 +272,13 @@ final class ServerDataStore: ObservableObject {
         } catch {
             DiagLog.error(.servers, "\(provider.kind) continue watching failed: \(DiagLog.describe(error))")
         }
-        if let continuing = fetchedContinue {
-            if !continuing.isEmpty {
-                let id = Self.rowID(provider.id, "continueWatching")
-                continuingRow = [CachedHomeHub(
-                    id: id, title: String(localized: "Continue Watching"), isContinueWatching: true, hubKey: nil,
-                    hubIdentifier: id, totalSize: nil, items: continuing)]
-            }
-        } else {
-            continuingRow = previous.rows.filter(\.isContinueWatching)
-        }
         guard !Task.isCancelled else { return }
+        if let continuing = fetchedContinue, continueWatchingOrder.takes(ticket, for: provider.id) {
+            continuingRow = Self.continueWatchingRow(providerID: provider.id, items: continuing)
+        } else {
+            // Its fetch failed, or a row asked for since this load began is newer: keep what is there.
+            continuingRow = slices[provider.id]?.rows.filter(\.isContinueWatching) ?? []
+        }
         DiagLog.notice(.servers, "\(provider.kind) loaded: \(browsable.count) libraries, continue watching \(continuingRow.first?.items.count ?? 0), recent rows \(recent.count)")
         slices[provider.id] = Slice(libraries: browsable, rows: continuingRow + recent,
                                     trending: previous.trending, trendingAt: previous.trendingAt)

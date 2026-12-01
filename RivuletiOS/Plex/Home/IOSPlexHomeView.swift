@@ -39,6 +39,8 @@ struct IOSPlexHomeView: View {
         .toolbar {
             IOSAccountToolbarItem()
         }
+        // Home shown again: the row should already be the server's.
+        .task { await browse.refreshContinueWatchingIfStale() }
         .task(id: [String(showHero), String(browse.hasHomeContent)] + HeroSources.sources.map(\.rawValue)
                    + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted()) {
             guard showHero else { return }

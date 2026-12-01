@@ -854,9 +854,16 @@ transport changes and ticks and supply the send; do not put a timing rule in a p
 **Changing watch state must repaint.** `.plexDataNeedsRefresh` is the live
 channel; all three UIKit surfaces observe it. Post it after the server call.
 The old optimistic path (`PlexDataStore.updateItemWatchStatus`,
-`.episodeWatchedStatusChanged`) is deleted; don't revive it, and don't
-reintroduce optimistic Continue Watching mutation from a shelf (reverted in
-`90bfd2b` for focus reasons).
+`.episodeWatchedStatusChanged`) is deleted; don't revive it.
+
+**A Continue Watching card is hidden ahead of the server only when nothing follows
+it** (`WatchStateRouting.leavesNoSuccessor`): Remove, and Mark as Watched on anything
+but an episode. tvOS hides with a batch delete
+(`PlexHomeViewController.hideFromContinueWatching`; a crossfade reload under focus is
+what `90bfd2b` reverted), iOS and Mac in `BrowseStore`. The hide lifts after the
+refetch, so a card the server kept comes back. An episode's card waits for the
+server and becomes the next episode in one change. Never guess a successor or
+rewrite the row from the player's position.
 
 **The server counts a finished play itself.** PMS marks a title watched, clears its
 resume point and adds a play once a timeline passes its played threshold or first
@@ -873,6 +880,19 @@ over a second on the server) is fetched once a session for the hero's fallback, 
 each library's own hubs are refreshed by that library's page. A library or
 drill-in page that is off screen defers its refresh to `viewDidAppear`
 (`needsWatchStateRefresh`).
+
+**Continue Watching is fetched alone, and nothing sits between that fetch and the
+repaint.** `PlexDataStore.pollContinueWatching` (the selected Plex server, plus
+`ServerDataStore.refreshContinueWatching` for the others) runs every 30 s, at 2, 5,
+13 and 28 s after playback, when the player starts to close, and when the sidebar
+opens, a detail page closes, Home appears or the app comes forward (one fetch per
+10 s for those). iOS and Mac: `BrowseStore.refreshContinueWatching`. Project Home
+before Top Shelf and never await `TopShelfFeed.refresh()` in a fetch: it composes up
+to ten cards with artwork downloads and a Vision pass each, and the row used to wait
+on that. These fetches overlap, and `AnswerOrder` (RivuletCore) decides which answer
+stands in all three stores: the row asked for last, whichever answers last. Do not
+drop an answer because a newer fetch has begun (it may never answer), and do not await
+another server's row from the selected server's path (one that is down holds it).
 
 ### Content margin and tile grid
 

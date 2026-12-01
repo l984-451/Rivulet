@@ -629,13 +629,12 @@ final class PlexHomeViewController: UIViewController {
     }
     private var paginationStates: [HomeSectionID: PaginationState] = [:]
 
-    /// Continue Watching removals applied optimistically: these itemIDs are
-    /// hidden from CW rows the moment the user picks Remove, while the
-    /// server PUT + CW refetch run behind. Each ID is cleared on reconcile —
-    /// after a confirmed refetch (data no longer contains it) or on failure
-    /// (tile reappears; server truth wins) — so a later rewatch can re-enter
-    /// the row. Render-only: never persisted, never fed back into the store.
-    private var pendingCWRemovals: Set<String> = []
+    /// Continue Watching cards hidden ahead of the server: Remove, and Mark as
+    /// Watched on a title with no successor (`hideFromContinueWatching`). Each
+    /// ref is cleared after the refetch that follows the server call, so a card
+    /// the server kept comes back. Render-only: never persisted, never fed back
+    /// into the store.
+    private var pendingCWRemovals: Set<MediaItemRef> = []
     /// The merged Continue Watching row's other copies, by the card shown: a
     /// card's watch-state actions go to every copy, or one would bring it back.
     private var mergedCWOthers: [MediaItemRef: [MediaItem]] = [:]
@@ -4937,7 +4936,7 @@ final class PlexHomeViewController: UIViewController {
             let cards = ContinueWatchingRow.shared.cards(rail.filter(\.row.isContinueWatching).map(\.row.items),
                                                          identity: { $0.identity ?? [] }, showKey: \.showKey,
                                                          watched: \.userState.lastViewedAt)
-                .filter { card in !card.copies.contains { pendingCWRemovals.contains($0.ref.itemID) } }
+                .filter { card in !card.copies.contains { pendingCWRemovals.contains($0.ref) } }
             for card in cards where !card.others.isEmpty { cwOthers[card.item.ref] = card.others }
             if !cards.isEmpty {
                 mergedContinueWatching = .hub(id: Self.mergedContinueWatchingID, title: String(localized: "Continue Watching"),
@@ -4962,9 +4961,11 @@ final class PlexHomeViewController: UIViewController {
             if hub.isContinueWatching {
                 // One title in two of this server's libraries is one card (#470).
                 let cards = ContinueWatchingMerge.merge([items], keys: { $0.identity ?? [] }, watched: \.userState.lastViewedAt)
-                    .filter { card in !card.copies.contains { pendingCWRemovals.contains($0.ref.itemID) } }
+                    .filter { card in !card.copies.contains { pendingCWRemovals.contains($0.ref) } }
                 for card in cards where !card.others.isEmpty { cwOthers[card.item.ref] = card.others }
                 items = cards.map(\.item)
+                // Its only card is hidden: the row leaves with it, as the merged row does.
+                if items.isEmpty { continue }
             }
             var section = HomeSectionData.hub(
                 id: id,
@@ -5205,13 +5206,15 @@ final class PlexHomeViewController: UIViewController {
         for hub in hubRows {
             if !showRecentRows, Self.isRecentRow(hub) { continue }
             if !showDiscoveryRows, !isEssentialRow(hub) { continue }
-            hubRowKinds.append((isContinueWatching: hub.isContinueWatching, isRecent: Self.isRecentRow(hub)))
             let id = HomeSectionID(raw: hub.id)
             let merged = mergedItems(forSection: id, initial: hub.items)
             var items = merged.items
             if hub.isContinueWatching, !pendingCWRemovals.isEmpty {
-                items.removeAll { pendingCWRemovals.contains($0.ref.itemID) }
+                items.removeAll { pendingCWRemovals.contains($0.ref) }
+                // Its only card is hidden: the row leaves with it.
+                if items.isEmpty { continue }
             }
+            hubRowKinds.append((isContinueWatching: hub.isContinueWatching, isRecent: Self.isRecentRow(hub)))
             sections.append(.hub(
                 id: id,
                 title: hub.title,
@@ -7447,34 +7450,44 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         PreviewCarouselViewController.openShowDetail(showRef, from: self)
     }
 
-    /// A merged Continue Watching card's menu: Mark as Watched and Remove reach
-    /// every server's copy (#87), or the copy left behind brings the card back.
+    /// A Continue Watching card's menu, on every server: Mark as Watched and Remove
+    /// reach each copy of a merged card (#87), or the copy left behind brings the card
+    /// back. Remove hides the card at once, and so does Mark as Watched on a title
+    /// with no successor; an episode's card waits for the server's next episode.
     private func tileMenuSections(for item: MediaItem,
                                   isContinueWatching: Bool,
                                   shelfLocation: (sectionID: HomeSectionID, itemIndex: Int)? = nil,
                                   canRefreshMetadata: Bool = true) -> [[TileMenuAction]] {
         let sections = singleServerTileMenuSections(for: item, isContinueWatching: isContinueWatching,
-                                                    shelfLocation: shelfLocation,
                                                     canRefreshMetadata: canRefreshMetadata)
-        guard isContinueWatching, let others = mergedCWOthers[item.ref] else { return sections }
+        guard isContinueWatching else { return sections }
+        let copies = [item] + (mergedCWOthers[item.ref] ?? [])
+        let markWatched: @MainActor () async -> Void = {
+            for copy in copies { try? await Self.provider(for: copy)?.markPlayed(copy.ref) }
+        }
+        let remove: @MainActor () async -> Void = {
+            for copy in copies { try? await Self.provider(for: copy)?.removeFromContinueWatching(copy) }
+        }
         return sections.map { group in
             group.map { action in
                 switch action.title {
                 case String(localized: "Mark as Watched"):
                     return TileMenuAction(verbatim: action.title, systemImage: action.systemImage,
-                                          destructive: action.destructive) {
-                        action.handler()
-                        Self.changeOnServer {
-                            for copy in others {
-                                try? await MediaProviderRegistry.shared.provider(for: copy.ref.providerID)?.markPlayed(copy.ref)
-                            }
+                                          destructive: action.destructive) { [weak self] in
+                        if WatchStateRouting.leavesNoSuccessor(item) {
+                            self?.hideFromContinueWatching(item, copies: copies, shelfLocation: shelfLocation,
+                                                           notifies: true, change: markWatched)
+                        } else {
+                            Self.changeOnServer { await markWatched() }
                         }
                     }
                 case String(localized: "Remove from Continue Watching"):
                     return TileMenuAction(verbatim: action.title, systemImage: action.systemImage,
-                                          destructive: action.destructive) {
-                        action.handler()
-                        Self.changeOnServer { for copy in others { await Self.removeFromContinueWatching(copy) } }
+                                          destructive: action.destructive) { [weak self] in
+                        // Plex only hides the title from the row. On the other servers Remove
+                        // clears its resume point, which their pages draw.
+                        self?.hideFromContinueWatching(item, copies: copies, shelfLocation: shelfLocation,
+                                                       notifies: copies.contains { !$0.ref.isPlex }, change: remove)
                     }
                 default:
                     return action
@@ -7483,16 +7496,18 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         }
     }
 
-    /// Takes one server's copy out of its Continue Watching, the way its server does it.
-    private static func removeFromContinueWatching(_ copy: MediaItem) async {
-        try? await MediaProviderRegistry.shared.provider(for: copy.ref.providerID)?.removeFromContinueWatching(copy)
+    /// The server a card's copy lives on. The selected Plex server by its current
+    /// provider: a tile can carry an id minted before the server's address changed.
+    private static func provider(for copy: MediaItem) -> (any MediaProvider)? {
+        let registry = MediaProviderRegistry.shared
+        return copy.ref.isPlex ? registry.plexProvider : registry.provider(for: copy.ref.providerID)
     }
 
     /// The canonical long-press menu for home rows and the library grid, one sub-array per divider group.
-    /// CW rows swap the watched group for Remove from CW and Go to Show.
+    /// CW rows swap the watched group for Remove from CW and Go to Show; `tileMenuSections`
+    /// gives those two their Continue Watching behavior.
     private func singleServerTileMenuSections(for item: MediaItem,
                                               isContinueWatching: Bool,
-                                              shelfLocation: (sectionID: HomeSectionID, itemIndex: Int)? = nil,
                                               canRefreshMetadata: Bool = true)
         -> [[TileMenuAction]] {
         // A collection opens its page on Select and has nothing to play or
@@ -7557,8 +7572,10 @@ extension PlexHomeViewController: UICollectionViewDelegate {
                 },
                 TileMenuAction(title: "Remove from Continue Watching",
                                systemImage: "trash",
-                               destructive: true) { [weak self] in
-                    self?.removeFromContinueWatchingOptimistically(item, shelfLocation: shelfLocation)
+                               destructive: true) {
+                    Self.changeOnServer {
+                        try await network.removeFromContinueWatching(serverURL: serverURL, authToken: token, ratingKey: ratingKey)
+                    }
                 },
             ]
 
@@ -7718,21 +7735,21 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         }
     }
 
-    /// Optimistic Continue Watching removal: the tile disappears the moment
-    /// the menu closes; the server PUT + refetch run behind it. Suppression
-    /// (`pendingCWRemovals`) holds until the refreshed data itself no longer
-    /// contains the item, so racing hub refreshes can't flash it back. On
-    /// failure the suppression lifts and the tile returns — server truth wins.
-    private func removeFromContinueWatchingOptimistically(
+    /// Hides a Continue Watching card ahead of the server: the tile leaves when the
+    /// menu closes, and `change` plus the refetch run behind it. The hide holds until
+    /// that refetch returns, so a card the server kept comes back: server truth wins.
+    /// `notifies` posts `.plexDataNeedsRefresh` for a change other surfaces draw.
+    private func hideFromContinueWatching(
         _ item: MediaItem,
-        shelfLocation: (sectionID: HomeSectionID, itemIndex: Int)? = nil
+        copies: [MediaItem],
+        shelfLocation: (sectionID: HomeSectionID, itemIndex: Int)?,
+        notifies: Bool,
+        change: @escaping @MainActor () async -> Void
     ) {
-        let ratingKey = item.ref.itemID
-        guard !ratingKey.isEmpty,
-              let serverURL = authManager.selectedServerURL,
-              let token = authManager.selectedServerToken else { return }
+        let ref = item.ref
+        guard !ref.itemID.isEmpty else { return }
 
-        pendingCWRemovals.insert(ratingKey)
+        pendingCWRemovals.insert(ref)
         // Capture the tile's on-screen slot BEFORE the data mutates: the
         // visible row then deletes exactly that index in a batch update
         // (survivors slide over, focus stays coherent through the delete)
@@ -7741,16 +7758,21 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         applySnapshot(animated: true)
 
         Task { @MainActor in
-            do {
-                try await PlexNetworkManager.shared.removeFromContinueWatching(
-                    serverURL: serverURL, authToken: token, ratingKey: ratingKey)
-                // Refetch CW (and library hubs, which carry their own CW rows)
-                // BEFORE lifting the suppression, so the data is already clean
-                // and the reconcile snapshot is a visual no-op.
-                await dataStore.refreshContinueWatchingIfStale(olderThan: 0)
+            await change()
+            if notifies { NotificationCenter.default.post(name: .plexDataNeedsRefresh, object: nil) }
+            // Each copy's server answers for its row BEFORE the suppression lifts,
+            // so the data is already clean and the reconcile snapshot is a visual no-op.
+            if copies.contains(where: { $0.ref.isPlex }) { await dataStore.refreshContinueWatchingIfStale(olderThan: 0) }
+            let others = copies.filter { !$0.ref.isPlex }.compactMap { Self.provider(for: $0) }
+            if !others.isEmpty { await ServerDataStore.shared.refreshContinueWatching(from: others) }
+            // A library page's own CW rows come from its hubs: this page's when
+            // the notification above has the others refetch theirs, else all.
+            if notifies {
+                if case .library = mode { await refreshThisLibraryHubs() }
+            } else if ref.isPlex {
                 await dataStore.refreshLibraryHubs()
-            } catch {}
-            pendingCWRemovals.remove(ratingKey)
+            }
+            pendingCWRemovals.remove(ref)
             applySnapshot(animated: true)
         }
     }

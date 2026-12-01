@@ -886,8 +886,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     var plexTranscodeStop: (String, String, String) async -> Void = {
         await PlexNetworkManager.shared.stopTranscodeSession(serverURL: $0, authToken: $1, sessionId: $2)
     }
+    /// Runs once the stop report is answered. A server slow to show it in its hubs is covered
+    /// by `PlexDataStore`'s rechecks, so nothing waits here.
     var plexPlaybackRefresh: () async -> Void = {
-        try? await Task.sleep(for: .seconds(2))
         NotificationCenter.default.post(name: .plexDataNeedsRefresh, object: nil)
     }
     var playbackRouteStart: (UniversalPlayerViewModel, PlaybackPlan, TimeInterval?) async throws -> Void = {

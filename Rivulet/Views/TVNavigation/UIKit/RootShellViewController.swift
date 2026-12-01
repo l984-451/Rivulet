@@ -281,6 +281,8 @@ final class RootShellViewController: UIViewController {
     private func expandSidebar(aimAt tab: SidebarTab? = nil) {
         guard !sidebar.isExpanded, !interactionBlocked else { return }
         sidebarExitGesture = nil
+        // A tab change may follow: have Home's Continue Watching current before it shows.
+        Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() }
         sidebar.setExpanded(true, animated: true, aimAt: tab)
         updateChromeVisibility()
         setNeedsFocusUpdate()

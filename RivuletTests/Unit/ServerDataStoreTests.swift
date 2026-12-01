@@ -301,4 +301,147 @@ final class ServerDataStoreTests: XCTestCase {
 
         XCTAssertEqual(store.libraries.map(\.settingsKey), ["jellyfin:srv/m", "plex:office/1"])
     }
+
+    // MARK: - Continue Watching alone
+
+    /// A store loaded with Continue Watching [a] and one Recently Added row.
+    private func loadedStore() async -> ServerDataStore {
+        jellyfin.libraryList = [library("m", .movies)]
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("a")]
+        jellyfin.hubsByLibrary = ["m": [recentlyAdded("m", "x")]]
+        let store = ServerDataStore(observesRefresh: false)
+        await store.load(from: jellyfin)
+        return store
+    }
+
+    private func continueWatching(_ store: ServerDataStore) -> [String] {
+        store.homeRows.first(where: \.isContinueWatching)?.items.map(\.ref.itemID) ?? []
+    }
+
+    func test_refreshContinueWatching_replacesTheRowAndKeepsRecentlyAdded() async {
+        let store = await loadedStore()
+
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("b")]
+        await store.refreshContinueWatching(from: [jellyfin])
+
+        XCTAssertEqual(continueWatching(store), ["b"])
+        XCTAssertEqual(store.homeRows.map(\.id), ["jellyfin:srv|continueWatching", "jellyfin:srv|m.recentlyAdded"])
+    }
+
+    func test_refreshContinueWatching_anEmptyAnswerDropsTheRow() async {
+        let store = await loadedStore()
+
+        jellyfin.continueWatchingItems = []
+        await store.refreshContinueWatching(from: [jellyfin])
+
+        XCTAssertEqual(store.homeRows.map(\.id), ["jellyfin:srv|m.recentlyAdded"])
+    }
+
+    func test_refreshContinueWatching_aFailedFetchKeepsTheRow() async {
+        let store = await loadedStore()
+
+        jellyfin.continueWatchingError = URLError(.timedOut)
+        await store.refreshContinueWatching(from: [jellyfin])
+
+        XCTAssertEqual(continueWatching(store), ["a"])
+    }
+
+    func test_refreshContinueWatching_skipsAServerNotLoadedYet() async {
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("a")]
+        let store = ServerDataStore(observesRefresh: false)
+
+        await store.refreshContinueWatching(from: [jellyfin])
+
+        XCTAssertTrue(store.homeRows.isEmpty, "its libraries decide which rows show; the full load brings it in")
+    }
+
+    func test_refreshContinueWatching_dropsAnAnswerForAUserWhoLeftDuringTheFetch() async throws {
+        let store = await loadedStore()
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("b")]
+        jellyfin.continueWatchingGate = { for await _ in held { break } }
+        let refresh = Task { await store.refreshContinueWatching(from: [self.jellyfin]) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        jellyfin.accountIDValue = "someone else"
+        release.yield()
+        await refresh.value
+
+        XCTAssertEqual(continueWatching(store), ["a"], "the next user must not see this one's row")
+    }
+
+    func test_refreshContinueWatching_anAnswerAskedBeforeANewerLoadIsDropped() async throws {
+        let store = await loadedStore()
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("stale")]
+        jellyfin.continueWatchingGate = { for await _ in held { break } }
+        let refresh = Task { await store.refreshContinueWatching(from: [self.jellyfin]) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        jellyfin.continueWatchingGate = nil
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("new")]
+        await store.load(from: jellyfin)
+        release.yield()
+        await refresh.value
+
+        XCTAssertEqual(continueWatching(store), ["new"], "the answer to the older question must not replace it")
+    }
+
+    func test_refreshContinueWatching_aSlowServerDoesNotHoldAnothersRow() async throws {
+        let office = StubMediaProvider(id: "plex:office", kind: .plex)
+        office.libraryList = [MediaLibrary(id: "1", providerID: "plex:office", title: "Movies", kind: .movies)]
+        office.continueWatchingItems = [JellyfinFixtures.mediaItem("o", providerID: "plex:office")]
+        let store = await loadedStore()
+        await store.load(from: office)
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        office.continueWatchingGate = { for await _ in held { break } }
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("b")]
+
+        let refresh = Task { await store.refreshContinueWatching(from: [self.jellyfin, office]) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        let row = store.homeRows.first { $0.id == "jellyfin:srv|continueWatching" }
+        XCTAssertEqual(row?.items.map(\.ref.itemID), ["b"], "one server's answer shows while another's is still out")
+        release.yield()
+        await refresh.value
+    }
+
+    func test_load_whoseOwnFetchFailedKeepsARowFetchedSince() async throws {
+        let store = await loadedStore()
+        // The fetch alone is asked first and answers late.
+        let (heldRow, releaseRow) = AsyncStream.makeStream(of: Void.self)
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("b")]
+        jellyfin.continueWatchingGate = { for await _ in heldRow { break } }
+        let refresh = Task { await store.refreshContinueWatching(from: [self.jellyfin]) }
+        try await Task.sleep(for: .milliseconds(50))
+        // A load begins after it, and its own Continue Watching fetch fails.
+        let (heldLoad, releaseLoad) = AsyncStream.makeStream(of: Void.self)
+        jellyfin.continueWatchingError = URLError(.timedOut)
+        jellyfin.hubsGate = { for await _ in heldLoad { break } }
+        let load = Task { await store.load(from: self.jellyfin) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        releaseRow.yield()
+        await refresh.value
+        releaseLoad.yield()
+        await load.value
+
+        XCTAssertEqual(continueWatching(store), ["b"], "a load with no answer of its own has nothing newer to put back")
+    }
+
+    func test_load_begunBeforeARowWasFetchedAloneKeepsTheNewerRow() async throws {
+        let store = await loadedStore()
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        jellyfin.hubsGate = { for await _ in held { break } }
+        // This load reads Continue Watching [a], then waits on the library's row.
+        let slow = Task { await store.load(from: jellyfin) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        jellyfin.continueWatchingItems = [JellyfinFixtures.mediaItem("b")]
+        await store.refreshContinueWatching(from: [jellyfin])
+        release.yield()
+        await slow.value
+
+        XCTAssertEqual(continueWatching(store), ["b"], "the older load must not put [a] back")
+    }
 }

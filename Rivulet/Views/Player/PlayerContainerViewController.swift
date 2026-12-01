@@ -423,6 +423,8 @@ class PlayerContainerViewController: UIViewController {
     /// out when no HDMI handshake is coming.
     private func fadeOutThenDismiss(animated flag: Bool, completion: (() -> Void)?) {
         isFadingOut = true
+        // Home is behind this exit: fetch its Continue Watching now, so the row is current when it shows.
+        Task { await PlexDataStore.shared.refreshContinueWatchingBeforeReturn() }
 
         // Reset display criteria at the start of the fade so the HDMI handshake
         // runs behind it. Without this the engine drops them in `engine.stop()`,

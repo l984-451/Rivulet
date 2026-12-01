@@ -267,19 +267,19 @@ class PlexDataStore: ObservableObject {
     /// duplicate a fetch the timers or the post-playback path just did.
     private var lastHubsFetchAt: Date?
     private var lastContinueWatchingFetchAt: Date?
+    /// Orders Continue Watching answers by profile token: the poll, the triggers and the full
+    /// fetch overlap, and an older answer must not replace a newer one.
+    private var continueWatchingOrder = AnswerOrder<String>()
 
     /// Identity of the newest added item at the last poll. nil means the poll
     /// has not established its baseline yet, which is not a change.
     private var lastRecentlyAddedStamp: String?
 
     /// Staggered Continue-Watching-only re-fetches after playback ends. The
-    /// player's single 2s-delayed refresh races the server committing the
-    /// final timeline/scrobble into the hub — when the server is slower, that
-    /// one refresh fetches pre-play data, the equality gate judges it
-    /// unchanged, and the row sits stale until the 30s poll. The burst
-    /// re-checks on a short tail so a late server commit still lands within
-    /// seconds. Each fetch is the small CW payload and equality-gated, so
-    /// already-fresh data makes the burst a no-op.
+    /// player's refresh follows its stop report at once, so a server slow to
+    /// show that report in the hub would answer with pre-play data and the row
+    /// would sit stale until the 30s poll. Each fetch is the small CW payload
+    /// and equality-gated, so already-fresh data makes the burst a no-op.
     private var postPlaybackRefreshTask: Task<Void, Never>?
 
     private init() {
@@ -394,13 +394,12 @@ class PlexDataStore: ObservableObject {
         }
     }
 
-    /// See `postPlaybackRefreshTask`. Fires CW-only fetches ~5s / 13s / 28s
-    /// after dismissal (the player's own refresh covers ~2s), then stops.
-    /// Cancelled if playback starts again.
+    /// See `postPlaybackRefreshTask`. Fires CW-only fetches ~2s / 5s / 13s / 28s
+    /// after dismissal, then stops. Cancelled if playback starts again.
     private func schedulePostPlaybackRefreshBurst() {
         postPlaybackRefreshTask?.cancel()
         postPlaybackRefreshTask = Task { [weak self] in
-            for delay: Double in [5, 8, 15] {
+            for delay: Double in [2, 3, 8, 15] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard let self, !Task.isCancelled else { return }
                 guard self.isInForeground, !self.isPlaybackActive else { return }
@@ -430,11 +429,17 @@ class PlexDataStore: ObservableObject {
         await pollContinueWatching()
     }
 
-    /// Start polling if conditions are met (foreground, not playing, authenticated)
+    /// The player is closing and Home is about to show. Playback still counts as active,
+    /// but the server already has the position to within one timeline report.
+    func refreshContinueWatchingBeforeReturn() async {
+        await pollContinueWatching()
+    }
+
+    /// Start polling if conditions are met (foreground, not playing, any server signed in)
     func startPollingIfNeeded() {
         guard isInForeground,
               !isPlaybackActive,
-              authManager.selectedServerURL != nil else { return }
+              authManager.selectedServerURL != nil || ServerDataStore.shared.isSignedIn else { return }
 
         if pollingTimer == nil {
             pollingTimer = Timer.scheduledTimer(withTimeInterval: pollingInterval, repeats: true) { [weak self] _ in
@@ -480,16 +485,25 @@ class PlexDataStore: ObservableObject {
         clearNextEpisodeCache()
         await fetchContinueWatchingOnly(serverURL: serverURL, token: token)
         await loadPromotedHubs(serverURL: serverURL, token: token, userId: profileManager.selectedUserId)
-        await TopShelfFeed.refresh()
+        refreshTopShelf()
     }
 
-    /// Fast poll: refresh only the Continue Watching hub (small payload). When
-    /// this tick coincides with the full poll the equality gate makes the second
-    /// fetch a no-op, so the overlap is harmless.
+    /// Top Shelf composes its cards one at a time (artwork downloads, a Vision pass each).
+    /// Never awaited by a fetch: Home's rows must not wait on it.
+    private func refreshTopShelf() {
+        Task { await TopShelfFeed.refresh() }
+    }
+
+    /// Fast poll: refresh only the Continue Watching hub (small payload), and the other
+    /// servers' rows beside it. When this tick coincides with the full poll the equality
+    /// gate makes the second fetch a no-op, so the overlap is harmless.
     private func pollContinueWatching() async {
+        // Stamped here too: with no Plex server the fetch below never runs.
+        lastContinueWatchingFetchAt = Date()
+        // Not awaited: a server that is down must not hold the selected server's poll.
+        Task { await ServerDataStore.shared.refreshContinueWatching() }
         guard let serverURL = authManager.selectedServerURL,
               let token = authManager.selectedServerToken else { return }
-
         await fetchContinueWatchingOnly(serverURL: serverURL, token: token)
         await refreshLibraryHubsIfContentAdded()
     }
@@ -794,6 +808,7 @@ class PlexDataStore: ObservableObject {
             return
         }
         let userId = profileManager.selectedUserId
+        let continueWatchingTicket = continueWatchingOrder.ask()
 
         do {
             async let continueWatchingTask = fetchContinueWatchingOffMain(serverURL: serverURL, token: token, userId: userId)
@@ -833,7 +848,8 @@ class PlexDataStore: ObservableObject {
             } else {
             }
 
-            if continueWatchingFetchCompleted {
+            // Skipped when a fetch asked since this one has already answered.
+            if continueWatchingFetchCompleted, continueWatchingOrder.takes(continueWatchingTicket, for: token) {
                 hasFetchedContinueWatching = true
                 lastContinueWatchingFetchAt = Date()
                 if !continueWatchingHubsAreEqual(self.continueWatchingHub, fetchedContinueWatching) {
@@ -843,8 +859,6 @@ class PlexDataStore: ObservableObject {
             }
 
             DiagLog.notice(.home, "Hubs fetched: \(fetchedHubs.count) hubs, Continue Watching " + (continueWatchingFetchCompleted ? fetchedContinueWatching.map { "\($0.Metadata?.count ?? 0) items" } ?? "no hub" : "failed"))
-            // Always update Top Shelf cache after fetching (composites logo art)
-            await TopShelfFeed.refresh()
             self.hubsError = nil
             if updateLoading {
                 self.isLoadingHubs = false
@@ -852,6 +866,8 @@ class PlexDataStore: ObservableObject {
             if includeGlobalHubs { await cacheManager.cacheHubs(fetchedHubs) }
             // Hubs or Continue Watching changed: re-project Home.
             projectHomeItems()
+            // After the projection: Top Shelf composites logo art, and Home must not wait on it.
+            refreshTopShelf()
             // The fetch returned cleanly: the server connection is up. A still
             // empty Home from here on is genuine, not the post-sign-in race.
             didCompleteInitialHubFetch = true
@@ -892,6 +908,7 @@ class PlexDataStore: ObservableObject {
     /// as `fetchHubsFromServer`.
     private func fetchContinueWatchingOnly(serverURL: String, token: String) async {
         lastContinueWatchingFetchAt = Date()
+        let ticket = continueWatchingOrder.ask()
         let userId = profileManager.selectedUserId
         let fetched: PlexHub?
         do {
@@ -901,15 +918,17 @@ class PlexDataStore: ObservableObject {
             DiagLog.error(.home, "Continue Watching poll failed, keeping current hub: \(DiagLog.describe(error))")
             return
         }
-        guard authManager.selectedServerToken == token else { return }
+        // Dropped when a fetch asked since this one has already answered.
+        guard authManager.selectedServerToken == token, continueWatchingOrder.takes(ticket, for: token) else { return }
 
         hasFetchedContinueWatching = true
         guard !continueWatchingHubsAreEqual(self.continueWatchingHub, fetched) else { return }
         DiagLog.notice(.home, "Continue Watching changed: \(fetched.map { "\($0.Metadata?.count ?? 0) items" } ?? "no hub")")
         self.continueWatchingHub = fetched
         self.hubsVersion = UUID()
-        await TopShelfFeed.refresh()
+        // Home draws from the projection: it comes before Top Shelf, which is not awaited.
         projectHomeItems()
+        refreshTopShelf()
     }
 
     /// Recover the cold-launch Home when the first `/hubs` fetch loses the race
@@ -1057,7 +1076,7 @@ class PlexDataStore: ObservableObject {
             // Final projection once every library's hubs have landed.
             projectAllLoadedItems()
             // Top Shelf shows Recently Added after Continue Watching, or alone when it is empty.
-            await TopShelfFeed.refresh()
+            refreshTopShelf()
 
             // Pinned collections load in their own task. The projection above
             // has already painted every promoted row and library page, and

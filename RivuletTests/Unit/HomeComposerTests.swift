@@ -154,9 +154,16 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         recordCall("extras(\(itemRef.itemID),\(sourceID ?? "nil"))")
         return extrasResult
     }
+    /// Awaited after the answer is read, so a test can hold an older answer open.
+    var continueWatchingGate: (@Sendable () async -> Void)?
+    private var recordedContinueWatchingAsks = 0
+    var continueWatchingAsks: Int { callLock.withLock { recordedContinueWatchingAsks } }
     func continueWatching(limit: Int) async throws -> [MediaItem] {
+        callLock.withLock { recordedContinueWatchingAsks += 1 }
         if let continueWatchingError { throw continueWatchingError }
-        return continueWatchingItems
+        let items = continueWatchingItems
+        await continueWatchingGate?()
+        return items
     }
     func recentlyAdded(limit: Int) async throws -> [MediaItem] { recentlyAddedItems }
     func hubs() async throws -> [MediaHub] { [] }

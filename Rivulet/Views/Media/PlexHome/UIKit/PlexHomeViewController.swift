@@ -4114,18 +4114,19 @@ final class PlexHomeViewController: UIViewController {
         }
     }
 
-    /// Content identity for a shelf row — reload only when this changes.
-    private func shelfContentToken(_ section: HomeSectionData) -> Int {
+    /// Content identity for a shelf row — reload only when this changes. `count` hashes only
+    /// the first tiles, so the row can tell an appended page from a real change.
+    private func shelfContentToken(_ section: HomeSectionData, count: Int = .max) -> Int {
         var hasher = Hasher()
         if section.kind == .watchlist {
-            for item in section.watchlistItems { hasher.combine(item.id) }
+            for item in section.watchlistItems.prefix(count) { hasher.combine(item.id) }
         } else if section.kind == .searchPeople {
-            for person in section.people { hasher.combine(person.providerID); hasher.combine(person.id) }
+            for person in section.people.prefix(count) { hasher.combine(person.providerID); hasher.combine(person.id) }
         } else if section.kind == .liveChannels {
             // Identity only, as What's On: new programmes are pushed into the cards on screen.
-            for card in section.liveCards { hasher.combine(card.id) }
+            for card in section.liveCards.prefix(count) { hasher.combine(card.id) }
         } else {
-            for item in section.items {
+            for item in section.items.prefix(count) {
                 hasher.combine(item.ref.itemID)
                 // Include playback progress so the shelf row re-vends its tiles
                 // when a viewOffset changes (e.g. after watching something) even
@@ -4170,7 +4171,8 @@ final class PlexHomeViewController: UIViewController {
             hasSkeleton: paginationStates[section.id]?.isLoadingMore == true,
             contentToken: shelfContentToken(section),
             initialOffset: shelfOffsets[sectionID] ?? 0,
-            captionHeight: Self.shelfCaptionHeight(section)
+            captionHeight: Self.shelfCaptionHeight(section),
+            contentTokenPrefix: { [weak self] count in self?.shelfContentToken(section, count: count) ?? 0 }
         )
         if section.kind == .liveChannels, let inner = cell.rowCollectionView {
             for case let card as LiveCardCell in inner.visibleCells {

@@ -288,7 +288,8 @@ final class ShelfRowCell: UICollectionViewCell {
                    contentToken: Int,
                    initialOffset: CGFloat,
                    panelOvershoot: (left: CGFloat, right: CGFloat) = (0, 0),
-                   captionHeight: CGFloat = 0) {
+                   captionHeight: CGFloat = 0,
+                   contentTokenPrefix: ((Int) -> Int)? = nil) {
         let kindChanged = kind != tileKind || panelOvershoot != self.panelOvershoot
             || captionHeight != self.captionHeight
         tileKind = kind
@@ -296,6 +297,16 @@ final class ShelfRowCell: UICollectionViewCell {
         self.captionHeight = captionHeight
         if kindChanged {
             applyMetrics(for: kind)
+        }
+
+        // A page appended past unchanged tiles grows the row in place: the crossfade
+        // reload below flashed every tile on screen at each page during a fast scroll.
+        if !kindChanged, hasBoundContent, contentToken != self.contentToken,
+           realCount > self.realCount, let contentTokenPrefix,
+           contentTokenPrefix(self.realCount) == self.contentToken {
+            self.contentToken = contentToken
+            updateCounts(realCount: realCount, hasSkeleton: hasSkeleton)
+            return
         }
 
         if kindChanged || contentToken != self.contentToken {

@@ -49,7 +49,8 @@ final class SearchResultsTests: XCTestCase {
                        item("s1", .show, provider: "plex:a"), item("n1", .season, provider: "plex:a")]
         let groups = SearchResults.groups(SearchHits(titles: results), scope: .all, providerOrder: ["plex:a"])
         XCTAssertEqual(groups.map(\.section), [.movies, .shows, .episodes])
-        XCTAssertEqual(groups[1].items.map(\.ref.itemID), ["s1", "n1"])
+        XCTAssertEqual(groups[1].items.map(\.ref.itemID), ["s1"])
+        XCTAssertEqual(groups[2].items.map(\.ref.itemID), ["e1", "n1"], "seasons sit with episodes")
         XCTAssertTrue(groups.allSatisfy { $0.providerID == nil })
     }
 
@@ -61,10 +62,15 @@ final class SearchResultsTests: XCTestCase {
     }
 
     func test_scope_filters() {
-        let results = [item("m", .movie, provider: "plex:a"), item("s", .show, provider: "plex:a"), item("e", .episode, provider: "plex:a")]
+        let results = [item("m", .movie, provider: "plex:a"), item("s", .show, provider: "plex:a"),
+                       item("e", .episode, provider: "plex:a"), item("n", .season, provider: "plex:a")]
         let hits = SearchHits(titles: results)
-        XCTAssertEqual(SearchResults.groups(hits, scope: .movies, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID), ["m"])
-        XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID), ["s", "e"])
+        func ids(_ scope: SearchResults.Scope) -> [String] {
+            SearchResults.groups(hits, scope: scope, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID)
+        }
+        XCTAssertEqual(ids(.movies), ["m"])
+        XCTAssertEqual(ids(.shows), ["s"])
+        XCTAssertEqual(ids(.episodes), ["e", "n"])
     }
 
     // MARK: - Shelves and people

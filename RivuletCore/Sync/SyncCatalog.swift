@@ -46,6 +46,7 @@ nonisolated enum SyncCatalog {
         "contentFilter.enabled", "contentFilter.profanityStrength", "contentFilter.customWords",
         // Live TV (not recents, viewings or event slots: device habit)
         "liveTVLayout", "combineLiveTVSources", "liveTVFavoriteChannelIds", "liveTVUnfavoritedChannelIds",
+        "liveTVSearchEpisodeTitles", "liveTVSearchDescriptions",
         "liveTVHiddenPlexServers", "liveTVHideJellyfin", "liveTVHideEmby",
         // Servers the user turned off, by machine id
         "plexDisabledServers",

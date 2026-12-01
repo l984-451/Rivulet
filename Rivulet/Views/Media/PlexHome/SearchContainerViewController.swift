@@ -39,7 +39,7 @@ final class SearchContainerViewController: UIViewController {
 
         searchController.searchResultsUpdater = self
         searchController.searchBar.delegate = self
-        searchController.searchBar.placeholder = String(localized: "Search your libraries")
+        updatePlaceholder()
         // Otherwise a dimming view covers the results, which are the whole page, until the
         // first query. `showsSearchResultsController` is unavailable on tvOS.
         searchController.obscuresBackgroundDuringPresentation = false
@@ -89,6 +89,19 @@ final class SearchContainerViewController: UIViewController {
     private func presentMusicDetail(_ meta: PlexMetadata) {
         guard meta.type == "artist" || meta.type == "album" else { return }
         if MusicPresenter.showDetail(for: meta, from: self) { reportNested(true) }
+    }
+
+    /// With Live TV and no media server, the guide is all there is to search.
+    private func updatePlaceholder() {
+        let hasServer = PlexAuthManager.shared.selectedServerToken != nil || ServerDataStore.shared.isSignedIn
+        searchController.searchBar.placeholder = hasServer
+            ? String(localized: "Search your libraries")
+            : String(localized: "Search Live TV")
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updatePlaceholder()
     }
 
     override func viewDidAppear(_ animated: Bool) {

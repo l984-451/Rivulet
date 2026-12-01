@@ -11,14 +11,17 @@
 import Foundation
 
 nonisolated enum SearchResults {
+    /// The library tabs: everything, or one category (`SearchTab.category`). Live TV is not a
+    /// library scope; each app searches the guide itself.
     enum Scope: CaseIterable, Sendable {
-        case all, movies, shows
+        case all, movies, shows, episodes
 
         func includes(_ kind: MediaKind) -> Bool {
             switch self {
             case .all: true
             case .movies: kind == .movie
-            case .shows: kind != .movie
+            case .shows: kind == .show
+            case .episodes: kind == .episode || kind == .season
             }
         }
     }
@@ -69,7 +72,7 @@ nonisolated enum SearchResults {
         return merged
     }
 
-    /// Per server: Movies, TV Shows, each collection and genre shelf, People, Episodes. With
+    /// Per server: Movies, TV Shows, each collection and genre shelf, People, Episodes & Seasons. With
     /// several servers each server's own, in `providerOrder`. People show only under All.
     static func groups(_ hits: SearchHits, scope: Scope, providerOrder: [String]) -> [Group] {
         let visible = hits.titles.filter { scope.includes($0.kind) }
@@ -85,8 +88,8 @@ nonisolated enum SearchResults {
         func section(_ kind: MediaKind) -> Section? {
             switch kind {
             case .movie: .movies
-            case .show, .season: .shows
-            case .episode: .episodes
+            case .show: .shows
+            case .episode, .season: .episodes
             default: nil
             }
         }

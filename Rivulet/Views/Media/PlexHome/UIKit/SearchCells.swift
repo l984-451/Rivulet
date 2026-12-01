@@ -2,8 +2,9 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 // Full-width cells for `.search` mode: SearchRecentsCell (the empty-query "Recently Searched" row,
-// #292) and SearchStateCell (searching, error, no results). Both are unfocusable containers; their
-// FocusableActionButtons take focus. `.searchPrompt` hosts the recents and is blank with none.
+// #292), SearchStateCell (searching, error, no results) and SearchTabBarCell (the results' tabs).
+// All are unfocusable containers; their controls take focus. `.searchPrompt` hosts the recents and
+// is blank with none.
 
 import UIKit
 
@@ -359,5 +360,113 @@ final class SearchStateCell: UICollectionViewCell {
             messageLabel.text = String(localized: "Try a different title or check your spelling.")
             retryButton.isHidden = true
         }
+    }
+}
+
+// MARK: - Result tabs
+
+/// The results' tabs (Top Results, Movies, TV Shows, Live TV, Episodes & Seasons), centred between
+/// two hairlines as in the Apple TV app's search. A system segmented control: on tvOS a segment is
+/// selected as focus reaches it, so moving along the bar switches the page below, with no click.
+@MainActor
+final class SearchTabBarCell: UICollectionViewCell {
+    static let reuseID = "SearchTabBarCell"
+
+    /// A segment was selected (focus moved onto it).
+    var onSelect: ((SearchTab) -> Void)?
+
+    private let control = UISegmentedControl()
+    private let leadingRule = UIView()
+    private let trailingRule = UIView()
+    private var tabs: [SearchTab] = []
+    /// Tabs that arrived while focus was on the bar. Swapping segments under focus moves the
+    /// segment the user is on, so they wait until focus leaves.
+    private var pending: (tabs: [SearchTab], selected: SearchTab)?
+
+    private enum Metrics {
+        static let ruleGap: CGFloat = 24
+        static let verticalPadding: CGFloat = 20
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        control.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(control)
+
+        for rule in [leadingRule, trailingRule] {
+            rule.backgroundColor = UIColor.white.withAlphaComponent(0.15)
+            rule.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(rule)
+        }
+
+        NSLayoutConstraint.activate([
+            control.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            control.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Metrics.verticalPadding),
+            control.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Metrics.verticalPadding),
+
+            leadingRule.leadingAnchor.constraint(equalTo: contentView.leadingAnchor,
+                                                 constant: MediaRowMetrics.rowLeading),
+            leadingRule.trailingAnchor.constraint(equalTo: control.leadingAnchor, constant: -Metrics.ruleGap),
+            leadingRule.centerYAnchor.constraint(equalTo: control.centerYAnchor),
+            leadingRule.heightAnchor.constraint(equalToConstant: 1),
+
+            trailingRule.leadingAnchor.constraint(equalTo: control.trailingAnchor, constant: Metrics.ruleGap),
+            trailingRule.trailingAnchor.constraint(equalTo: contentView.trailingAnchor,
+                                                   constant: -MediaRowMetrics.rowTrailing),
+            trailingRule.centerYAnchor.constraint(equalTo: control.centerYAnchor),
+            trailingRule.heightAnchor.constraint(equalToConstant: 1),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The cell is the collection's focus item; focus goes straight on to the selected segment.
+    override var preferredFocusEnvironments: [UIFocusEnvironment] { [control] }
+
+    var containsFocus: Bool {
+        guard let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView else { return false }
+        return focused.isDescendant(of: self)
+    }
+
+    func configure(tabs: [SearchTab], selected: SearchTab) {
+        guard tabs != self.tabs else {
+            select(selected)
+            return
+        }
+        if containsFocus {
+            pending = (tabs, selected)
+            return
+        }
+        pending = nil
+        self.tabs = tabs
+        control.removeAllSegments()
+        for (index, tab) in tabs.enumerated() {
+            control.insertSegment(withTitle: tab.title, at: index, animated: false)
+        }
+        select(selected)
+    }
+
+    private func select(_ tab: SearchTab) {
+        guard let index = tabs.firstIndex(of: tab), control.selectedSegmentIndex != index else { return }
+        control.selectedSegmentIndex = index
+    }
+
+    @objc private func segmentChanged() {
+        guard tabs.indices.contains(control.selectedSegmentIndex) else { return }
+        onSelect?(tabs[control.selectedSegmentIndex])
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        guard let pending, !containsFocus else { return }
+        configure(tabs: pending.tabs, selected: pending.selected)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onSelect = nil
+        pending = nil
     }
 }

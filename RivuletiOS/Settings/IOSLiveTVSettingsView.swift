@@ -3,10 +3,12 @@
 
 import SwiftUI
 
-/// Account > Live TV: sources, favorites and the default layout.
+/// Account > Live TV: sources, favorites, the default layout and what Search looks in.
 struct IOSLiveTVSettingsView: View {
     @ObservedObject private var store = LiveTVDataStore.shared
     @AppStorage(LiveLayout.storageKey) private var layoutRaw = LiveLayout.browse.rawValue
+    @AppStorage(LiveProgramSearch.Fields.episodeTitlesKey) private var searchesEpisodeTitles = true
+    @AppStorage(LiveProgramSearch.Fields.descriptionsKey) private var searchesDescriptions = false
     @State private var showingAddSource = false
 
     var body: some View {
@@ -37,6 +39,16 @@ struct IOSLiveTVSettingsView: View {
                 Picker("Default Layout", selection: $layoutRaw) {
                     ForEach(LiveLayout.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
                 }
+            }
+
+            // What Search looks in besides a programme's title (read by `LiveProgramSearch.Fields.current`).
+            Section {
+                Toggle("Search Episode Titles", isOn: $searchesEpisodeTitles)
+                Toggle("Search Descriptions", isOn: $searchesDescriptions)
+            } header: {
+                Text("Search")
+            } footer: {
+                Text("Search always finds programmes by name. It can also look in their episode titles and descriptions.")
             }
         }
         .navigationTitle("Live TV")

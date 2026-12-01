@@ -206,15 +206,24 @@ final class LiveCardCell: UICollectionViewCell {
         switch item.kind {
         case .channel:
             titleLabel.text = program?.displayTitle ?? channel?.name ?? String(localized: "Live")
-            detailLabel.text = [channel?.channelNumber.map(String.init), channel?.name]
+            detailLabel.text = [channel?.channelNumber.map(String.init), channel?.name, Self.moreChannelsText(item)]
                 .compactMap { $0 }
                 .joined(separator: " · ")
             // On now and set to record means it is recording. LIVE is for
             // live airings only, never replays.
-            setPill(item.setToRecord ? String(localized: "● REC") : program?.isLiveAiring == true ? String(localized: "▶ LIVE") : nil, color: .systemRed)
+            if item.setToRecord {
+                setPill(String(localized: "● REC"), color: .systemRed)
+            } else if program?.isLiveAiring == true {
+                setPill(String(localized: "▶ LIVE"), color: .systemRed)
+            } else if item.marksOnNow, program != nil {
+                // Solid white, apart from the glass of a start time: on now, not a live broadcast.
+                setPill(String(localized: "NOW"), color: .white, textColor: .black)
+            } else {
+                setPill(nil, color: .systemRed)
+            }
         case .upcoming:
             titleLabel.text = program?.displayTitle ?? String(localized: "Upcoming")
-            detailLabel.text = channel?.name
+            detailLabel.text = [channel?.name, Self.moreChannelsText(item)].compactMap { $0 }.joined(separator: " · ")
             setPill(program.map { LiveCardItem.startLabel($0, now: now) }, color: UIColor.white.withAlphaComponent(0.25),
                     recordDot: item.setToRecord)
         case .recording:
@@ -252,6 +261,11 @@ final class LiveCardCell: UICollectionViewCell {
         measure(art == nil ? program?.iconURL : nil, then: item)
     }
 
+    /// The other channels showing a search result at the same time, after the channel.
+    private static func moreChannelsText(_ item: LiveCardItem) -> String? {
+        item.moreChannels > 0 ? String(localized: "\(item.moreChannels) more channels") : nil
+    }
+
     /// Measures an icon the EPG gave no size for, and redraws the card once it
     /// proves wide (Dispatcharr's feed declares no icon sizes).
     private func measure(_ icon: URL?, then item: LiveCardItem) {
@@ -268,12 +282,12 @@ final class LiveCardCell: UICollectionViewCell {
 
     /// `recordDot` puts the guide's red record dot before `text`: scheduled
     /// to record, not yet recording.
-    private func setPill(_ text: String?, color: UIColor, recordDot: Bool = false) {
+    private func setPill(_ text: String?, color: UIColor, textColor: UIColor = .white, recordDot: Bool = false) {
         let label = NSMutableAttributedString()
         if recordDot, text != nil {
             label.append(NSAttributedString(string: "● ", attributes: [.foregroundColor: UIColor.systemRed]))
         }
-        label.append(NSAttributedString(string: text ?? "", attributes: [.foregroundColor: UIColor.white]))
+        label.append(NSAttributedString(string: text ?? "", attributes: [.foregroundColor: textColor]))
         label.addAttribute(.font, value: pill.font as Any, range: NSRange(location: 0, length: label.length))
         pill.attributedText = label
         pill.isHidden = text == nil

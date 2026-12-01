@@ -20,19 +20,26 @@ enum LiveProgramMenu {
     /// Present the menu for `program` on `channel` over `presenter`.
     /// `program` is nil for a row with no guide data; the menu then offers
     /// only what the channel itself supports. `onMultiview` adds "Watch in
-    /// Multiview" where the host has a multiview to open.
+    /// Multiview" where the host has a multiview to open. `otherAirings`
+    /// (search) lists the other channels showing it at the same time, each opening its own menu.
     static func present(
         program: UnifiedProgram?,
         channel: UnifiedChannel,
         from presenter: UIViewController,
         sourceFrame: CGRect? = nil,
+        otherAirings: [LiveSearchResult.Airing] = [],
         onWatch: @escaping (UnifiedChannel) -> Void,
         onMultiview: ((UnifiedChannel) -> Void)? = nil
     ) {
         Task { @MainActor in
-            let sections = await makeSections(program: program, channel: channel,
+            var sections = await makeSections(program: program, channel: channel,
                                               presenter: presenter, onWatch: onWatch,
                                               onMultiview: onMultiview)
+            if let program {
+                sections.append(airingActions(otherAirings, besides: .init(program: program, channel: channel),
+                                              from: presenter, sourceFrame: sourceFrame,
+                                              onWatch: onWatch, onMultiview: onMultiview))
+            }
             let popup = TileMenuPopupViewController(
                 sections: sections,
                 sourceFrame: sourceFrame,
@@ -126,6 +133,26 @@ enum LiveProgramMenu {
             }
         }
         return [watch, record]
+    }
+
+    /// One row per other channel showing it (`LiveMenu.airingTitle`), at most `LiveMenu.airingLimit`.
+    /// Choosing one opens its menu, which lists the rest, `current` among them.
+    private static func airingActions(
+        _ airings: [LiveSearchResult.Airing],
+        besides current: LiveSearchResult.Airing,
+        from presenter: UIViewController,
+        sourceFrame: CGRect?,
+        onWatch: @escaping (UnifiedChannel) -> Void,
+        onMultiview: ((UnifiedChannel) -> Void)?
+    ) -> [TileMenuAction] {
+        let now = Date()
+        let all = LiveProgramSearch.sortedAirings([current] + airings, now: now)
+        return airings.prefix(LiveMenu.airingLimit).map { airing in
+            TileMenuAction(verbatim: LiveMenu.airingTitle(airing, now: now), systemImage: "calendar") {
+                present(program: airing.program, channel: airing.channel, from: presenter, sourceFrame: sourceFrame,
+                        otherAirings: all.filter { $0 != airing }, onWatch: onWatch, onMultiview: onMultiview)
+            }
+        }
     }
 
     /// Runs a DVR change after the menu has closed, and says so if it failed.

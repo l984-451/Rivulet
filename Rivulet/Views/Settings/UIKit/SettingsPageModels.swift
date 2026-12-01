@@ -784,7 +784,13 @@ enum SettingsContent {
             SettingsRowItem(id: "liveTVSources", title: "Live TV Sources", kind: .navigation(.iptv)),
             SettingsRowItem(id: "liveTVFavorites", title: "Favorites", kind: .navigation(.liveTVFavorites)),
         ] + liveTVLookRows + [
-            toggle("combineSources", "Combine Sources", key: "combineLiveTVSources", default: true)
+            toggle("combineSources", "Combine Sources", key: "combineLiveTVSources", default: true),
+            // What Search looks in besides a programme's title (read by `LiveProgramSearch.Fields.current`).
+            .header("Search"),
+            toggle("liveTVSearchEpisodeTitles", "Search Episode Titles",
+                   key: LiveProgramSearch.Fields.episodeTitlesKey, default: true),
+            toggle("liveTVSearchDescriptions", "Search Descriptions",
+                   key: LiveProgramSearch.Fields.descriptionsKey, default: false),
         ]
     }
 

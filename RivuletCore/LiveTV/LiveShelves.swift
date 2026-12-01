@@ -48,6 +48,12 @@ nonisolated struct LiveCardItem: Hashable, Identifiable, Sendable {
     let recording: LiveTVScheduledRecording?
     /// The programme is set to record (see `markingRecordings`).
     var setToRecord = false
+    /// Search: how many other channels show the card's programme at the same time
+    /// (`LiveSearchResult.card`).
+    var moreChannels = 0
+    /// Search: a card on now carries a pill even when it is not a live broadcast ("NOW"), so every
+    /// result says whether it is on yet. What's On leaves it off: there every card in a row is on.
+    var marksOnNow = false
 
     /// A stand-in from `LiveShelf.placeholders`: drawn blank, never focused or played.
     var isPlaceholder: Bool { id.hasPrefix("placeholder|") }

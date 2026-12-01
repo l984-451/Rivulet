@@ -425,8 +425,9 @@ private final class FocusableTextScrollView: UIScrollView {
 
 // MARK: - PlaybackOptionsPaneView
 
-/// Playback Options: one glass card per setting, each a scrolling list. A pick applies in
-/// place, so nothing closes, the chrome stays put and focus keeps its row.
+/// Playback Options: one glass card per setting, each a scrolling list, as wide and as far
+/// apart as the Chapters cards. A pick applies in place, so nothing closes, the chrome stays
+/// put and focus keeps its row.
 final class PlaybackOptionsPaneView: UIView {
 
     /// The Details pane's 250pt box.
@@ -444,7 +445,6 @@ final class PlaybackOptionsPaneView: UIView {
         self.current = current
         super.init(frame: .zero)
         stack.axis = .horizontal
-        stack.distribution = .fillEqually
         stack.spacing = Self.gap
         addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -453,7 +453,7 @@ final class PlaybackOptionsPaneView: UIView {
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
         ])
         for list in lists {
             let card = UIVisualEffectView(effect: TransportControlButton.glassEffect())
@@ -461,6 +461,7 @@ final class PlaybackOptionsPaneView: UIView {
             card.layer.cornerRadius = 48
             card.layer.cornerCurve = .continuous
             stack.addArrangedSubview(card)
+            card.widthAnchor.constraint(equalToConstant: PlayerCardRowView.cardSize.width).isActive = true
             install(list, in: card)
         }
         self.lists = lists

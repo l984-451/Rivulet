@@ -22,6 +22,7 @@ struct IOSPlexActions {
     var addToPlaylist: (MediaItem, MediaPlaylist?) -> Void = { _, _ in }
     var open: (MediaItem) -> Void = { _ in }
     var setWatched: (MediaItem, Bool) -> Void = { _, _ in }
+    var removeFromContinueWatching: (MediaItem) -> Void = { _ in }
     var setWatchlisted: (MediaItem, Bool) -> Void = { _, _ in }
     /// Adds a movie or show to Favorites on its server, or removes it.
     var setFavorite: (MediaItem, Bool) -> Void = { _, _ in }
@@ -94,6 +95,9 @@ private struct IOSPlexActionHost: ViewModifier {
                 open: { pushed = $0 },
                 setWatched: { item, watched in
                     run(String(localized: "Couldn't Update")) { try await browse.setWatched(watched, for: item) }
+                },
+                removeFromContinueWatching: { item in
+                    run(String(localized: "Couldn't Update")) { try await browse.removeFromContinueWatching(item) }
                 },
                 setWatchlisted: { item, on in
                     run(String(localized: "Couldn't Update Watchlist")) { try await browse.setWatchlisted(on, item: item) }
@@ -350,6 +354,9 @@ struct IOSPlexItemMenu: View {
                 item.countsAsWatched ? "Mark as Unwatched" : "Mark as Watched",
                 systemImage: item.countsAsWatched ? "circle" : "checkmark.circle"
             ) { actions.setWatched(item, !item.countsAsWatched) }
+            if browse.canRemoveFromContinueWatching(item) {
+                Button("Remove from Continue Watching", systemImage: "xmark.circle") { actions.removeFromContinueWatching(item) }
+            }
             watchlistButton
             if showsFavorite, FavoritesFeed.canFavorite(item) {
                 let isFavorite = browse.isFavorite(item)

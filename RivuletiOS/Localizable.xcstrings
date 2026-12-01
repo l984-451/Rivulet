@@ -12767,6 +12767,28 @@
         }
       }
     },
+    "Remove from Continue Watching" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus „Weiter ansehen“ entfernen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αφαίρεση από τη Συνέχεια παρακολούθησης"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer de Continuer à regarder"
+          }
+        }
+      }
+    },
     "Remove from Favorites" : {
       "localizations" : {
         "de" : {

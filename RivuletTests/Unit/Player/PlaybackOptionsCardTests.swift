@@ -4,18 +4,28 @@
 import XCTest
 @testable import Rivulet
 
-/// The Playback Options pane's text cards build and lay out. Their constraints once pinned a view
-/// that was not yet in the card, and opening the pane crashed.
+/// The Playback Options pane builds, lays out and swaps a card's list in place. Its cards once
+/// pinned a view that was not yet in the card, and opening the pane crashed.
 @MainActor
 final class PlaybackOptionsCardTests: XCTestCase {
-    func test_settingCards_buildAndLayOut() {
-        let row = PlayerCardRowView(cards: [
-            .init(imageURL: nil, eyebrow: nil, title: "Speed", value: "1x", isCurrent: true, onSelect: {}),
-            .init(imageURL: nil, eyebrow: nil, title: "Quality", value: "Auto", detail: "Playing Original",
-                  isCurrent: false, onSelect: {}),
-        ])
-        row.frame = CGRect(x: 0, y: 0, width: 1760, height: 264)
-        row.layoutIfNeeded()
-        row.setValue("1.5x", detail: nil, at: 0)
+    private func list(_ header: String, checked: Int) -> CardTrackListView {
+        let rows = (0..<6).map {
+            CardTrackListView.Row(title: "\($0)", subtitle: nil, trackId: $0, isSelected: $0 == checked)
+        }
+        return CardTrackListView(header: header, rows: rows, onSelect: { _ in })
+    }
+
+    func test_cardsBuildLayOutAndReload() {
+        var checked = 0
+        let pane = PlaybackOptionsPaneView(lists: [list("Speed", checked: 0), list("Quality", checked: 1)],
+                                           current: 0) { _ in self.list("Speed", checked: checked) }
+        pane.frame = CGRect(x: 0, y: 0, width: 1760, height: 250)
+        pane.layoutIfNeeded()
+        let old = pane.lists[0]
+        checked = 3
+        pane.reload(0)
+        XCTAssertNotIdentical(pane.lists[0], old)
+        XCTAssertNil(old.superview)
+        XCTAssertEqual(pane.lists[0].bounds.width, pane.lists[1].bounds.width)
     }
 }

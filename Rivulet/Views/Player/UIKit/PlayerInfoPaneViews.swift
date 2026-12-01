@@ -423,6 +423,95 @@ private final class FocusableTextScrollView: UIScrollView {
     override var canBecomeFocused: Bool { isFocusable }
 }
 
+// MARK: - PlaybackOptionsPaneView
+
+/// Playback Options: one glass card per setting, each a scrolling list. A pick applies in
+/// place, so nothing closes, the chrome stays put and focus keeps its row.
+final class PlaybackOptionsPaneView: UIView {
+
+    /// The Details pane's 250pt box.
+    private static let height: CGFloat = 250
+    private static let gap: CGFloat = 40
+    private let stack = UIStackView()
+    private(set) var lists: [CardTrackListView] = []
+    private let rebuild: (Int) -> CardTrackListView?
+    /// The card Down from the pill lands in.
+    private var current: Int
+    private weak var pendingFocus: UIView?
+
+    init(lists: [CardTrackListView], current: Int, rebuild: @escaping (Int) -> CardTrackListView?) {
+        self.rebuild = rebuild
+        self.current = current
+        super.init(frame: .zero)
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.spacing = Self.gap
+        addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        for list in lists {
+            let card = UIVisualEffectView(effect: TransportControlButton.glassEffect())
+            card.clipsToBounds = true
+            card.layer.cornerRadius = 48
+            card.layer.cornerCurve = .continuous
+            stack.addArrangedSubview(card)
+            install(list, in: card)
+        }
+        self.lists = lists
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func install(_ list: CardTrackListView, in card: UIVisualEffectView) {
+        card.contentView.addSubview(list)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: card.contentView.topAnchor),
+            list.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor),
+            list.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
+        ])
+    }
+
+    /// Rebuilds a card's list after a pick; focus moves to its checked row when it was in the card.
+    func reload(_ column: Int) {
+        guard lists.indices.contains(column), let card = stack.arrangedSubviews[column] as? UIVisualEffectView,
+              let list = rebuild(column) else { return }
+        let old = lists[column]
+        let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView
+        install(list, in: card)
+        lists[column] = list
+        current = column
+        card.contentView.layoutIfNeeded()
+        if focused?.isDescendant(of: old) == true {
+            pendingFocus = list
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
+        old.removeFromSuperview()
+    }
+
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        if let pendingFocus {
+            self.pendingFocus = nil
+            return [pendingFocus]
+        }
+        return lists.indices.contains(current) ? [lists[current]] : lists
+    }
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if let next = context.nextFocusedView, let column = lists.firstIndex(where: { next.isDescendant(of: $0) }) {
+            current = column
+        }
+    }
+}
+
 // MARK: - PlayerCardRowView
 
 /// AVKit's thumbnail row (Chapters): 320 x 228 cards 40pt apart, scrolling
@@ -436,10 +525,6 @@ final class PlayerCardRowView: UIView {
         /// "Watching", "Episode 4"... above the title.
         var eyebrow: String?
         var title: String
-        /// Set: a text-only setting card (`title` names it, this is its current value) with no image.
-        var value: String? = nil
-        /// A line under `value` on a setting card.
-        var detail: String? = nil
         /// The card focus lands on when the row is entered.
         var isCurrent: Bool
         var onSelect: () -> Void
@@ -503,12 +588,6 @@ final class PlayerCardRowView: UIView {
         (cells.first(where: \.isCurrent) ?? cells.first).map { [$0] } ?? []
     }
 
-    /// Rewrites a setting card's value in place.
-    func setValue(_ value: String, detail: String?, at index: Int) {
-        guard cells.indices.contains(index) else { return }
-        cells[index].setValue(value, detail: detail)
-    }
-
     /// Puts the current item in the second slot before the pane appears, the
     /// focus engine's resting place for it, so entering the row doesn't scroll.
     func scrollToCurrent() {
@@ -551,13 +630,6 @@ private final class PlayerThumbnailCardView: UIControl {
         clip.layer.borderColor = UIColor.white.withAlphaComponent(0.05).cgColor
         clip.clipsToBounds = true
         clip.isUserInteractionEnabled = false
-
-        if let value = card.value {
-            addSubview(clip)
-            clip.translatesAutoresizingMaskIntoConstraints = false
-            buildSettingCard(in: clip, name: card.title, value: value, detail: card.detail)
-            return
-        }
 
         imageView.contentMode = .scaleAspectFill
         let band = CardBandGradientView()
@@ -611,55 +683,6 @@ private final class PlayerThumbnailCardView: UIControl {
     deinit { imageTask?.cancel() }
 
     func setImage(_ image: UIImage) { imageView.image = image }
-
-    private let valueLabel = UILabel()
-    private let detailLabel = UILabel()
-
-    /// A setting card: its name over the current value, an optional line under it.
-    private func buildSettingCard(in clip: UIView, name: String, value: String, detail: String?) {
-        let nameLabel = UILabel()
-        nameLabel.text = name
-        nameLabel.font = .systemFont(ofSize: 25, weight: .medium)
-        nameLabel.textColor = UIColor.white.withAlphaComponent(0.5)
-        valueLabel.font = .systemFont(ofSize: 44, weight: .bold)
-        valueLabel.textColor = .white
-        valueLabel.adjustsFontSizeToFitWidth = true
-        valueLabel.minimumScaleFactor = 0.6
-        detailLabel.font = .systemFont(ofSize: 21, weight: .medium)
-        detailLabel.textColor = UIColor.white.withAlphaComponent(0.5)
-        detailLabel.numberOfLines = 2
-        setValue(value, detail: detail)
-        accessibilityLabel = name
-        isAccessibilityElement = true
-        [nameLabel, valueLabel, detailLabel].forEach {
-            clip.addSubview($0)
-            $0.translatesAutoresizingMaskIntoConstraints = false
-        }
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: PlayerCardRowView.cardSize.width),
-            heightAnchor.constraint(equalToConstant: PlayerCardRowView.cardSize.height),
-            clip.topAnchor.constraint(equalTo: topAnchor),
-            clip.bottomAnchor.constraint(equalTo: bottomAnchor),
-            clip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            clip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            nameLabel.topAnchor.constraint(equalTo: clip.topAnchor, constant: 24),
-            nameLabel.leadingAnchor.constraint(equalTo: clip.leadingAnchor, constant: 24),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: clip.trailingAnchor, constant: -24),
-            valueLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            valueLabel.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -24),
-            valueLabel.centerYAnchor.constraint(equalTo: clip.centerYAnchor, constant: 8),
-            detailLabel.topAnchor.constraint(equalTo: valueLabel.bottomAnchor, constant: 6),
-            detailLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            detailLabel.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -24),
-        ])
-    }
-
-    func setValue(_ value: String, detail: String?) {
-        valueLabel.text = value
-        detailLabel.text = detail
-        detailLabel.isHidden = detail == nil
-        accessibilityValue = [value, detail].compactMap { $0 }.joined(separator: ", ")
-    }
 
     override var canBecomeFocused: Bool { true }
 

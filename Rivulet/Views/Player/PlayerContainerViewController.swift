@@ -950,14 +950,10 @@ class PlayerContainerViewController: UIViewController {
         rail.setChaptersAvailable(!(vm.metadata.Chapter ?? []).isEmpty)
         rail.setDetailsAvailable(true)
         rail.setPlaybackOptionsAvailable(true)
-        // The Quality card follows the pick: the stream plan settles after the menu closes.
-        vm.$qualityChoice.combineLatest(vm.$activeStreamPlan)
+        // The Quality card follows the pick: the stream plan settles after it.
+        vm.$activeStreamPlan
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshQualityCard() }
-            .store(in: &cancellables)
-        vm.$picturePosition.combineLatest(vm.$pictureNudge)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refreshPictureCard() }
             .store(in: &cancellables)
 
         // Content filter: present only while filtering is on in Settings, so
@@ -1332,57 +1328,51 @@ class PlayerContainerViewController: UIViewController {
             return (details, nil)
 
         case .playbackOptions:
-            // One card per setting; a new setting is one more entry here and one menu builder below.
-            let quality = Self.qualityCardText(vm)
-            let picture = Self.pictureCardText(vm)
-            let row = PlayerCardRowView(cards: [
-                .init(title: String(localized: "Speed"), value: Self.speedLabel(vm.playbackSpeed),
-                      isCurrent: playbackCard == 0, onSelect: { [weak self] in self?.openPlaybackMenu(card: 0) }),
-                .init(title: String(localized: "Quality"), value: quality.value, detail: quality.detail,
-                      isCurrent: playbackCard == 1, onSelect: { [weak self] in self?.openPlaybackMenu(card: 1) }),
-                .init(title: String(localized: "Picture"), value: picture.value, detail: picture.detail,
-                      isCurrent: playbackCard == 2, onSelect: { [weak self] in self?.openPlaybackMenu(card: 2) }),
-            ])
-            playbackOptionsRow = row
-            return (row, nil)
+            // One card per setting; a new setting is one more case in `playbackMenu`.
+            let pane = PlaybackOptionsPaneView(lists: (0..<3).map { playbackMenu($0, vm) },
+                                               current: playbackCard) { [weak self] column in
+                guard let self, let vm = self.viewModel else { return nil }
+                return self.playbackMenu(column, vm)
+            }
+            playbackOptionsPane = pane
+            return (pane, nil)
         }
     }
 
     // MARK: - Playback Options
 
-    /// The card whose menu was last open; Down from the pill lands on it.
+    /// The card last picked in; Down from the pill lands on it.
     private var playbackCard = 0
-    private weak var playbackOptionsRow: PlayerCardRowView?
+    private weak var playbackOptionsPane: PlaybackOptionsPaneView?
 
     private static func speedLabel(_ speed: Float) -> String {
         speed.formatted(.number.precision(.fractionLength(0...2))) + "x"
-    }
-
-    /// Auto also says what it is playing.
-    private static func qualityCardText(_ vm: UniversalPlayerViewModel) -> (value: String, detail: String?) {
-        (vm.qualityChoice.label, vm.qualityChoice == .auto ? qualityPlaying(vm) : nil)
     }
 
     private static func qualityPlaying(_ vm: UniversalPlayerViewModel) -> String {
         String(localized: "Playing \(vm.activeStreamPlan.step?.label ?? String(localized: "Original"))")
     }
 
+    /// Auto's row says what is playing, which settles after the pick.
     private func refreshQualityCard() {
-        guard let vm = viewModel, let row = playbackOptionsRow, openPaneTab == .playbackOptions else { return }
-        let text = Self.qualityCardText(vm)
-        row.setValue(text.value, detail: text.detail, at: 1)
+        guard let vm = viewModel, vm.qualityChoice == .auto, let pane = playbackOptionsPane,
+              let auto = StreamingQuality.allChoices.firstIndex(of: .auto) else { return }
+        pane.lists[1].updateTrack(auto, subtitle: Self.qualityPlaying(vm))
     }
 
-    /// The position, and the adjustment on it when there is one.
-    private static func pictureCardText(_ vm: UniversalPlayerViewModel) -> (value: String, detail: String?) {
-        (vm.picturePosition.title, vm.picturePosition != .center && vm.pictureNudge != 0
-            ? PictureNudge.formatted(vm.pictureNudge) : nil)
+    private func playbackMenu(_ column: Int, _ vm: UniversalPlayerViewModel) -> CardTrackListView {
+        switch column {
+        case 0: speedMenu(vm)
+        case 1: qualityMenu(vm)
+        default: pictureMenu(vm)
+        }
     }
 
-    private func refreshPictureCard() {
-        guard let vm = viewModel, let row = playbackOptionsRow, openPaneTab == .playbackOptions else { return }
-        let text = Self.pictureCardText(vm)
-        row.setValue(text.value, detail: text.detail, at: 2)
+    /// A pick stays in the pane: its card rebuilds with the new choice checked (and Picture's
+    /// adjustments where they apply).
+    private func playbackPicked(_ column: Int) {
+        playbackCard = column
+        playbackOptionsPane?.reload(column)
     }
 
     /// Speed: AVKit's set, the current pick checked.
@@ -1395,7 +1385,7 @@ class PlayerContainerViewController: UIViewController {
             if let index, UniversalPlayerViewModel.playbackSpeeds.indices.contains(index) {
                 vm?.setPlaybackSpeed(UniversalPlayerViewModel.playbackSpeeds[index])
             }
-            self?.activeRailPanel?.dismissPanel()
+            self?.playbackPicked(0)
         })
     }
 
@@ -1410,8 +1400,11 @@ class PlayerContainerViewController: UIViewController {
                 isSelected: choice == vm.qualityChoice)
         }
         return CardTrackListView(header: String(localized: "Quality"), rows: rows, onSelect: { [weak vm, weak self] index in
-            if let index, choices.indices.contains(index) { vm?.selectQuality(choices[index]) }
-            self?.activeRailPanel?.dismissPanel()
+            guard let index, choices.indices.contains(index) else { return }
+            vm?.selectQuality(choices[index])
+            // The choice settles with the stream work, so the check moves now, in place.
+            self?.playbackCard = 1
+            self?.playbackOptionsPane?.lists[1].checkTrack(index)
         })
     }
 
@@ -1445,35 +1438,10 @@ class PlayerContainerViewController: UIViewController {
         let list = CardTrackListView(header: String(localized: "Picture"), rows: rows, actions: actions,
                                      onSelect: { [weak vm, weak self] index in
             if let index, positions.indices.contains(index) { vm?.setPicturePosition(positions[index]) }
-            self?.activeRailPanel?.dismissPanel()
+            self?.playbackPicked(2)
         })
         menu = list
         return list
-    }
-
-    /// Opens a card's menu over the Playback Options pill. A pane and a popup cannot share the
-    /// panel slot, so the pane closes under the menu and comes back when the menu does.
-    private func openPlaybackMenu(card: Int) {
-        guard let vm = viewModel, let rail else { return }
-        let menu = switch card {
-        case 0: speedMenu(vm)
-        case 1: qualityMenu(vm)
-        default: pictureMenu(vm)
-        }
-        guard presentRailPanel(content: menu, width: CardTrackListView.menuWidth, from: rail.playbackOptionsButton),
-              let popup = activeRailPanel else { return }
-        playbackCard = card
-        let adopted = popup.onDismiss
-        popup.onDismiss = { [weak self] in
-            adopted?()
-            // Next turn: a panel that superseded this one has been adopted by then, and a
-            // hidden rail refuses the pane.
-            DispatchQueue.main.async {
-                guard let self, self.activeRailPanel == nil, let pill = self.rail?.playbackOptionsButton else { return }
-                self.rail?.setFocusLanding(pill)
-                self.presentPane(.playbackOptions)
-            }
-        }
     }
 
     /// The Playlist pane: a window of queue entries around the current one, indexed by queue position.

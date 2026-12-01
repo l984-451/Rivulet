@@ -187,6 +187,10 @@ enum SettingsDescriptorStore {
             icon: "textformat",
             description: "Shows the title under posters."
         ),
+        "showClock": SettingDescriptor(
+            icon: "clock",
+            description: "Shows the time in the top right corner of Home and of the paused player."
+        ),
         "detailRating": SettingDescriptor(
             icon: "star.leadinghalf.filled",
             description: "Choose the one rating shown at the top of a movie or show's details. If a title doesn't have the rating you choose, Rotten Tomatoes is shown instead."

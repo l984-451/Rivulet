@@ -3383,9 +3383,26 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         )
     }
 
+    /// Chapter stills already made for this item, so reopening Chapters shows them at once.
+    private var chapterStills: (generation: Int, images: [TimeInterval: UIImage]) = (0, [:])
+
     /// A still for a chapter the server has no thumb for: the BIF frame, else an engine decode.
     func chapterStill(at time: TimeInterval) async -> UIImage? {
-        await scrubStill(at: time).image.map { UIImage(cgImage: $0) }
+        let generation = itemGeneration
+        if chapterStills.generation == generation, let image = chapterStills.images[time] { return image }
+        var (still, fromServer) = await scrubStill(at: time)
+        // The engine gives no still while playback needs the link (right after a load, a seek
+        // or a pause): wait and ask again. Closing the pane cancels the wait.
+        var waits = 0
+        while still == nil, !fromServer, waits < 10, !Task.isCancelled, itemGeneration == generation {
+            try? await Task.sleep(for: .seconds(1))
+            (still, fromServer) = await scrubStill(at: time)
+            waits += 1
+        }
+        guard let image = still.map({ UIImage(cgImage: $0) }), itemGeneration == generation else { return nil }
+        if chapterStills.generation != generation { chapterStills = (generation, [:]) }
+        chapterStills.images[time] = image
+        return image
     }
 
     /// A still of the item at `time`, and whether the server had it ready (a Plex BIF
@@ -3400,7 +3417,22 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                partId: partId, time: time, serverURL: serverURL, authToken: authToken) {
             return (image, true)
         }
-        return (await aetherPlayer?.scrubFrame(atSeconds: time, maxWidth: 640), false)
+        return (await engineStill(at: time), false)
+    }
+
+    /// The engine stills asked for here, one at a time: a new request cancels the decode in
+    /// progress, so the letterbox scan and the chapter row would cancel each other's stills.
+    private var engineStillQueue: Task<CGImage?, Never>?
+
+    private func engineStill(at time: TimeInterval) async -> CGImage? {
+        let previous = engineStillQueue
+        let request = Task { [weak self] () -> CGImage? in
+            _ = await previous?.value
+            guard !Task.isCancelled else { return nil }
+            return await self?.aetherPlayer?.scrubFrame(atSeconds: time, maxWidth: 640)
+        }
+        engineStillQueue = request
+        return await withTaskCancellationHandler { await request.value } onCancel: { request.cancel() }
     }
 
     /// Build navigation markers from Plex chapters (preferred) or intro/credits markers (fallback).

@@ -536,8 +536,8 @@ final class PlayerCardRowView: UIView {
 
     private let scrollView = UIScrollView()
     private var cells: [PlayerThumbnailCardView] = []
-    /// The tail of the serial still queue.
-    private var stillTask: Task<Void, Never>?
+    /// The serial still queue, in order; cancelled when the row leaves the screen.
+    private var stillTasks: [Task<Void, Never>] = []
 
     init(cards: [Card]) {
         super.init(frame: .zero)
@@ -565,17 +565,20 @@ final class PlayerCardRowView: UIView {
         ])
         // A card with no image, or whose image fails (Plex lists chapter images it never
         // generated), takes its fallback still. One at a time: the engine decodes serially.
-        for (cell, card) in zip(cells, cards) {
+        // From the card before the current one, where the row opens, then the earlier ones.
+        let first = max(0, (cards.firstIndex(where: \.isCurrent) ?? 0) - 1)
+        for index in Array(cards.indices[first...]) + Array(cards.indices[..<first]) {
+            let cell = cells[index], card = cards[index]
             guard let load = card.stillLoader else { continue }
             let enqueue = { [weak self, weak cell] in
                 guard let self, let cell else { return }
-                let previous = self.stillTask
-                self.stillTask = Task { [weak self, weak cell] in
+                let previous = self.stillTasks.last
+                self.stillTasks.append(Task { [weak self, weak cell] in
                     await previous?.value
                     // A closed pane's queued stills are skipped, not decoded.
                     guard self != nil, cell != nil, let image = await load() else { return }
                     cell?.setImage(image)
-                }
+                })
             }
             if card.imageURL == nil { enqueue() } else { cell.onImageFailed = enqueue }
         }
@@ -583,6 +586,13 @@ final class PlayerCardRowView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// A closed pane stops waiting for stills.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window == nil else { return }
+        stillTasks.forEach { $0.cancel() }
+        stillTasks = []
+    }
 
     /// Down from the pills lands on the current item, as AVKit's chapters do.
     override var preferredFocusEnvironments: [UIFocusEnvironment] {

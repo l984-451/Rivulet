@@ -30,6 +30,9 @@ class PlayerContainerViewController: UIViewController {
     private var railPillConstraints: [NSLayoutConstraint] = []
     private var pausedDimView: UIView?
     private var chromeScrim = ChromeScrimView()
+    /// The time of day, top right, while paused or with the controls up (Show Clock).
+    /// The pause screen draws its own in the same place.
+    private let clockLabel = ClockLabel()
     private var captionOverlay: CaptionOverlayView?
     /// Passing notes, top right (subtitle downloads, a server converting the file).
     private var noticeCard: PlayerNoticeCardView?
@@ -315,6 +318,10 @@ class PlayerContainerViewController: UIViewController {
             pause.progress = { [weak vm] in (vm?.currentTime ?? 0, vm?.duration ?? 0) }
             view.insertSubview(pause, belowSubview: contentAnchor)
             pauseScreen = pause
+
+            clockLabel.alpha = 0
+            clockLabel.pin(in: view)
+            view.insertSubview(clockLabel, aboveSubview: dim)
 
             rail = railView
             progressBar = bar
@@ -1738,6 +1745,7 @@ class PlayerContainerViewController: UIViewController {
             (rail, railAlpha),
             (skipPill, skipVisible ? 1 : 0),
             (pausedDimView, paused ? 1 : 0),
+            (clockLabel, paused || chromeVisible ? 1 : 0),
             // The pause screen covers the frame the captions belong to (#428).
             (captionOverlay, ambient ? 0 : 1),
         ]

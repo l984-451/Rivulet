@@ -553,6 +553,8 @@ private final class PlayerThumbnailCardView: UIControl {
         clip.isUserInteractionEnabled = false
 
         if let value = card.value {
+            addSubview(clip)
+            clip.translatesAutoresizingMaskIntoConstraints = false
             buildSettingCard(in: clip, name: card.title, value: value, detail: card.detail)
             return
         }

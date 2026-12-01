@@ -24,6 +24,13 @@ actor TMDBLogoCache {
         let tmdbId: Int
         let type: TMDBMediaType
         var backdrop = false
+        /// The logo's preferred language; nil for a backdrop, which is textless.
+        var language: String?
+    }
+
+    /// The device's first preferred language as ISO 639-1 ("fr" from "fr-CA").
+    static var preferredLanguage: String {
+        Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).language.languageCode?.identifier } ?? "en"
     }
 
     private struct CachedEntry: Codable {
@@ -53,7 +60,7 @@ actor TMDBLogoCache {
     /// Nil results are cached just like found URLs — we don't thrash the network
     /// asking "is there a logo?" for every page view of an item that has none.
     func logoURL(tmdbId: Int, type: TMDBMediaType) async -> URL? {
-        let path = await path(for: Key(tmdbId: tmdbId, type: type))
+        let path = await path(for: Key(tmdbId: tmdbId, type: type, language: Self.preferredLanguage))
         return path.flatMap { URL(string: "\(Self.cdnBase)\($0)") }
     }
 
@@ -95,7 +102,7 @@ actor TMDBLogoCache {
             return nil
         }
 
-        let path = key.backdrop ? response.bestTextlessBackdropPath : response.bestLogoPath
+        let path = key.backdrop ? response.bestTextlessBackdropPath : response.bestLogoPath(preferring: key.language ?? "en")
         memory[key] = path
         saveToDisk(key: key, entry: CachedEntry(resolvedAt: Date(), logoPath: path))
         return path
@@ -111,7 +118,7 @@ actor TMDBLogoCache {
     // MARK: - Disk
 
     private func diskURL(for key: Key) -> URL {
-        directory.appendingPathComponent("\(key.type.rawValue)_\(key.tmdbId)\(key.backdrop ? "_backdrop" : "").json")
+        directory.appendingPathComponent("\(key.type.rawValue)_\(key.tmdbId)\(key.backdrop ? "_backdrop" : "")\(key.language.map { "_\($0)" } ?? "").json")
     }
 
     private func loadFromDisk(key: Key) -> CachedEntry? {

@@ -7,20 +7,10 @@ name: tvOS Build (shared code)
 # cover. RivuletiOS/ is deliberately absent from the paths: it never compiles
 # into the tvOS app.
 
+# Manual only: the xcode-27 hosted runner is often not acquired in time, which
+# failed runs with no build at all. Shared-code changes are built locally before merge.
 on:
-  pull_request:
-    paths:
-      - 'RivuletCore/**'
-      - 'Rivulet.xcodeproj/**'
-      - 'codemagic.yaml'
-      - '.github/workflows/build-tvos-core.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'RivuletCore/**'
-      - 'Rivulet.xcodeproj/**'
-      - 'codemagic.yaml'
-      - '.github/workflows/build-tvos-core.yml'
+  workflow_dispatch:
 
 concurrency:
   group: build-tvos-${{ github.ref }}

@@ -558,7 +558,7 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
 
 extension PlexMetadata {
     /// Best-effort extraction of TMDB ID from the guid or Guid array
-    var tmdbId: Int? {
+    nonisolated var tmdbId: Int? {
         // Try primary guid first
         if let guid, let id = PlexMetadata.extractTmdbId(from: guid) {
             return id
@@ -677,7 +677,7 @@ extension PlexMetadata {
     }
 
     /// Normalized TMDB media type for the item
-    var tmdbMediaType: TMDBMediaType {
+    nonisolated var tmdbMediaType: TMDBMediaType {
         if type == "show" || type == "episode" {
             return .tv
         }
@@ -685,17 +685,17 @@ extension PlexMetadata {
     }
 
     /// Lowercased genre tags from Plex metadata
-    var genreTags: [String] {
+    nonisolated var genreTags: [String] {
         Genre?.compactMap { $0.tag?.lowercased() } ?? []
     }
 
     /// Lowercased cast names
-    var castNames: [String] {
+    nonisolated var castNames: [String] {
         Role?.compactMap { $0.tag?.lowercased() } ?? []
     }
 
     /// Lowercased directors
-    var directorNames: [String] {
+    nonisolated var directorNames: [String] {
         Director?.compactMap { $0.tag?.lowercased() } ?? []
     }
 
@@ -894,7 +894,8 @@ extension PlexMetadata {
                                 streamProfile.contains("atmos")
 
         // Check for DTS:X indicators
-        let hasDTSXIndicator = streamTitle.contains("dts:x") ||
+        let hasDTSXIndicator = streamProfile.contains("dts:x") ||
+                               streamTitle.contains("dts:x") ||
                                streamTitle.contains("dts-x") ||
                                streamDisplayTitle.contains("dts:x") ||
                                streamDisplayTitle.contains("dts-x")

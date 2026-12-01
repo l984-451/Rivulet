@@ -172,6 +172,12 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
             }
         }
 
+        // An HDR master lists an I-frame variant with no VIDEO-RANGE, which AVPlayer can
+        // pick for playback and show as black. Rivulet scrubs by seeking, so it is not needed.
+        if lines.contains(where: { $0.hasPrefix("#EXT-X-STREAM-INF:") && ($0.contains("VIDEO-RANGE=PQ") || $0.contains("VIDEO-RANGE=HLG")) }) {
+            lines.removeAll { $0.hasPrefix("#EXT-X-I-FRAME-STREAM-INF:") }
+        }
+
         // 2. Rewrite relative URLs to absolute HTTP so AVPlayer fetches them
         //    directly from Plex (bypasses our resource loader for everything after master).
         //    Append auth token since AVPlayer won't have our custom headers for these.

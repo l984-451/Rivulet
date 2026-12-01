@@ -41,6 +41,7 @@ final class PlexSession: ObservableObject {
     /// The registry is being rebuilt by `authChanged()`, which refreshes itself.
     private var repopulating = false
     private var secondaryIDs: [String] = []
+    private var secondaryServers: [String] = []
 
     init() {
         // The auth manager owns identity and hands content off to the host's
@@ -50,6 +51,8 @@ final class PlexSession: ObservableObject {
             await self?.authChanged()
         }
         PlexAuthManager.onSignedOut = { [weak self] in
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
             PlexExtraServers.shared.clear()
             self?.clearContent()
             // The registry drops the Plex servers, and Home shows whatever else is signed in.
@@ -61,16 +64,30 @@ final class PlexSession: ObservableObject {
             Task { await PlexExtraServers.shared.refresh(plexToken: token) }
         }
         // Jellyfin and Emby sign in and out through the registry; follow it.
-        secondaryIDs = MediaProviderRegistry.shared.secondaryProviders.map(\.id)
+        secondaryIDs = MediaProviderRegistry.shared.secondaryProviders.map(\.sessionKey)
+        secondaryServers = MediaProviderRegistry.shared.secondaryProviders.map(\.id)
         MediaProviderRegistry.shared.onSecondaryProvidersChanged = { [weak self] providers in
             // The servers' Live TV follows every sign-in, sign-out and profile change (shared with tvOS).
             OtherServerKind.configureLiveTV(secondary: providers, restricted: PlexUserProfileManager.shared.isRestrictedProfile)
             guard let self else { return }
-            let ids = providers.map(\.id)
-            defer { secondaryIDs = ids }
+            let ids = providers.map(\.sessionKey)
+            let servers = providers.map(\.id)
+            defer { secondaryIDs = ids; secondaryServers = servers }
             guard !repopulating, ids != secondaryIDs else { return }
+            // The same servers under another user: open pages belong to the last one, as after a profile change.
+            if servers == secondaryServers { contentSessionChanged() }
             Task { await self.refresh() }
         }
+        // Music's registry follows the same accounts; the queue reads it.
+        MusicProviderRegistry.shared.populateFromCurrentAuth()
+        MusicQueue.shared.configure(registry: MusicProviderRegistry.shared)
+        // The queue reports progress and streams with whichever user is current.
+        let stopMusicForUserSwitch = {
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
+        }
+        JellyfinSession.onWillSwitchUser = stopMusicForUserSwitch
+        EmbySession.onWillSwitchUser = stopMusicForUserSwitch
         // The registry was filled before this ran, so the first pass is ours.
         OtherServerKind.configureLiveTV(restricted: PlexUserProfileManager.shared.isRestrictedProfile)
         // Progress logged while the server was unreachable goes out once it answers.
@@ -169,6 +186,7 @@ final class PlexSession: ObservableObject {
     func authChanged() async {
         repopulating = true
         MediaProviderRegistry.shared.populateFromCurrentAuth()
+        MusicProviderRegistry.shared.populateFromCurrentAuth()
         repopulating = false
         await refresh()
     }

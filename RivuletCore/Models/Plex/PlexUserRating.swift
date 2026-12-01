@@ -17,6 +17,11 @@ enum PlexUserRating {
     /// Stars above this count as a favorite.
     static let favoriteStarThreshold: Double = 3
 
+    /// The library filter for favorites. ">>" is Plex's "greater than", so the cut is `isFavorite`'s.
+    static var favoriteQueryItem: URLQueryItem {
+        URLQueryItem(name: "userRating>>", value: "\(Int(favoriteStarThreshold * starScale))")
+    }
+
     /// The rating in stars (0-5), or nil when unrated.
     static func stars(_ userRating: Double?) -> Double? {
         guard let userRating, userRating > 0 else { return nil }

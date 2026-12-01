@@ -335,9 +335,15 @@ final class BelowFoldSectionHeader: UICollectionReusableView {
         didSet { titleLabel.transform = CGAffineTransform(translationX: 0, y: -lift) }
     }
 
+    /// The title's opacity. Not the view's own: UIKit rewrites that from layout attributes on every relayout.
+    var titleAlpha: CGFloat = 1 {
+        didSet { titleLabel.alpha = titleAlpha }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         lift = 0
+        titleAlpha = 1
     }
 }
 

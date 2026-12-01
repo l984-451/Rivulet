@@ -46,13 +46,13 @@ struct TMDBImageEntry: Decodable, Sendable {
 }
 
 extension TMDBImagesResponse {
-    /// Best logo's relative path according to:
-    /// 1. Prefer `iso_639_1 == "en"`
-    /// 2. Else `iso_639_1 == nil` (language-agnostic mark)
-    /// 3. Else any remaining
-    /// 4. Within a tier: highest `voteAverage`
+    /// Best logo in English; see `bestLogoPath(preferring:)`.
+    var bestLogoPath: String? { bestLogoPath(preferring: "en") }
+
+    /// Best logo's relative path: one in `language` (ISO 639-1), else English, else
+    /// language-agnostic (`iso_639_1` nil), else any, the highest `voteAverage` within a tier.
     /// Entries with a missing/empty `file_path` are skipped.
-    var bestLogoPath: String? {
+    func bestLogoPath(preferring language: String) -> String? {
         let candidates = logos.filter { ($0.filePath?.isEmpty == false) }
         guard !candidates.isEmpty else { return nil }
 
@@ -60,8 +60,9 @@ extension TMDBImagesResponse {
             entries.max(by: { ($0.voteAverage ?? 0) < ($1.voteAverage ?? 0) })
         }
 
-        let english = candidates.filter { $0.iso6391 == "en" }
-        if let pick = bestByVote(english) { return pick.filePath }
+        for tier in [language, "en"] {
+            if let pick = bestByVote(candidates.filter { $0.iso6391 == tier }) { return pick.filePath }
+        }
 
         let agnostic = candidates.filter { $0.iso6391 == nil }
         if let pick = bestByVote(agnostic) { return pick.filePath }

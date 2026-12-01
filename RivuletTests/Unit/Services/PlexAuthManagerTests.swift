@@ -405,6 +405,32 @@ final class PlexAuthManagerTests: XCTestCase {
         XCTAssertFalse(PlexCertificateDelegate.isIPLiteral("999.1.1.1"))
     }
 
+    private func redirect(from source: String, to target: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: target)!)
+        request.setValue("secret", forHTTPHeaderField: "X-Plex-Token")
+        request.setValue("id", forHTTPHeaderField: "X-Plex-Client-Identifier")
+        return PlexCertificateDelegate.redirected(request, from: URL(string: source))
+    }
+
+    func testRedirect_toAnotherHost_dropsTheToken() {
+        let moved = redirect(from: "https://1-2-3-4.abc.plex.direct:32400/a", to: "https://evil.example/b?X-Plex-Token=secret&x=1")
+        XCTAssertNil(moved.value(forHTTPHeaderField: "X-Plex-Token"))
+        XCTAssertEqual(moved.url?.absoluteString, "https://evil.example/b?x=1")
+        XCTAssertEqual(moved.value(forHTTPHeaderField: "X-Plex-Client-Identifier"), "id")
+    }
+
+    func testRedirect_httpsToHTTP_dropsTheToken() {
+        let moved = redirect(from: "https://plex.test:32400/a", to: "http://plex.test:32400/b?X-Plex-Token=secret")
+        XCTAssertNil(moved.value(forHTTPHeaderField: "X-Plex-Token"))
+        XCTAssertNil(moved.url?.query)
+    }
+
+    func testRedirect_withinTheHost_keepsTheToken() {
+        let moved = redirect(from: "http://192.168.1.2:32400/a", to: "http://192.168.1.2:32400/b?X-Plex-Token=secret")
+        XCTAssertEqual(moved.value(forHTTPHeaderField: "X-Plex-Token"), "secret")
+        XCTAssertEqual(moved.url?.query, "X-Plex-Token=secret")
+    }
+
     func testMachineIdentifier_fromIdentityJSONAndXML() {
         let json = Data(#"{"MediaContainer":{"size":0,"claimed":true,"machineIdentifier":"48eb","version":"1.43.4"}}"#.utf8)
         XCTAssertEqual(PlexAuthManager.machineIdentifier(fromIdentity: json), "48eb")

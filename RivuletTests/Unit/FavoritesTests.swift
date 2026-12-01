@@ -112,4 +112,50 @@ final class FavoritesTests: XCTestCase {
         XCTAssertTrue(FavoritesFeed.isAvailable([plex]))
         XCTAssertFalse(FavoritesFeed.isAvailable([none]))
     }
+
+    // MARK: - Favorite albums
+
+    private final class AlbumNetwork: PlexNetworkManager, @unchecked Sendable {
+        var asked: [(section: String, type: Int?, filters: [URLQueryItem])] = []
+        override func getLibraryItemsWithTotal(
+            serverURL: String, authToken: String, sectionId: String, start: Int, size: Int, sort: String?,
+            type: Int?, includeGuids: Bool, followCollectionMode: Bool, filters: [URLQueryItem]
+        ) async throws -> (items: [PlexMetadata], totalSize: Int?) {
+            asked.append((sectionId, type, filters))
+            return ([], 0)
+        }
+    }
+
+    /// A Plex music library's favorites are its albums (type 9) rated above three stars, as video favorites are.
+    func test_plex_musicFavoritesAreAlbumsRatedAboveThreeStars() async throws {
+        let network = AlbumNetwork()
+        let plex = PlexProvider(machineIdentifier: "t", displayName: "T", serverURL: "http://plex.test",
+                                authToken: "t", networkManager: network)
+        _ = try await plex.favorites(in: MediaLibrary(id: "5", providerID: "plex:t", title: "Music", kind: .music), limit: 10)
+        _ = try await plex.favorites(in: MediaLibrary(id: "1", providerID: "plex:t", title: "Films", kind: .movies), limit: 10)
+        XCTAssertEqual(network.asked.map(\.type), [9, nil])
+        for call in network.asked {
+            XCTAssertEqual(call.filters, [URLQueryItem(name: "userRating>>", value: "6")])
+        }
+        XCTAssertFalse(PlexUserRating.isFavorite(6), "the cut the filter makes: seven (3.5 stars) is the first favorite")
+        XCTAssertTrue(PlexUserRating.isFavorite(7))
+    }
+
+    func test_load_takesAlbumsOnlyWhenAsked() async {
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        jf.favoritesSupported = true
+        jf.libraryList = [MediaLibrary(id: "m", providerID: "jellyfin:s", title: "Films", kind: .movies),
+                          MediaLibrary(id: "mu", providerID: "jellyfin:s", title: "Music", kind: .music)]
+        jf.favoritesByLibrary = ["m": [item("1", "Heat", provider: "jellyfin:s")],
+                                 "mu": [item("2", "21", kind: .unknown, provider: "jellyfin:s")]]
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        plex.favoritesSupported = true
+        plex.libraryList = [MediaLibrary(id: "mu", providerID: "plex:a", title: "Music", kind: .music)]
+        plex.favoritesByLibrary = ["mu": [item("3", "Abbey Road", kind: .unknown, provider: "plex:a")]]
+
+        let videoOnly = await FavoritesFeed.load(from: [jf, plex])
+        XCTAssertEqual(videoOnly.map(\.title), ["Heat"])
+        let withAlbums = await FavoritesFeed.load(from: [jf, plex], kinds: PersonalRows.favoriteKinds)
+        XCTAssertEqual(withAlbums.map(\.title), ["21", "Abbey Road", "Heat"], "every server's, Plex included")
+    }
 }

@@ -3,8 +3,7 @@ name: Claude Code Review
 # Uses `pull_request` rather than `pull_request_target` because Anthropic's
 # OIDC token-exchange endpoint currently rejects `pull_request_target` events
 # (anthropics/claude-code-action#713). Trade-off: fork PRs won't get
-# auto-reviewed — they can still be reviewed on demand by commenting `@claude`,
-# which is handled by claude.yml via `issue_comment`.
+# auto-reviewed.
 on:
   pull_request:
     types: [opened, synchronize, ready_for_review, reopened]
@@ -13,9 +12,6 @@ jobs:
   claude-review:
     # Auto-review is restricted to in-repo branches because `pull_request`
     # events from forks don't get an OIDC token, which the action requires.
-    # Fork PRs can still be reviewed on demand by commenting `@claude`
-    # (handled by claude.yml via `issue_comment`, which runs in the base-repo
-    # context and has OIDC available).
     if: |
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'l984-451'
@@ -35,7 +31,7 @@ jobs:
 
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@c84e279f859e2591391e95bd309286eb111c345f # v1
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'

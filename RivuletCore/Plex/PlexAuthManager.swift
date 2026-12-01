@@ -1242,7 +1242,7 @@ extension PlexAuthManager {
 // MARK: - Certificate Delegate for Connection Testing
 
 /// URLSession delegate applying the Plex server certificate rule.
-nonisolated final class PlexCertificateDelegate: NSObject, URLSessionDelegate {
+nonisolated final class PlexCertificateDelegate: NSObject, URLSessionTaskDelegate {
     /// For Plex server requests made outside `PlexNetworkManager`.
     static let session = URLSession(
         configuration: .default, delegate: PlexCertificateDelegate(), delegateQueue: nil)
@@ -1333,6 +1333,30 @@ nonisolated final class PlexCertificateDelegate: NSObject, URLSessionDelegate {
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         Self.answer(challenge, completionHandler: completionHandler)
+    }
+
+    /// A redirect keeps the Plex token only on the same host, and never from HTTPS to HTTP.
+    static func redirected(_ request: URLRequest, from source: URL?) -> URLRequest {
+        guard let target = request.url else { return request }
+        let sameHost = source?.host?.lowercased() == target.host?.lowercased()
+        let downgrade = source?.scheme == "https" && target.scheme != "https"
+        guard !sameHost || downgrade else { return request }
+        var request = request
+        request.setValue(nil, forHTTPHeaderField: "X-Plex-Token")
+        if var parts = URLComponents(url: target, resolvingAgainstBaseURL: false),
+           parts.queryItems?.contains(where: { $0.name == "X-Plex-Token" }) == true {
+            parts.queryItems?.removeAll { $0.name == "X-Plex-Token" }
+            if parts.queryItems?.isEmpty == true { parts.queryItems = nil }
+            request.url = parts.url
+        }
+        return request
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(Self.redirected(request, from: response.url))
     }
 
     /// One disposition for every Plex session delegate.

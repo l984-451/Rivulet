@@ -309,9 +309,10 @@ enum DiagnosticsReport {
         return result
     }
 
-    /// This process's log since launch, newest last, in four capped groups so one chatty source
+    /// This process's log since launch, newest last, in capped groups so one chatty source
     /// cannot push out the rest: Rivulet's own lines (the launch kept too), its network lines,
-    /// AetherEngine, and errors from everything else. `print` never reaches OSLog; see `DiagLog`.
+    /// AetherEngine, the engine's per-segment lines, and errors from everything else.
+    /// `print` never reaches OSLog; see `DiagLog`.
     nonisolated static func recentLogLines() -> [String: Any] {
         guard let store = try? OSLogStore(scope: .currentProcessIdentifier),
               let entries = try? store.getEntries()
@@ -321,6 +322,8 @@ enum DiagnosticsReport {
         var app = LogBucket(head: 150, tail: 1350)
         var http = LogBucket(head: 0, tail: 400)
         var engine = LogBucket(head: 50, tail: 600)
+        // A pump racing a whole file writes thousands of these in a minute (#676).
+        var segments = LogBucket(head: 0, tail: 150)
         var system = LogBucket(head: 0, tail: 200)
         for case let entry as OSLogEntryLog in entries where entry.level.rawValue >= OSLogEntryLog.Level.notice.rawValue {
             let subsystem = entry.subsystem
@@ -329,12 +332,19 @@ enum DiagnosticsReport {
             if subsystem.hasPrefix("com.rivulet") || subsystem.hasPrefix("com.bain") {
                 entry.category == DiagLog.Category.http.rawValue ? http.add(line) : app.add(line)
             } else if subsystem.hasPrefix("de.superuser404") {
-                engine.add(line)
+                isPerSegment(entry.composedMessage) ? segments.add(line) : engine.add(line)
             } else if isError {
                 system.add("\(line) {\(subsystem)}")
             }
         }
-        return ["app": app.lines, "http": http.lines, "engine": engine.lines, "system_errors": system.lines]
+        return ["app": app.lines, "http": http.lines, "engine": engine.lines,
+                "engine_segments": segments.lines, "system_errors": system.lines]
+    }
+
+    /// Engine lines written once per segment or connection.
+    nonisolated static func isPerSegment(_ message: String) -> Bool {
+        ["] #65 ledger seg-", "[AVIOReader] pump conn start", "[AVIOReader] pump window high water",
+         "[HLSLocalServer] GET /"].contains { message.contains($0) }
     }
 }
 

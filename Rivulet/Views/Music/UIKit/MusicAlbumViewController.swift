@@ -139,7 +139,7 @@ final class MusicAlbumViewController: UIViewController, UICollectionViewDelegate
         applySnapshot()
         loadTracks()
         menuTask = Task { [weak self] in
-            await MusicMenus.loadPlaylists()
+            await MusicActions.loadPlaylists()
             self?.refreshMenu()
         }
     }
@@ -156,7 +156,7 @@ final class MusicAlbumViewController: UIViewController, UICollectionViewDelegate
         guard isBeingDismissed else { return }
         loadTask?.cancel()
         menuTask?.cancel()
-        MusicMenus.cancelPendingPlay()
+        MusicActions.cancelPendingPlay()
     }
 
     override var preferredFocusEnvironments: [UIFocusEnvironment] { [collectionView] }
@@ -379,15 +379,11 @@ final class MusicAlbumViewController: UIViewController, UICollectionViewDelegate
     /// Play, Shuffle and a row tap. A playlist still paging in plays from the server's
     /// list, not from the pages scrolled into view.
     private func play(shuffled: Bool = false, startingAt index: Int = 0) {
-        guard case .playlist(let playlist) = source, nextPage != nil else {
-            let loaded = tracks
-            return MusicMenus.play({ loaded }, shuffled: shuffled, startingAt: index)
+        guard case .playlist(let playlist) = source else {
+            return MusicActions.play(tracks: tracks, shuffled: shuffled, startingAt: index)
         }
-        // Longer than a queue holds: Shuffle draws a random window, a row tap one that starts at the row.
-        let count = playlistTotal ?? playlist.trackCount
-        let offset = shuffled ? MusicMenus.shuffleOffset(count: count) : (count > MusicMenus.playlistCap ? index : 0)
-        MusicMenus.play({ try await MusicMenus.playlistTracks(playlist, from: offset) },
-                        shuffled: shuffled, startingAt: index - offset)
+        MusicActions.play(playlist: playlist, loaded: tracks, total: playlistTotal, hasMorePages: nextPage != nil,
+                          shuffled: shuffled, startingAt: index)
     }
 
     private func summary(of playlist: MusicPlaylist) -> String {

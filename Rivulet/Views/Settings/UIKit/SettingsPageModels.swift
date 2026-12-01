@@ -16,29 +16,6 @@ import Foundation
 import StoreKit
 import UIKit
 
-/// Small UserDefaults helpers that honor the SwiftUI `@AppStorage` default
-/// for a key (which is NOT written to UserDefaults until first change).
-enum SettingsStore {
-    static func bool(_ key: String, default def: Bool) -> Bool {
-        UserDefaults.standard.object(forKey: key) == nil ? def : UserDefaults.standard.bool(forKey: key)
-    }
-    static func setBool(_ key: String, _ value: Bool) {
-        UserDefaults.standard.set(value, forKey: key)
-    }
-    static func string(_ key: String, default def: String) -> String {
-        UserDefaults.standard.string(forKey: key) ?? def
-    }
-    static func setString(_ key: String, _ value: String) {
-        UserDefaults.standard.set(value, forKey: key)
-    }
-    static func int(_ key: String, default def: Int) -> Int {
-        UserDefaults.standard.object(forKey: key) == nil ? def : UserDefaults.standard.integer(forKey: key)
-    }
-    static func setInt(_ key: String, _ value: Int) {
-        UserDefaults.standard.set(value, forKey: key)
-    }
-}
-
 /// One settings row. `id` is the `focusedSettingId` used to drive the left
 /// description panel (keys match `SettingsDescriptorStore`).
 @MainActor
@@ -225,6 +202,10 @@ enum SettingsContent {
         case .plexServerDetail: return plexServerDetail
         case .jellyfin:    return jellyfin
         case .emby:        return emby
+        case .embyAddUser: return embyAddUser
+        case .embyRemoveUser: return embyRemoveUser
+        case .jellyfinAddUser: return jellyfinAddUser
+        case .jellyfinRemoveUser: return jellyfinRemoveUser
         case .libraries:   return libraries
         case .homeRows:    return homeRows
         case .cache:       return cache
@@ -249,6 +230,7 @@ enum SettingsContent {
         case .skipIntervalPicker:     return skipIntervalPicker
         case .skipBackIntervalPicker: return skipBackIntervalPicker
         case .heightSpeakersPicker:   return heightSpeakersPicker
+        case .dolbyVisionPicker:      return dolbyVisionPicker
         case .subtitleModePicker:     return subtitleModePicker
         case .autoplayLimitPicker:    return autoplayLimitPicker
         case .homeQualityPicker:      return qualityPicker(home: true)
@@ -401,6 +383,14 @@ enum SettingsContent {
             SettingsRowItem(id: "alim_\(opt.rawValue)", verbatim: opt.description, kind: .option(
                 isSelected: { AutoplayLimit.current == opt },
                 select: { SettingsStore.setInt(AutoplayLimit.storageKey, opt.rawValue) }))
+        }
+    }
+
+    private static var dolbyVisionPicker: [SettingsRowItem] {
+        DolbyVisionProfile7Mode.choices(dualLayerBuilt: AetherPlayer.buildsFEL).map { mode in
+            SettingsRowItem(id: "dv7_\(mode.rawValue)", verbatim: mode.title, kind: .option(
+                isSelected: { DolbyVisionProfile7Mode.current() == mode },
+                select: { SettingsStore.setString(DolbyVisionProfile7Mode.key, mode.rawValue) }))
         }
     }
 
@@ -632,6 +622,7 @@ enum SettingsContent {
             SettingsRowItem(id: "cinemaTrailers", title: "Trailers Before Movies",
                             kind: .navigationValue(.cinemaTrailersPicker, value: { cinemaTrailersTitle(CinemaExtras.count) })),
             .header("Home Theater"),
+        ] + dolbyVisionRows + [
             toggle("upscaleLowResolution", "Upscale SD and 720p", key: AetherPlayer.upscaleKey, default: false),
             toggle("stereoWithSubwoofer", "Stereo with Subwoofer", key: StereoWithSubwoofer.key, default: false),
         ] + selfBuiltHomeTheaterRows + [
@@ -643,12 +634,16 @@ enum SettingsContent {
         ]
     }
 
+    /// Only where the TV takes Dolby Vision (#811).
+    private static var dolbyVisionRows: [SettingsRowItem] {
+        guard AetherPlayer.displaySupportsDolbyVision else { return [] }
+        return [SettingsRowItem(id: "dolbyVision", title: "Dolby Vision",
+                                kind: .navigationValue(.dolbyVisionPicker, value: { DolbyVisionProfile7Mode.current().title }))]
+    }
+
     /// Rows for the self-built options (#609, Scripts/enthusiast-build.py); none in the App Store build.
     private static var selfBuiltHomeTheaterRows: [SettingsRowItem] {
         var rows: [SettingsRowItem] = []
-        if AetherPlayer.buildsFEL {
-            rows.append(toggle("dolbyVisionFEL", "Dolby Vision FEL", key: AetherPlayer.dolbyVisionFELKey, default: true))
-        }
         if AetherPlayer.buildsHeightAudio {
             rows.append(SettingsRowItem(id: "heightSpeakers", title: "Height Speakers",
                                         kind: .navigationValue(.heightSpeakersPicker, value: { heightSpeakers.isEmpty ? String(localized: "Off") : heightSpeakers })))
@@ -1197,7 +1192,8 @@ enum SettingsContent {
         // loading, or nothing in it) sits at the end of the on rows, unmovable.
         // Favorites are offered only where a server has them.
         for kind in PersonalRows.favoriteKinds
-        where PersonalHomeRows.offersFavorites && !listedFavorites.contains(kind) {
+        where PersonalHomeRows.offersFavorites && !listedFavorites.contains(kind)
+            && (kind != .music || PersonalHomeRows.offersAlbumFavorites) {
             add(favoritesRow(kind, onReorder: nil), isOn: PersonalRows.showsFavorites(kind))
         }
         if LiveTVDataStore.shared.offersHomeFavorites && !listedChannels {
@@ -1260,8 +1256,9 @@ enum SettingsContent {
     }
 
     private static func favoritesRow(_ kind: MediaLibrary.LibraryKind, onReorder: ((Bool) -> Void)?) -> SettingsRowItem {
-        SettingsRowItem(id: kind == .shows ? "homeFavoriteShows" : "homeFavoriteMovies",
-                        title: kind == .shows ? "Favorite TV Shows" : "Favorite Movies", kind: .toggle(
+        SettingsRowItem(id: kind == .shows ? "homeFavoriteShows" : kind == .music ? "homeFavoriteAlbums" : "homeFavoriteMovies",
+                        title: kind == .shows ? "Favorite TV Shows" : kind == .music ? "Favorite Albums" : "Favorite Movies",
+                        kind: .toggle(
             get: { PersonalRows.showsFavorites(kind) },
             set: { shown in
                 if shown { HomeRowOrder.placeLast(PersonalRows.favoritesIdentifier(kind), among: shownHomeRowKeys()) }
@@ -1492,6 +1489,7 @@ enum SettingsContent {
                         await ImageCacheManager.shared.clearAll()
                         ContinueWatchingCardCompositor.clearDisk()
                         ArtworkTitleCheck.clearDisk()
+                        LetterboxReadingStore.shared.clear()
                         await CacheManager.shared.clearAllCache()
                         await reloadFromServer()
                         measureStorage { (vc as? SettingsPageViewController)?.reloadRows() }
@@ -1556,6 +1554,24 @@ enum SettingsContent {
 
     /// Set while Refresh Channels runs, so the row says so and ignores a second press.
     private static var refreshingSourceID: String?
+    /// Refresh Guide while it runs, by "<row>|<source>".
+    private static var runningRefreshes: Set<String> = []
+
+    /// A refresh row: says it is running, ignores a second press, and reloads the page after.
+    private static func refreshRow(id: String, title: String, running: String, sourceID: String,
+                                   work: @escaping @MainActor () async -> Void) -> SettingsRowItem {
+        let key = "\(id)|\(sourceID)"
+        return SettingsRowItem(id: id, verbatim: runningRefreshes.contains(key) ? running : title,
+                               kind: .action(destructive: false, handler: { vc in
+            guard runningRefreshes.insert(key).inserted else { return }
+            (vc as? SettingsPageViewController)?.reloadRows()
+            Task { @MainActor in
+                await work()
+                runningRefreshes.remove(key)
+                (vc as? SettingsPageViewController)?.reloadRows()
+            }
+        }))
+    }
 
     private static var liveTVSourceDetail: [SettingsRowItem] {
         guard let pending = pendingSourceDetail else { return [] }
@@ -1590,6 +1606,11 @@ enum SettingsContent {
             rows.append(SettingsRowItem(id: "src_lastSync", title: "Last Synced",
                                         kind: .info(value: { lastSync.formatted(date: .abbreviated, time: .shortened) })))
         }
+        rows.append(refreshRow(id: "refreshGuide", title: String(localized: "Refresh Guide"),
+                               running: String(localized: "Refreshing Guide…"),
+                               sourceID: source.id) {
+            await LiveTVDataStore.shared.refreshGuide(sourceID: source.id)
+        })
         let refreshing = refreshingSourceID == source.id
         rows.append(SettingsRowItem(id: "refreshChannels", title: refreshing ? "Refreshing Channels…" : "Refresh Channels",
                                     kind: .action(destructive: false, handler: { vc in

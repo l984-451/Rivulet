@@ -75,6 +75,25 @@ final class HLSManifestEnricherTests: XCTestCase {
         XCTAssertFalse(patched.contains("/video/transcode/"), "the ':' segment was dropped")
     }
 
+    // MARK: - HDR I-frame variant
+
+    private let hdrMaster = """
+    #EXTM3U
+    #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=20505000,RESOLUTION=3840x2160,FRAME-RATE=24.000000,VIDEO-RANGE=PQ,CODECS="hvc1.2.4.L153.b0,ec-3"
+    session/s/base/index.m3u8
+    #EXT-X-I-FRAME-STREAM-INF:RESOLUTION=320x180,BANDWIDTH=1000000,URI="session/s/keyframes/index.m3u8"
+    """
+
+    func test_hdrMasterDropsTheIFrameVariant() {
+        let patched = makeEnricher().patchMasterPlaylist(hdrMaster)
+        XCTAssertFalse(patched.contains("EXT-X-I-FRAME-STREAM-INF"), "an I-frame variant with no VIDEO-RANGE can be picked and plays black")
+        XCTAssertTrue(patched.contains("session/s/base/index.m3u8"))
+    }
+
+    func test_sdrMasterKeepsTheIFrameVariant() {
+        XCTAssertTrue(makeEnricher().patchMasterPlaylist(realMaster).contains("EXT-X-I-FRAME-STREAM-INF"))
+    }
+
     // MARK: - Absolute lines and missing token
 
     func test_alreadyAbsoluteLinesAreLeftAlone() {

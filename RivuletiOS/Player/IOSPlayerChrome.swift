@@ -59,6 +59,8 @@ struct IOSPlayerChromeActions {
     var searchSubtitles: (() -> Void)?
     /// Steps the audio delay by `AudioSync.stepMs` units; nil hides it.
     var stepAudioDelay: ((Int) -> Void)?
+    /// Opens the Details sheet; nil hides the button.
+    var details: (() -> Void)?
     var pictureInPicture: () -> Void = {}
     var toggleMute: () -> Void = {}
     var setFillsScreen: (Bool) -> Void = { _ in }
@@ -297,6 +299,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                         .contentShape(.hoverEffect, .circle)
                         .hoverEffect()
                         .accessibilityLabel("AirPlay")
+                    if let details = actions.details {
+                        glassButton("Details", systemImage: "info.circle", action: details)
+                    }
                     glassButton(
                         isMuted ? "Unmute" : "Mute",
                         systemImage: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",

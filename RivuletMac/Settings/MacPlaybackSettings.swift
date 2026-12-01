@@ -22,11 +22,13 @@ struct MacPlaybackSettingsView: View {
     /// The key the player reads (AetherPlayer.upscaleKey).
     @AppStorage("upscaleLowResolution") private var upscales = false
     @AppStorage(StereoWithSubwoofer.key) private var stereoWithSubwoofer = false
+    @AppStorage(DolbyVisionProfile7Mode.key) private var dolbyVisionMode = DolbyVisionProfile7Mode.foldCurves
     /// Bumped on every track-intent write: `TrackIntentStore` is not observable.
     @State private var trackRevision = 0
     @AppStorage(AutoplayCountdown.storageKey) private var autoplayCountdown = AutoplayCountdown.fiveSeconds.rawValue
     @AppStorage(AutoplayLimit.storageKey) private var autoplayLimit = AutoplayLimit.off.rawValue
     @AppStorage(CinemaExtras.countKey) private var cinemaTrailers = 0
+    @AppStorage(MusicAudioProcessor.loudnessLevelingKey) private var loudnessLeveling = false
 
     var body: some View {
         Form {
@@ -102,6 +104,16 @@ struct MacPlaybackSettingsView: View {
                 Text("Sharpens video smaller than your screen with Apple's machine learning upscaler. Uses more power, and stops on its own if the Mac can't keep up. HDR and Dolby Vision play as before.")
             }
 
+            if AetherPlayer.displaySupportsDolbyVision {
+                Section {
+                    Picker("Dolby Vision", selection: $dolbyVisionMode) {
+                        ForEach(DolbyVisionProfile7Mode.choices(dualLayerBuilt: false), id: \.self) { Text($0.title).tag($0) }
+                    }
+                } footer: {
+                    Text("FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10.")
+                }
+            }
+
             Section {
                 Toggle("Stereo with Subwoofer", isOn: $stereoWithSubwoofer)
             } footer: {
@@ -109,9 +121,17 @@ struct MacPlaybackSettingsView: View {
             }
 
             Section {
+                Toggle("Loudness Leveling", isOn: $loudnessLeveling)
+            } header: {
+                Text("Music")
+            } footer: {
+                Text("Plays every track at the same loudness, using the levels your Plex or Jellyfin server measured. Jellyfin measures them once its music library's LUFS scan is on. Emby measures none.")
+            }
+
+            Section {
                 Toggle("Community Markers", isOn: $useIntroDB)
             } footer: {
-                Text("Fills in intro and credits markers that Plex is missing, from introdb.app. Only the show’s IMDb ID and episode number are sent.")
+                Text("Fills in intro and credits markers that Plex is missing, from introdb.app and TheIntroDB. Only the show’s IMDb ID and episode number are sent.")
             }
         }
         .formStyle(.grouped)

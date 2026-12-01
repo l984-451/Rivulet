@@ -28,11 +28,14 @@ nonisolated enum ArtworkTitleCheck {
         guard let caches = files.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let directory = caches.appendingPathComponent("ArtworkTitleCheck", isDirectory: true)
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
-        let cutoff = Date(timeIntervalSinceNow: -30 * 24 * 60 * 60)
-        let listed = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
-        for file in listed ?? [] {
-            let checked = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            if (checked ?? .distantPast) < cutoff { try? files.removeItem(at: file) }
+        // First use is often a card's body on the main thread: prune on the queue.
+        queue.async {
+            let cutoff = Date(timeIntervalSinceNow: -30 * 24 * 60 * 60)
+            let listed = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
+            for file in listed ?? [] {
+                let checked = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if (checked ?? .distantPast) < cutoff { try? FileManager.default.removeItem(at: file) }
+            }
         }
         return directory
     }()
@@ -72,12 +75,15 @@ nonisolated enum ArtworkTitleCheck {
                        load: () async -> (still: CGImage, logo: CGImage?)?) async -> Bool {
         if let known = known(key) { return known }
         guard let images = await load() else { return false }
-        let shows = await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: stillShowsTitle(images.still, logo: images.logo, title: title)) }
+        // Runs on the caller's actor (often main), so the disk write goes on the queue too.
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let shows = stillShowsTitle(images.still, logo: images.logo, title: title)
+                answers.setObject(NSNumber(value: shows), forKey: key as NSString)
+                if let url = file(key) { try? Data([shows ? 1 : 0]).write(to: url, options: .atomic) }
+                continuation.resume(returning: shows)
+            }
         }
-        answers.setObject(NSNumber(value: shows), forKey: key as NSString)
-        if let url = file(key) { try? Data([shows ? 1 : 0]).write(to: url, options: .atomic) }
-        return shows
     }
 
     private static func bitmap(width: Int, height: Int, alpha: CGImageAlphaInfo = .noneSkipLast) -> CGContext? {

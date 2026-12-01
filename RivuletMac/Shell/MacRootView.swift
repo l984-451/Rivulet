@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-/// The window: a sidebar of Home, Search, Live TV, Favorites, then each server's libraries and
+/// The window: a sidebar of Home, Discover, Search, Live TV, Favorites, then each server's libraries and
 /// playlists, over a detail column with one NavigationStack per sidebar row.
 struct MacRootView: View {
     /// The launch splash has left; What's New waits for it.
@@ -28,6 +28,10 @@ struct MacRootView: View {
     @State private var showingWhatsNew = false
     @State private var whatsNewVersions: [String] = []
     @State private var choosingProfile = false
+    /// Every signed-in server's music libraries; the sidebar's Music section is empty without one.
+    @ObservedObject private var musicStore = MusicLibraries.shared
+    /// Music libraries whose disclosure group the user closed; the rest are open.
+    @State private var collapsedMusic: Set<MediaLibrary> = []
     @State private var backgroundedAt: Date?
     @AppStorage("lastSeenBuild") private var lastSeenBuild = ""
     @AppStorage(MacSettingsKeys.showPlaylists) private var showPlaylists = true
@@ -40,6 +44,7 @@ struct MacRootView: View {
         } detail: {
             detailStack
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { MacMusicBarHost() }
         .environment(\.macOpen) { push($0) }
         .environment(\.macSelect) { selection = $0 }
         .environment(\.macOpenAccount) { showingAccount = true }
@@ -55,7 +60,14 @@ struct MacRootView: View {
         .sheet(isPresented: $showingAccount) { MacAccountView(showsDone: true) }
         .sheet(isPresented: $showingWhatsNew) { MacWhatsNewView(versions: whatsNewVersions, showsContinue: true) }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
+        // Large loads (a large channel list or guide); before the playback host, so the player covers it.
+        .overlay(alignment: .top) { LoadingPill() }
         .macPlaybackHost(playback)
+        .task(id: musicKey) { await loadMusicLibraries() }
+        .onChange(of: musicLibraries) { _, libraries in
+            restoreRow()
+            if case .music(let library, _) = selection, !libraries.contains(library) { selection = .home }
+        }
         // Content is withheld until a profile is entered, and nothing of the locked profile's keeps playing.
         .onChange(of: profiles.needsProfileSelection, initial: true) { _, needed in
             if needed { playback.close() }
@@ -119,6 +131,13 @@ struct MacRootView: View {
             for key in Array(forwardPaths.keys) { forwardPaths[key] = forwardPaths[key]?.filter { !removed.contains($0.providerID) } }
             if let id = selection?.providerID, removed.contains(id) { selection = .home }
         }
+        // Signing out of Plex takes the Discover row and its pages away: Home takes its place.
+        .onChange(of: plex.showsDiscover) { _, shows in
+            guard !shows else { return }
+            paths[.discover] = nil
+            forwardPaths[.discover] = nil
+            if selection == .discover { selection = .home }
+        }
         .onChange(of: showFavorites) { _, shown in
             if !shown, selection == .favorites { selection = .home }
         }
@@ -155,6 +174,9 @@ struct MacRootView: View {
         List(selection: $selection) {
             Section {
                 Label("Home", systemImage: "house").tag(MacSidebarItem.home)
+                if plex.showsDiscover {
+                    Label("Discover", systemImage: "sparkles").tag(MacSidebarItem.discover)
+                }
                 Label("Search", systemImage: "magnifyingglass").tag(MacSidebarItem.search)
                 Label("Live TV", systemImage: "play.tv").tag(MacSidebarItem.liveTV)
                 if showFavorites, browse.offersFavorites {
@@ -172,11 +194,38 @@ struct MacRootView: View {
                     }
                 }
             }
+            if !musicLibraries.isEmpty { musicSection }
             ForEach(browse.failedServers) { failure in
                 Section { MacServerFailureBanner(failure: failure).listRowInsets(EdgeInsets()) }
             }
         }
         .listStyle(.sidebar)
+    }
+
+    /// One library's categories sit straight under "Music"; several get a disclosure group each, named for the server.
+    private var musicSection: some View {
+        Section("Music") {
+            if musicLibraries.count == 1, let library = musicLibraries.first {
+                musicRows(library)
+            } else {
+                ForEach(musicLibraries, id: \.self) { library in
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { !collapsedMusic.contains(library) },
+                        set: { if $0 { collapsedMusic.remove(library) } else { collapsedMusic.insert(library) } }
+                    )) {
+                        musicRows(library)
+                    } label: {
+                        Text(browse.labels.badge(providerID: library.providerID) ?? library.title)
+                    }
+                }
+            }
+        }
+    }
+
+    private func musicRows(_ library: MediaLibrary) -> some View {
+        ForEach(MusicLibraryDestination.categories, id: \.self) { destination in
+            Label(destination.title, systemImage: destination.symbol ?? "music.note").tag(MacSidebarItem.music(library, destination))
+        }
     }
 
     /// One section per server, under its name once there are several.
@@ -198,7 +247,8 @@ struct MacRootView: View {
                     // Pushed pages do not see the stack's actions, so each carries its own host.
                     Group {
                         switch route {
-                        case .detail(let item): MacDetailView(item: item)
+                        case .detail(let item):
+                            if let album = item.musicAlbum { MacMusicAlbumView(album: album) } else { MacDetailView(item: item) }
                         case .hub(let hub): MacHubGridView(hub: hub)
                         case .playlist(let playlist): MacPlaylistView(playlist: playlist)
                         case .library(let library): libraryPage(library)
@@ -214,6 +264,9 @@ struct MacRootView: View {
                             }
                         case .person(let person, let providerID): MacPersonView(person: person, providerID: providerID)
                         case .liveRecordings: MacLiveRecordingsView()
+                        case .album(let album): MacMusicAlbumView(album: album)
+                        case .artist(let artist): MacMusicArtistView(artist: artist)
+                        case .musicPlaylist(let playlist): MacMusicPlaylistView(playlist: playlist)
                         }
                     }
                     .macActionHost()
@@ -228,6 +281,7 @@ struct MacRootView: View {
             }
         }
         .macActionHost()
+        .overlay { MacNowPlayingOverlay() }
         // A new row or a server switch is a new stack: pages keep their items in view state.
         .id("\(current.hashValue)|\(browse.sessionGeneration)")
     }
@@ -249,10 +303,12 @@ struct MacRootView: View {
         case _ where !browse.hasServers:
             MacSignInLanding()
         case .home: MacHomeView()
+        case .discover: MacDiscoverView()
         case .search: MacSearchView()
         case .favorites: MacFavoritesView()
         case .library(let library): libraryPage(library)
         case .playlists(let providerID): MacPlaylistsView(providerID: providerID)
+        case .music(let library, let destination): MacMusicListView(library: library, destination: destination)
         }
     }
 
@@ -299,16 +355,37 @@ struct MacRootView: View {
     /// Reopens the row this window had. A library row waits for the libraries to load.
     private func restoreRow() {
         guard !restoredRow else { return }
-        if !["home", "search", "live-tv"].contains(storedRow) {
+        if storedRow.hasPrefix("music:") {
+            guard !musicLibraries.isEmpty else { return }
+        } else if !["home", "discover", "search", "live-tv"].contains(storedRow) {
             guard !(browse.libraries + browse.photoLibraries).isEmpty, !browse.isLoadingOtherServers else { return }
         }
         restoredRow = true
-        guard let row = MacSidebarItem.restore(storedRow, libraries: browse.libraries + browse.photoLibraries) else { return }
+        guard let row = MacSidebarItem.restore(storedRow, libraries: browse.libraries + browse.photoLibraries,
+                                               musicLibraries: musicLibraries) else { return }
         switch row {
+        case .discover where !plex.showsDiscover: return
         case .favorites where !(showFavorites && browse.offersFavorites): return
         case .playlists(let id) where !showPlaylists || browse.playlists[id] == nil: return
         default: selection = row
         }
+    }
+
+    // MARK: Music
+
+    /// Music libraries Settings > Library has not hidden.
+    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
+
+    /// Changes when a sign-in, sign-out or server switch may have changed the libraries.
+    private var musicKey: String {
+        "\(MusicProviderRegistry.shared.generation)|\(browse.sessionGeneration)|\(browse.hasServers)"
+    }
+
+    private func loadMusicLibraries() async {
+        guard browse.hasServers else { return musicStore.clear() }
+        await musicStore.reload()
+        guard !Task.isCancelled else { return }
+        await MusicActions.loadPlaylists()
     }
 
     // MARK: Links

@@ -7,16 +7,34 @@ import SwiftUI
 /// their items and fall through to the window when no player is up.
 struct MacPlaybackCommands: Commands {
     @ObservedObject var playback: MacPlaybackController
+    @ObservedObject private var music = MacMusicState.shared
 
     var body: some Commands {
         CommandMenu("Playback") {
             let session = playback.session
             let player = session?.player
             let active = playback.isActive
+            // A song is up and no film is: the same keys drive the song.
+            let musicUp = !active && music.hasTrack
 
-            Button(player?.state == .playing ? "Pause" : "Play") { playback.togglePlayPause() }
-                .keyboardShortcut(.space, modifiers: [])
-                .disabled(!active)
+            Button((musicUp ? music.isPlaying : player?.state == .playing) ? "Pause" : "Play") {
+                if musicUp { MusicQueue.shared.togglePlayPause() } else { playback.togglePlayPause() }
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            .disabled(!active && !music.hasTrack)
+            if musicUp {
+                Button("Next") { MusicQueue.shared.skipToNext() }
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                Button("Previous") { MusicQueue.shared.skipToPrevious() }
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                Toggle("Shuffle", isOn: Binding(get: { music.isShuffled }, set: { _ in MusicQueue.shared.toggleShuffle() }))
+                    .keyboardShortcut("s", modifiers: [.command, .option])
+                Button(music.repeatMode == .off ? "Repeat" : music.repeatMode == .all ? "Repeat: All" : "Repeat: One") {
+                    MusicQueue.shared.cycleRepeatMode()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                Divider()
+            }
             Button("Skip Back") { playback.skip(forward: false) }
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(!active)
@@ -24,9 +42,11 @@ struct MacPlaybackCommands: Commands {
                 .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(!active)
             let plexSession = playback.plexSession
-            Button("Next Episode") { plexSession?.playNext() }
-                .keyboardShortcut(.rightArrow, modifiers: .command)
-                .disabled(!active || plexSession?.nextEpisode == nil)
+            if !musicUp {
+                Button("Next Episode") { plexSession?.playNext() }
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                    .disabled(!active || plexSession?.nextEpisode == nil)
+            }
             Button("Skip Intro or Credits") {
                 if let marker = plexSession?.activeMarker { plexSession?.skip(marker) }
             }

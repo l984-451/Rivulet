@@ -11,7 +11,6 @@
 
 import Foundation
 import MediaPlayer
-import UIKit
 
 /// Bridges music playback state to the system Now Playing integration.
 /// Handles artwork loading, remote commands (next/prev/shuffle/repeat), and metadata display.
@@ -25,12 +24,6 @@ final class MusicNowPlayingBridge {
     private var cachedArtworkThumb: String?
     private var commandTargets: [Any] = []
 
-    // MARK: - Initialization
-
-    init() {
-        setupRemoteCommands()
-    }
-
     // MARK: - Update Now Playing
 
     /// Full update when track changes
@@ -43,10 +36,7 @@ final class MusicNowPlayingBridge {
         duration: TimeInterval
     ) {
         // Ensure audio session is active for Now Playing registration
-        PlaybackAudioSessionConfigurator.activatePlaybackSession(
-            mode: .default,
-            owner: "MusicNowPlaying"
-        )
+        MusicHost.activateAudioSession("MusicNowPlaying")
         claimRemoteCommands()
 
         var info = [String: Any]()
@@ -115,7 +105,14 @@ final class MusicNowPlayingBridge {
     /// video skip and seek off (they would compete for the transport buttons).
     /// `NowPlayingService.attach` claims the other half; each claims on every start.
     func claimRemoteCommands() {
+        // Targets go on at the first track, so a session that never plays music leaves the center alone.
+        if commandTargets.isEmpty { setupRemoteCommands() }
         let center = MPRemoteCommandCenter.shared()
+        // The iOS and Mac video players switch these off when they stop, and the targets stay ours.
+        center.playCommand.isEnabled = true
+        center.pauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = true
+        center.changePlaybackPositionCommand.isEnabled = true
         center.nextTrackCommand.isEnabled = true
         center.previousTrackCommand.isEnabled = true
         center.changeShuffleModeCommand.isEnabled = true
@@ -139,7 +136,7 @@ final class MusicNowPlayingBridge {
         let playTarget = center.playCommand.addTarget { _ in
             Task { @MainActor in
                 guard !MusicQueue.shared.videoOwnsNowPlaying else { return }
-                MusicQueue.shared.play()
+                MusicQueue.shared.remotePlay()
             }
             return .success
         }
@@ -148,7 +145,7 @@ final class MusicNowPlayingBridge {
         let pauseTarget = center.pauseCommand.addTarget { _ in
             Task { @MainActor in
                 guard !MusicQueue.shared.videoOwnsNowPlaying else { return }
-                MusicQueue.shared.pause()
+                MusicQueue.shared.remotePause()
             }
             return .success
         }
@@ -234,10 +231,7 @@ final class MusicNowPlayingBridge {
         let key = url.absoluteString
         if cachedArtworkThumb == key, cachedArtwork != nil { return }
         artworkTask = Task { @MainActor in
-            // The shared cache: its TLS trust works on raw-IP servers and Now Playing reuses the bytes.
-            guard let image = await ImageCacheManager.shared.image(for: url, quality: .thumb),
-                  !Task.isCancelled else { return }
-            let mpArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            guard let mpArtwork = await MusicHost.nowPlayingArtwork(url), !Task.isCancelled else { return }
             self.cachedArtwork = mpArtwork
             self.cachedArtworkThumb = key
             if var info = MPNowPlayingInfoCenter.default().nowPlayingInfo {

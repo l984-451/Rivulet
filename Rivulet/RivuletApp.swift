@@ -19,6 +19,7 @@ struct RivuletApp: App {
     init() {
         HostPlatform.installUIKit()
         AetherPlayer.discardsKeptCacheInBackground()
+        MusicHost.installTV()
         PlexAPI.setPlayerTitle(UIDevice.current.name)
         StartupTimer.arm()
         StartupTimer.mark("RivuletApp.init")
@@ -69,6 +70,13 @@ struct RivuletApp: App {
         }
         JellyfinSession.onChanged = { ServerDataStore.shared.reload() }
         EmbySession.onChanged = { ServerDataStore.shared.reload() }
+        // The queue reports progress and streams with whichever user is current.
+        let stopMusicForUserSwitch = {
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
+        }
+        JellyfinSession.onWillSwitchUser = stopMusicForUserSwitch
+        EmbySession.onWillSwitchUser = stopMusicForUserSwitch
         OtherServerKind.installLiveSessionClosers()
         PlexUserProfileManager.onProfileChanged = {
             // The queue reports progress with whichever token is current.

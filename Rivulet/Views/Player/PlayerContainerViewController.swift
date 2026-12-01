@@ -651,6 +651,28 @@ class PlayerContainerViewController: UIViewController {
             .sink { [weak self] units in self?.captionOverlay?.heightUnits = units }
             .store(in: &cancellables)
 
+        // Picture Position moves the video surface, and the captions with it, in one
+        // animation. Both place against the same PictureLayout.
+        Publishers.CombineLatest4(vm.$picturePosition, vm.$letterbox, vm.$pictureNudge, vm.$videoSize)
+            .combineLatest(vm.$fillsScreen)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak vm] picture, fillsScreen in
+                guard let self, let vm else { return }
+                let (position, letterbox, nudge, videoSize) = picture
+                let overlay = self.captionOverlay
+                overlay?.picturePosition = position
+                overlay?.letterbox = letterbox
+                overlay?.pictureNudge = nudge
+                let shift = PictureLayout.make(container: self.view.bounds.size, videoSize: videoSize,
+                                               fillsScreen: fillsScreen, position: position,
+                                               letterbox: letterbox, nudge: nudge).shift
+                UIView.animate(withDuration: 0.4, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
+                    overlay?.layoutIfNeeded()
+                    vm.videoSurfaceMover.set(shift: shift)
+                }
+            }
+            .store(in: &cancellables)
+
         // ASS/SSA track script for the overlay's libass layer.
         vm.$assTrack
             .receive(on: DispatchQueue.main)
@@ -919,6 +941,7 @@ class PlayerContainerViewController: UIViewController {
         rail.onUpNext = { [weak self] in self?.presentPane(.upNext) }
         rail.onInsights = { [weak self] in self?.presentPane(.insights) }
         rail.onDetails = { [weak self] in self?.presentPane(.details) }
+        rail.onPlaybackOptions = { [weak self] in self?.presentPane(.playbackOptions) }
         rail.onPillFocused = { [weak self] pill in
             guard let self, self.activeRailPanel?.isPane == true,
                   let tab = self.paneTab(for: pill), tab != self.openPaneTab else { return }
@@ -926,6 +949,16 @@ class PlayerContainerViewController: UIViewController {
         }
         rail.setChaptersAvailable(!(vm.metadata.Chapter ?? []).isEmpty)
         rail.setDetailsAvailable(true)
+        rail.setPlaybackOptionsAvailable(true)
+        // The Quality card follows the pick: the stream plan settles after the menu closes.
+        vm.$qualityChoice.combineLatest(vm.$activeStreamPlan)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshQualityCard() }
+            .store(in: &cancellables)
+        vm.$picturePosition.combineLatest(vm.$pictureNudge)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshPictureCard() }
+            .store(in: &cancellables)
 
         // Content filter: present only while filtering is on in Settings, so
         // nobody who doesn't use it pays a rail slot for it. Its menu pauses it
@@ -943,44 +976,6 @@ class PlayerContainerViewController: UIViewController {
                     self?.activeRailPanel?.dismissPanel()
                 }),
                 width: CardTrackListView.menuWidth, from: rail.filterButton)
-        }
-        // Speed: AVKit's set, the current pick checked.
-        rail.setSpeedAvailable(true)
-        rail.onSpeed = { [weak self] in
-            guard let self, let vm = self.viewModel else { return }
-            let rows = UniversalPlayerViewModel.playbackSpeeds.enumerated().map { index, speed in
-                CardTrackListView.Row(
-                    title: speed.formatted(.number.precision(.fractionLength(0...2))) + "x",
-                    subtitle: nil, trackId: index, isSelected: speed == vm.playbackSpeed)
-            }
-            self.presentRailPanel(
-                content: CardTrackListView(header: String(localized: "Speed"), rows: rows, onSelect: { [weak vm, weak self] index in
-                    if let index, UniversalPlayerViewModel.playbackSpeeds.indices.contains(index) {
-                        vm?.setPlaybackSpeed(UniversalPlayerViewModel.playbackSpeeds[index])
-                    }
-                    self?.activeRailPanel?.dismissPanel()
-                }),
-                width: CardTrackListView.menuWidth, from: rail.speedButton)
-        }
-        // Quality: every choice, the session's pick checked; Auto says what it is playing.
-        rail.setQualityAvailable(true)
-        rail.onQuality = { [weak self] in
-            guard let self, let vm = self.viewModel else { return }
-            let choices = StreamingQuality.allChoices
-            let playing = String(localized: "Playing \(vm.activeStreamPlan.step?.label ?? String(localized: "Original"))")
-            let rows = choices.enumerated().map { index, choice in
-                CardTrackListView.Row(
-                    title: choice.label,
-                    subtitle: choice == .auto && vm.qualityChoice == .auto ? playing : nil,
-                    trackId: index,
-                    isSelected: choice == vm.qualityChoice)
-            }
-            self.presentRailPanel(
-                content: CardTrackListView(header: String(localized: "Quality"), rows: rows, onSelect: { [weak vm, weak self] index in
-                    if let index, choices.indices.contains(index) { vm?.selectQuality(choices[index]) }
-                    self?.activeRailPanel?.dismissPanel()
-                }),
-                width: CardTrackListView.menuWidth, from: rail.qualityButton)
         }
         rail.setWatchTogetherAvailable(true)
         rail.onWatchTogether = { [weak self] in self?.presentWatchTogetherMenu() }
@@ -1147,7 +1142,7 @@ class PlayerContainerViewController: UIViewController {
 
     // MARK: - Info pane
 
-    enum PaneTab: String { case info, chapters, upNext, insights, details }
+    enum PaneTab: String { case info, chapters, upNext, insights, details, playbackOptions }
 
     #if DEBUG
     /// The live player, for DEBUG launch hooks (RIVULET_AUTOPLAY_PANE).
@@ -1179,6 +1174,7 @@ class PlayerContainerViewController: UIViewController {
         case rail.upNextButton: return .upNext
         case rail.insightsButton: return .insights
         case rail.detailsButton: return .details
+        case rail.playbackOptionsButton: return .playbackOptions
         default: return nil
         }
     }
@@ -1190,6 +1186,7 @@ class PlayerContainerViewController: UIViewController {
         case .upNext: return rail?.upNextButton
         case .insights: return rail?.insightsButton
         case .details: return rail?.detailsButton
+        case .playbackOptions: return rail?.playbackOptionsButton
         }
     }
 
@@ -1326,14 +1323,156 @@ class PlayerContainerViewController: UIViewController {
             // Live stats exist only on the aether route (an AetherPlayer is present).
             let statsProvider: (() -> AetherAdvancedStats?)? =
                 vm.aetherPlayer != nil ? { [weak vm] in vm?.aetherPlayer?.advancedStats() } : nil
+            var host = vm.aetherPlayer?.detailsHost ?? PlaybackDetails.Host()
+            host.enhanceDialogue = SystemAudioAdjustment.dialogueSummary
+            host.picture = vm.pictureSummary
             let details = PlayerDetailsPaneView(
-                media: PlayerDetailsPaneView.mediaSections(metadata: vm.metadata, modes: vm.streamingModeInfo,
-                                                           dolbyVision: vm.aetherPlayer?.dolbyVisionPlayback,
-                                                           enhancementLayer: vm.aetherPlayer?.dolbyVisionEnhancementLayer,
-                                                           enhanceDialogue: SystemAudioAdjustment.dialogueSummary,
-                                                           upscale: vm.aetherPlayer?.upscaleSummary),
+                media: PlaybackDetails.mediaSections(metadata: vm.metadata, modes: vm.streamingModeInfo, host: host),
                 statsProvider: statsProvider)
             return (details, nil)
+
+        case .playbackOptions:
+            // One card per setting; a new setting is one more entry here and one menu builder below.
+            let quality = Self.qualityCardText(vm)
+            let picture = Self.pictureCardText(vm)
+            let row = PlayerCardRowView(cards: [
+                .init(title: String(localized: "Speed"), value: Self.speedLabel(vm.playbackSpeed),
+                      isCurrent: playbackCard == 0, onSelect: { [weak self] in self?.openPlaybackMenu(card: 0) }),
+                .init(title: String(localized: "Quality"), value: quality.value, detail: quality.detail,
+                      isCurrent: playbackCard == 1, onSelect: { [weak self] in self?.openPlaybackMenu(card: 1) }),
+                .init(title: String(localized: "Picture"), value: picture.value, detail: picture.detail,
+                      isCurrent: playbackCard == 2, onSelect: { [weak self] in self?.openPlaybackMenu(card: 2) }),
+            ])
+            playbackOptionsRow = row
+            return (row, nil)
+        }
+    }
+
+    // MARK: - Playback Options
+
+    /// The card whose menu was last open; Down from the pill lands on it.
+    private var playbackCard = 0
+    private weak var playbackOptionsRow: PlayerCardRowView?
+
+    private static func speedLabel(_ speed: Float) -> String {
+        speed.formatted(.number.precision(.fractionLength(0...2))) + "x"
+    }
+
+    /// Auto also says what it is playing.
+    private static func qualityCardText(_ vm: UniversalPlayerViewModel) -> (value: String, detail: String?) {
+        (vm.qualityChoice.label, vm.qualityChoice == .auto ? qualityPlaying(vm) : nil)
+    }
+
+    private static func qualityPlaying(_ vm: UniversalPlayerViewModel) -> String {
+        String(localized: "Playing \(vm.activeStreamPlan.step?.label ?? String(localized: "Original"))")
+    }
+
+    private func refreshQualityCard() {
+        guard let vm = viewModel, let row = playbackOptionsRow, openPaneTab == .playbackOptions else { return }
+        let text = Self.qualityCardText(vm)
+        row.setValue(text.value, detail: text.detail, at: 1)
+    }
+
+    /// The position, and the adjustment on it when there is one.
+    private static func pictureCardText(_ vm: UniversalPlayerViewModel) -> (value: String, detail: String?) {
+        (vm.picturePosition.title, vm.picturePosition != .center && vm.pictureNudge != 0
+            ? PictureNudge.formatted(vm.pictureNudge) : nil)
+    }
+
+    private func refreshPictureCard() {
+        guard let vm = viewModel, let row = playbackOptionsRow, openPaneTab == .playbackOptions else { return }
+        let text = Self.pictureCardText(vm)
+        row.setValue(text.value, detail: text.detail, at: 2)
+    }
+
+    /// Speed: AVKit's set, the current pick checked.
+    private func speedMenu(_ vm: UniversalPlayerViewModel) -> CardTrackListView {
+        let rows = UniversalPlayerViewModel.playbackSpeeds.enumerated().map { index, speed in
+            CardTrackListView.Row(title: Self.speedLabel(speed), subtitle: nil, trackId: index,
+                                  isSelected: speed == vm.playbackSpeed)
+        }
+        return CardTrackListView(header: String(localized: "Speed"), rows: rows, onSelect: { [weak vm, weak self] index in
+            if let index, UniversalPlayerViewModel.playbackSpeeds.indices.contains(index) {
+                vm?.setPlaybackSpeed(UniversalPlayerViewModel.playbackSpeeds[index])
+            }
+            self?.activeRailPanel?.dismissPanel()
+        })
+    }
+
+    /// Quality: every choice, the session's pick checked; Auto says what it is playing.
+    private func qualityMenu(_ vm: UniversalPlayerViewModel) -> CardTrackListView {
+        let choices = StreamingQuality.allChoices
+        let rows = choices.enumerated().map { index, choice in
+            CardTrackListView.Row(
+                title: choice.label,
+                subtitle: choice == .auto && vm.qualityChoice == .auto ? Self.qualityPlaying(vm) : nil,
+                trackId: index,
+                isSelected: choice == vm.qualityChoice)
+        }
+        return CardTrackListView(header: String(localized: "Quality"), rows: rows, onSelect: { [weak vm, weak self] index in
+            if let index, choices.indices.contains(index) { vm?.selectQuality(choices[index]) }
+            self?.activeRailPanel?.dismissPanel()
+        })
+    }
+
+    /// Picture: where a letterboxed picture sits, saved for every title. Away from Center the
+    /// adjustment shows on the checked row, and Move Up, Move Down and Reset step it with the
+    /// menu left open so the picture can be watched while it moves.
+    private func pictureMenu(_ vm: UniversalPlayerViewModel) -> CardTrackListView {
+        let positions = PicturePosition.allCases
+        let current = vm.picturePosition
+        let adjustable = current != .center && vm.canAdjustPicture(in: view.bounds.size)
+        let rows = positions.enumerated().map { index, position in
+            CardTrackListView.Row(title: position.title,
+                                  subtitle: adjustable && position == current ? PictureNudge.formatted(vm.pictureNudge) : nil,
+                                  trackId: index, isSelected: position == current)
+        }
+        weak var menu: CardTrackListView?
+        func adjust(_ title: String, by steps: @escaping (Int) -> Int) -> CardActionConfig {
+            CardActionConfig(title: title) { [weak vm] _ in
+                guard let vm else { return }
+                vm.adjustPictureNudge(bySteps: steps(vm.pictureNudge))
+                if let index = positions.firstIndex(of: current) {
+                    menu?.updateTrack(index, subtitle: PictureNudge.formatted(vm.pictureNudge))
+                }
+            }
+        }
+        let actions = !adjustable ? [] : [
+            adjust(String(localized: "Move Up")) { _ in 1 },
+            adjust(String(localized: "Move Down")) { _ in -1 },
+            adjust(String(localized: "Reset")) { -$0 },
+        ]
+        let list = CardTrackListView(header: String(localized: "Picture"), rows: rows, actions: actions,
+                                     onSelect: { [weak vm, weak self] index in
+            if let index, positions.indices.contains(index) { vm?.setPicturePosition(positions[index]) }
+            self?.activeRailPanel?.dismissPanel()
+        })
+        menu = list
+        return list
+    }
+
+    /// Opens a card's menu over the Playback Options pill. A pane and a popup cannot share the
+    /// panel slot, so the pane closes under the menu and comes back when the menu does.
+    private func openPlaybackMenu(card: Int) {
+        guard let vm = viewModel, let rail else { return }
+        let menu = switch card {
+        case 0: speedMenu(vm)
+        case 1: qualityMenu(vm)
+        default: pictureMenu(vm)
+        }
+        guard presentRailPanel(content: menu, width: CardTrackListView.menuWidth, from: rail.playbackOptionsButton),
+              let popup = activeRailPanel else { return }
+        playbackCard = card
+        let adopted = popup.onDismiss
+        popup.onDismiss = { [weak self] in
+            adopted?()
+            // Next turn: a panel that superseded this one has been adopted by then, and a
+            // hidden rail refuses the pane.
+            DispatchQueue.main.async {
+                guard let self, self.activeRailPanel == nil, let pill = self.rail?.playbackOptionsButton else { return }
+                self.rail?.setFocusLanding(pill)
+                self.presentPane(.playbackOptions)
+            }
         }
     }
 

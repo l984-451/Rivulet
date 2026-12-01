@@ -25,7 +25,7 @@ enum MusicPlayerState: Equatable {
 /// Audio-only player backed by AVQueuePlayer, or by `MusicEngineTrack` for a track
 /// whose codec AVPlayer cannot decode. Handles volume fading and audio session management.
 @MainActor
-final class MusicPlayer: ObservableObject {
+class MusicPlayer: ObservableObject {
 
     // MARK: - Published State
 
@@ -37,9 +37,12 @@ final class MusicPlayer: ObservableObject {
 
     private var player: AVQueuePlayer?
     private var currentItem: AVPlayerItem?
-    private var nextItem: AVPlayerItem?
+    /// The item queued behind the current one for a gapless hand-off, with what an engine fallback needs.
+    private var next: Entry?
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
+    private var nextStatusObserver: NSKeyValueObservation?
+    private var itemObserver: NSKeyValueObservation?
     private var didPlayToEndObserver: NSObjectProtocol?
     private var fadeTimer: Timer?
     private var seekTarget: TimeInterval?
@@ -47,6 +50,27 @@ final class MusicPlayer: ObservableObject {
     private var usesEngine = false
     /// Where fades rest: the track's loudness cut on AVPlayer. The engine applies its gain itself.
     private var restingVolume: Float = 1
+    private var fadeTarget: Float = 1
+
+    private struct Entry {
+        let item: AVPlayerItem
+        let url: URL
+        let headers: [String: String]
+        let gainDB: Double?
+
+        init(url: URL, headers: [String: String], gainDB: Double?) {
+            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            item = AVPlayerItem(asset: asset)
+            self.url = url
+            self.headers = headers
+            self.gainDB = gainDB
+        }
+
+        var volume: Float { gainDB.map { Float(pow(10, $0 / 20)) } ?? 1 }
+    }
+
+    /// The queue player moved on to the item `enqueueNext` queued: the new track is playing.
+    var onAdvance: (() -> Void)?
 
     /// Sweet fade duration for pause/resume
     private let sweetFadeDuration: TimeInterval = 0.3
@@ -70,49 +94,26 @@ final class MusicPlayer: ObservableObject {
         cleanUp()
 
         // Configure audio session
-        PlaybackAudioSessionConfigurator.activatePlaybackSession(
-            mode: .default,
-            owner: "MusicPlayer"
-        )
+        MusicHost.activateAudioSession("MusicPlayer")
 
         // AVPlayer's volume cannot go past 1, so a lift plays through the engine.
         if useEngine || (gainDB ?? 0) > 0 { return loadEngine(url: url, headers: headers, gainDB: gainDB) }
-        restingVolume = gainDB.map { Float(pow(10, $0 / 20)) } ?? 1
+        let entry = Entry(url: url, headers: headers, gainDB: gainDB)
+        restingVolume = entry.volume
+        currentItem = entry.item
 
-        // Create asset with headers
-        let assetOptions: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": headers]
-        let asset = AVURLAsset(url: url, options: assetOptions)
-        let item = AVPlayerItem(asset: asset)
-        currentItem = item
-
-        let queuePlayer = AVQueuePlayer(items: [item])
+        let queuePlayer = AVQueuePlayer(items: [entry.item])
         queuePlayer.actionAtItemEnd = .advance
         queuePlayer.automaticallyWaitsToMinimizeStalling = true
         queuePlayer.volume = restingVolume
         self.player = queuePlayer
 
         state = .loading
+        observeStatus(of: entry, startsPlayback: true)
 
-        // Observe item status
-        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                switch item.status {
-                case .readyToPlay:
-                    self.duration = item.duration.seconds.isNaN ? 0 : item.duration.seconds
-                    self.state = .playing
-                    await Self.preferOutputChannels(for: item.asset)
-                    guard self.currentItem === item else { return }
-                    self.player?.play()
-                case .failed:
-                    print("🎵 MusicPlayer: Item failed: \(item.error?.localizedDescription ?? "unknown")")
-                    // A codec not on the engine list that AVPlayer still refused: the engine may play it.
-                    self.cleanUp()
-                    self.loadEngine(url: url, headers: headers, gainDB: gainDB)
-                default:
-                    break
-                }
-            }
+        // The queue player moves to an enqueued item by itself.
+        itemObserver = queuePlayer.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.currentItemChanged() }
         }
 
         // Observe playback end
@@ -124,8 +125,8 @@ final class MusicPlayer: ObservableObject {
             guard let item = notification.object as? AVPlayerItem else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                // Only handle if it's our current item (not the queued next item becoming current)
-                if item == self.currentItem {
+                // An enqueued item takes over by itself: only the last item's end is the track's.
+                if item == self.currentItem, self.next == nil {
                     self.state = .ended
                 }
             }
@@ -133,10 +134,11 @@ final class MusicPlayer: ObservableObject {
 
         // Time observer for progress tracking
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
-        timeObserver = queuePlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+        timeObserver = queuePlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let seconds = time.seconds
+                // Read now: a tick delivered after a hand-off would carry the last track's time.
+                let seconds = self.player?.currentTime().seconds ?? .nan
                 // A seek in flight still reports the position it left.
                 if self.seekTarget == nil, !seconds.isNaN && !seconds.isInfinite {
                     self.currentTime = seconds
@@ -145,17 +147,40 @@ final class MusicPlayer: ObservableObject {
         }
     }
 
+    /// Follows the item's status: duration and channels when it is ready, the engine if AVPlayer refuses it.
+    /// `startsPlayback` is a fresh load; an item that took over a playing queue is already running.
+    private func observeStatus(of entry: Entry, startsPlayback: Bool) {
+        statusObserver?.invalidate()
+        statusObserver = entry.item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.currentItem === item else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.duration = item.duration.seconds.isNaN ? 0 : item.duration.seconds
+                    if startsPlayback { self.state = .playing }
+                    await Self.preferOutputChannels(for: item.asset, apply: MusicHost.preferOutputChannels)
+                    guard startsPlayback, self.currentItem === item else { return }
+                    self.player?.play()
+                case .failed:
+                    print("🎵 MusicPlayer: Item failed: \(item.error?.localizedDescription ?? "unknown")")
+                    // A codec not on the engine list that AVPlayer still refused: the engine may play it.
+                    self.cleanUp()
+                    self.loadEngine(url: entry.url, headers: entry.headers, gainDB: entry.gainDB)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
     /// A bare AVPlayer never sets the session's output channel count, so surround music left HDMI as
     /// stereo. Ask for the track's own count, as the engine's audio path does. Off main: it is an XPC call.
-    nonisolated private static func preferOutputChannels(for asset: AVAsset) async {
+    nonisolated private static func preferOutputChannels(for asset: AVAsset, apply: @Sendable (Int) -> Void) async {
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
               let format = try? await track.load(.formatDescriptions).first,
               let channels = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mChannelsPerFrame
         else { return }
-        let session = AVAudioSession.sharedInstance()
-        let maximum = session.maximumOutputNumberOfChannels
-        guard maximum > 0 else { return }
-        try? session.setPreferredOutputNumberOfChannels(min(Int(channels), maximum))
+        apply(Int(channels))
     }
 
     private func loadEngine(url: URL, headers: [String: String], gainDB: Double?) {
@@ -164,17 +189,61 @@ final class MusicPlayer: ObservableObject {
         engineTrack.load(url: url, headers: headers, gainDB: gainDB) { [weak self] in self?.state = .idle }
     }
 
-    /// Prepare the next track for gapless playback
-    func prepareNext(url: URL, headers: [String: String]) {
-        let assetOptions: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": headers]
-        let asset = AVURLAsset(url: url, options: assetOptions)
-        let item = AVPlayerItem(asset: asset)
-        nextItem = item
+    /// Whether `enqueueNext` can take a track: AVPlayer is playing one (the engine has no queue).
+    var canEnqueue: Bool { !usesEngine && player != nil && currentItem != nil && player?.currentItem === currentItem }
 
-        // Insert into queue for gapless transition
-        if let player, player.canInsert(item, after: nil) {
-            player.insert(item, after: nil)
+    /// Queues the next track behind the current one, so AVQueuePlayer plays it with no gap. False when
+    /// it cannot: the engine is playing, one is already queued, or a loudness lift needs the engine.
+    func enqueueNext(url: URL, headers: [String: String], gainDB: Double?) -> Bool {
+        guard canEnqueue, next == nil, (gainDB ?? 0) <= 0, let player else { return false }
+        let entry = Entry(url: url, headers: headers, gainDB: gainDB)
+        guard player.canInsert(entry.item, after: nil) else { return false }
+        player.insert(entry.item, after: nil)
+        next = entry
+        // A queued item that fails is dropped here; the queue sees it gone and the track loads cold.
+        nextStatusObserver = entry.item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.next?.item === item, item.status == .failed else { return }
+                self.dropEnqueued()
+            }
         }
+        return true
+    }
+
+    var hasEnqueued: Bool { next != nil }
+
+    /// Takes the queued item back out. False when the queue player has already moved onto it: that
+    /// hand-off is in flight and `onAdvance` follows.
+    @discardableResult
+    func dropEnqueued() -> Bool {
+        guard let next else { return true }
+        // Removing the item that is playing would skip it.
+        guard player?.currentItem !== next.item else { return false }
+        nextStatusObserver?.invalidate()
+        nextStatusObserver = nil
+        self.next = nil
+        player?.remove(next.item)
+        return true
+    }
+
+    private func currentItemChanged() {
+        guard let next, let player, player.currentItem === next.item else { return }
+        nextStatusObserver?.invalidate()
+        nextStatusObserver = nil
+        self.next = nil
+        currentItem = next.item
+        currentTime = 0
+        let length = next.item.duration.seconds
+        duration = length.isNaN ? 0 : length
+        // Loudness leveling is the player's volume, so it changes at the swap, not before.
+        restingVolume = next.volume
+        if fadeTimer?.isValid == true {
+            if fadeTarget > 0 { fadeVolume(to: restingVolume) }
+        } else if state == .playing {
+            player.volume = restingVolume
+        }
+        observeStatus(of: next, startsPlayback: false)
+        onAdvance?()
     }
 
     func play() {
@@ -240,6 +309,7 @@ final class MusicPlayer: ObservableObject {
 
     private func fadeVolume(to target: Float, completion: (() -> Void)? = nil) {
         fadeTimer?.invalidate()
+        fadeTarget = target
 
         let startVolume = outputVolume
         let steps = 15
@@ -275,6 +345,10 @@ final class MusicPlayer: ObservableObject {
 
         statusObserver?.invalidate()
         statusObserver = nil
+        nextStatusObserver?.invalidate()
+        nextStatusObserver = nil
+        itemObserver?.invalidate()
+        itemObserver = nil
 
         if let observer = didPlayToEndObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -287,7 +361,7 @@ final class MusicPlayer: ObservableObject {
         player?.removeAllItems()
         player = nil
         currentItem = nil
-        nextItem = nil
+        next = nil
         seekTarget = nil
         currentTime = 0
         duration = 0

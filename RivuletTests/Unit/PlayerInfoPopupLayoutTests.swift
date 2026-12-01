@@ -25,10 +25,10 @@ final class PlayerInfoPopupLayoutTests: XCTestCase {
              "channels": 8, "audioChannelLayout": "7.1", "language": "English", "title": "\(title)"}
             """.utf8))
         }
-        let release = PlayerDetailsPaneView.audioRow(
+        let release = PlaybackDetails.audioRow(
             try stream("Baywatch.2017.UNRATED.2160p.BluRay.REMUX.HEVC.TrueHD.7.1.Atmos-FGT"), index: 0)
         XCTAssertEqual(release, .init(label: "English", value: "TrueHD 7.1 Atmos"))
-        let commentary = PlayerDetailsPaneView.audioRow(try stream("Director's Commentary"), index: 1)
+        let commentary = PlaybackDetails.audioRow(try stream("Director's Commentary"), index: 1)
         XCTAssertEqual(commentary, .init(label: "English", value: "TrueHD 7.1 Atmos · Commentary"))
     }
 
@@ -115,16 +115,16 @@ final class PlayerInfoPopupLayoutTests: XCTestCase {
             id: 1, duration: 7_200_000, bitrate: 20_000, width: 3840, height: 2160,
             aspectRatio: 1.78, audioChannels: 6, audioCodec: "eac3", videoCodec: "hevc",
             videoResolution: "4k", container: "mkv", videoFrameRate: "24p", Part: nil)]
-        let sections = PlayerDetailsPaneView.mediaSections(
+        let sections = PlaybackDetails.mediaSections(
             metadata: movie,
             modes: StreamingModeInfo(video: .directPlay, audio: .directPlay, subtitles: .directPlay))
         XCTAssertEqual(sections.map(\.title), ["VIDEO"], "no Part, so no AUDIO, SUBTITLES or FILE")
         XCTAssertEqual(sections[0].rows.map(\.label), ["Mode", "Codec", "Resolution", "Dimensions", "Frame Rate", "Bitrate"])
-        XCTAssertEqual(sections[0].rows.first { $0.label == "Bitrate" }?.value, PlayerInfoSheetStyle.bitrate(20_000_000))
+        XCTAssertEqual(sections[0].rows.first { $0.label == "Bitrate" }?.value, PlayerInfoFormat.bitrate(20_000_000))
     }
 
     func testDetailsStatsDropSectionsTheEngineDoesNotReport() {
-        XCTAssertTrue(PlayerDetailsPaneView.statsSections(AetherAdvancedStats()).isEmpty)
+        XCTAssertTrue(PlaybackDetails.statsSections(AetherAdvancedStats()).isEmpty)
     }
 
     func testDetailsLiveStatsFollowAudioAndDecodeStreamFitsOneColumn() {

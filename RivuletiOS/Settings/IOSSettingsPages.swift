@@ -6,6 +6,7 @@ import SwiftUI
 /// Account > Library.
 struct IOSLibrarySettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
+    @ObservedObject private var music = MusicLibraries.shared
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     /// The tvOS sidebar's key, so sync and a shared profile agree.
     @AppStorage("showFavoritesTab") private var showFavorites = false
@@ -26,7 +27,7 @@ struct IOSLibrarySettingsView: View {
                     Text("Lists your favorite movies and shows from every server under Library.")
                 }
             }
-            let libraries = (browse.libraries + browse.photoLibraries).sidebarOrder(servers: browse.providerOrder)
+            let libraries = (browse.libraries + browse.photoLibraries + music.libraries).sidebarOrder(servers: browse.providerOrder)
             if !libraries.isEmpty {
                 Section {
                     ForEach(libraries) { library in
@@ -64,6 +65,7 @@ struct IOSPlaybackSettingsView: View {
     @AppStorage(StreamingQuality.awayKey) private var awayQuality = StreamingQuality.awayDefault
     @AppStorage(AetherPlayer.upscaleKey) private var upscales = false
     @AppStorage(StereoWithSubwoofer.key) private var stereoWithSubwoofer = false
+    @AppStorage(DolbyVisionProfile7Mode.key) private var dolbyVisionMode = DolbyVisionProfile7Mode.foldCurves
     /// Bumped on every track-intent write: `TrackIntentStore` is not observable.
     @State private var trackRevision = 0
 
@@ -119,6 +121,16 @@ struct IOSPlaybackSettingsView: View {
                 Text("Sharpens video smaller than your screen with Apple's machine learning upscaler. Uses more power, and stops on its own if the device can't keep up. HDR and Dolby Vision play as before.")
             }
 
+            if AetherPlayer.displaySupportsDolbyVision {
+                Section {
+                    Picker("Dolby Vision", selection: $dolbyVisionMode) {
+                        ForEach(DolbyVisionProfile7Mode.choices(dualLayerBuilt: false), id: \.self) { Text($0.title).tag($0) }
+                    }
+                } footer: {
+                    Text("FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10.")
+                }
+            }
+
             Section {
                 Toggle("Stereo with Subwoofer", isOn: $stereoWithSubwoofer)
             } footer: {
@@ -128,7 +140,7 @@ struct IOSPlaybackSettingsView: View {
             Section {
                 Toggle("Community Markers", isOn: $useIntroDB)
             } footer: {
-                Text("Fills in intro and credits markers that Plex is missing, from introdb.app. Only the show’s IMDb ID and episode number are sent.")
+                Text("Fills in intro and credits markers that Plex is missing, from introdb.app and TheIntroDB. Only the show’s IMDb ID and episode number are sent.")
             }
         }
         .navigationTitle("Playback")

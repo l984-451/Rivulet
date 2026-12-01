@@ -6,8 +6,8 @@
 //  Rivulet
 //
 //  Marking a movie or show a favorite, and the Favorites page's list: every server's
-//  favorites, composed from `MediaProvider.favorites(in:limit:)` over its movie and show
-//  libraries (the same call Home's favorites rows make).
+//  favorites, composed from `MediaProvider.favorites(in:limit:)` over its movie, show and
+//  music libraries (the same call Home's favorites rows make).
 //
 
 import Foundation
@@ -15,7 +15,15 @@ import Foundation
 nonisolated enum FavoritesOrder {
     /// Title order across servers, as a library sorts by title: sort title first, numbers by value.
     static func byTitle(_ items: [MediaItem]) -> [MediaItem] {
-        items.sorted { key($0).localizedStandardCompare(key($1)) == .orderedAscending }
+        items.sorted { compare($0, $1) == .orderedAscending }
+    }
+
+    /// Title, then the ref, so two copies of a title keep one order whichever server answered first.
+    static func compare(_ a: MediaItem, _ b: MediaItem) -> ComparisonResult {
+        let title = key(a).localizedStandardCompare(key(b))
+        if title != .orderedSame { return title }
+        let provider = a.ref.providerID.compare(b.ref.providerID)
+        return provider != .orderedSame ? provider : a.ref.itemID.localizedStandardCompare(b.ref.itemID)
     }
 
     private static func key(_ item: MediaItem) -> String {
@@ -33,25 +41,41 @@ enum FavoritesFeed {
         PersonalRows.offersFavorites(providers)
     }
 
-    /// Every server's favorite movies and shows, by title. A server or library that fails drops out.
-    /// The same title on two servers appears twice.
-    static func load(from providers: [any MediaProvider]) async -> [MediaItem] {
-        let limit = Self.limit
-        let found = await withTaskGroup(of: [MediaItem].self) { group in
-            for provider in providers where provider.supportsFavorites {
-                group.addTask {
-                    let libraries = ((try? await provider.libraries()) ?? [])
-                        .filter { PersonalRows.favoriteKinds.contains($0.kind) }
-                    var items: [MediaItem] = []
-                    for library in libraries {
-                        items += (try? await provider.favorites(in: library, limit: limit)) ?? []
-                    }
-                    return items
-                }
-            }
-            return await group.reduce(into: [MediaItem]()) { $0 += $1 }
-        }
+    /// Every server's favorites of `kinds`, by title (see `arrivals`).
+    static func load(from providers: [any MediaProvider],
+                     kinds: [MediaLibrary.LibraryKind] = PersonalRows.videoFavoriteKinds) async -> [MediaItem] {
+        var found: [MediaItem] = []
+        for await batch in arrivals(from: providers, kinds: kinds) { found += batch }
         return FavoritesOrder.byTitle(found)
+    }
+
+    /// Favorites of `kinds` as each server's library answers: every server (and every library of one)
+    /// is asked at once, and a batch arrives when its library does, so a slow server holds nothing up.
+    /// Movies and shows, and with `.music` each server's favorite albums (a music library's favorites
+    /// are its albums). A server or library that fails drops out; the same title on two servers
+    /// arrives twice.
+    static func arrivals(from providers: [any MediaProvider],
+                         kinds: [MediaLibrary.LibraryKind] = PersonalRows.videoFavoriteKinds) -> AsyncStream<[MediaItem]> {
+        let limit = Self.limit
+        return AsyncStream { continuation in
+            let task = Task {
+                await withTaskGroup(of: Void.self) { servers in
+                    for provider in providers where provider.supportsFavorites {
+                        servers.addTask {
+                            let libraries = ((try? await provider.libraries()) ?? []).filter { kinds.contains($0.kind) }
+                            await withTaskGroup(of: [MediaItem].self) { group in
+                                for library in libraries {
+                                    group.addTask { (try? await provider.favorites(in: library, limit: limit)) ?? [] }
+                                }
+                                for await items in group where !items.isEmpty { continuation.yield(items) }
+                            }
+                        }
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     /// Whether a menu or the detail page offers the heart for this item.

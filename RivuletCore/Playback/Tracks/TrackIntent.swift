@@ -42,8 +42,7 @@ struct AudioIntent: Codable, Equatable {
 
 extension SubtitleIntent {
     /// Build an intent from a track the user explicitly picked.
-    /// Tracks with no language code are still worth remembering by codec, so
-    /// fall back to an empty-string language rather than refusing to store.
+    /// An empty-string language stands in for a track with none.
     init(from track: MediaTrack) {
         self = .track(
             language: track.languageCode ?? track.language ?? "",
@@ -65,7 +64,11 @@ extension SubtitleIntent {
             return .off
         }
         let language = track.languageCode ?? track.language ?? ""
-        if case .foreignAudio = current, TrackLanguage.isKnown(language),
+        // A track without a language says nothing about the next title: the pick holds for this one, and
+        // the saved mode stays. Saved, it set "Always" in no language, which matched no track elsewhere
+        // and let generated subtitles in.
+        guard TrackLanguage.isKnown(language) else { return current }
+        if case .foreignAudio = current,
            track.isForced || TrackLanguage.isForeign(audioLanguage, to: language) {
             return .foreignAudio(language: language, hearingImpaired: track.isHearingImpaired)
         }
@@ -277,6 +280,16 @@ enum TrackCommentary {
 // MARK: - Resolution (pure reads — never writes intent)
 
 enum TrackIntentResolver {
+    /// Whether Generated Subtitles may stand in (the switch and the player's own state checked by the
+    /// caller): subtitles set to Always in a known language, no track the file lists could be that
+    /// language (one without a language may well be), and English or unlabeled audio.
+    static func allowsGeneratedSubtitles(intent: SubtitleIntent, tracks: [MediaTrack], audioLanguage: String?) -> Bool {
+        guard case let .track(language, false, _, _) = intent, TrackLanguage.isKnown(language) else { return false }
+        guard !tracks.contains(where: { !$0.isForced && !TrackLanguage.isKnown($0.languageCode ?? $0.language) }) else {
+            return false
+        }
+        return audioLanguage.map { TrackLanguage.normalize($0) == TrackLanguage.english } ?? true
+    }
 
     // MARK: Subtitles
 

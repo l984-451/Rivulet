@@ -451,6 +451,9 @@ final class AetherPlayer: ObservableObject {
     /// Same key as the tvOS Upscale SD and 720p setting; absent = off.
     static let upscaleKey = "upscaleLowResolution"
 
+    /// Whether this display takes Dolby Vision; the Dolby Vision setting shows only then.
+    static var displaySupportsDolbyVision: Bool { AetherEngine.displayCapabilities.supportsDolbyVision }
+
     /// Stereo with Subwoofer (#614): a stereo fold that keeps the LFE.
     static func audioShaping() -> AudioShaping {
         StereoWithSubwoofer.isOn() ? AudioShaping(maxChannels: 2, lfeMixDB: StereoWithSubwoofer.lfeMixDB) : AudioShaping()
@@ -660,6 +663,14 @@ final class AetherPlayer: ObservableObject {
         options.retainsSessionCacheAfterStop = true
         // Engine takes it only for SDR below the screen's size and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)
+        // Settings > Playback > Dolby Vision (#811).
+        let dvMode = DolbyVisionProfile7Mode.current()
+        let dv = dvMode.hostValues(dualLayerBuilt: false)
+        appliedDolbyVisionMode = dvMode == .dualLayer ? .foldCurves : dvMode
+        dolbyVisionEnhancementLayer = nil
+        enhancementLayerURL = url
+        options.foldsDolbyVisionFEL = dv.foldsCurves
+        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnly : .automatic
 
         do {
             // Opens on the host's audio pick. Switching once the engine lists its tracks rebuilds
@@ -668,6 +679,7 @@ final class AetherPlayer: ObservableObject {
             try await engine.load(url: url, startPosition: startTime, options: options,
                                   audioSourceStreamIndex: audioStreamIndex.flatMap { Int32(exactly: $0) })
             if userIntendsToPlay, rate != 1 { engine.setRate(rate) }
+            if engine.sourceDVProfile == 7 { probeEnhancementLayer(url: url, headers: headers) }
             seedVideoSize()
         } catch {
             failLoad(error)
@@ -941,6 +953,104 @@ final class AetherPlayer: ObservableObject {
 
     /// The source has audio and the engine could not build a way to play it.
     var audioIsDropped: Bool { engine.audioDelivery == .droppedNoPipeline }
+
+    // MARK: - Details
+
+    /// The Dolby Vision mode the current load applied; a Dual Layer pick plays as FEL Curves here.
+    private(set) var appliedDolbyVisionMode: DolbyVisionProfile7Mode?
+    /// FEL or MEL for the current Profile 7 load, probed after it starts; nil otherwise.
+    private(set) var dolbyVisionEnhancementLayer: DolbyVisionLayerType?
+    private var enhancementLayerURL: URL?
+
+    /// How the current Dolby Vision source is reaching the screen; nil when not DV.
+    private var dolbyVisionPlayback: DolbyVisionPlayback? {
+        DolbyVisionPlayback(sourceProfile: engine.sourceDVProfile,
+                            convertedTo81: engine.dolbyVisionConversion == .profile7ToProfile81,
+                            onSoftwareRoute: engine.videoRoute == .software,
+                            presentsDolbyVision: engine.videoFormat == .dolbyVision,
+                            presentsHDR: engine.videoFormat != .sdr,
+                            panelSupportsDolbyVision: Self.displaySupportsDolbyVision)
+    }
+
+    /// "720p → 1080p (ML)" while the upscale stage runs; nil when it never started.
+    private var upscaleSummary: String? {
+        guard let status = engine.activeUpscale else { return nil }
+        if status.disabledReason != nil { return String(localized: "Stopped") }
+        let size = "\(Int(status.sourceSize.height))p → \(Int(status.targetSize.height))p"
+        guard let ml = status.mlScale else { return "\(size) (MetalFX)" }
+        let mlOnly = status.degraded || abs(status.sourceSize.height * CGFloat(ml) - status.targetSize.height) < 2
+        return mlOnly ? "\(size) (ML)" : "\(size) (ML + MetalFX)"
+    }
+
+    /// What the engine read from the file, for the Details pane.
+    var detailsHost: PlaybackDetails.Host {
+        let hdr: PlaybackDetails.HDRFormat? = switch engine.sourceVideoFormat {
+        case .hdr10: .hdr10
+        case .hdr10Plus: .hdr10Plus
+        case .hlg: .hlg
+        case .sdr, .dolbyVision: nil
+        }
+        return PlaybackDetails.Host(
+            dolbyVision: dolbyVisionPlayback, enhancementLayer: dolbyVisionEnhancementLayer,
+            profile7Mode: engine.sourceDVProfile == 7 ? appliedDolbyVisionMode : nil, upscale: upscaleSummary,
+            dvProfile: engine.sourceDVProfile, dvBLCompatID: engine.sourceDVBLCompatID, hdr: hdr,
+            bitDepth: engine.sourceVideoStreamFormat?.bitDepth, colorMatrix: engine.sourceVideoStreamFormat?.matrix)
+    }
+
+    /// Reads the stream head once more for the RPU's el_type, off the start path.
+    private func probeEnhancementLayer(url: URL, headers: [String: String]) {
+        Task { [weak self] in
+            let layer = await Task.detached(priority: .utility) { () -> DolbyVisionLayerType? in
+                switch try? AetherEngine.probeDolbyVisionEnhancementLayer(url: url, options: LoadOptions(httpHeaders: headers)) {
+                case .fel: .full
+                case .mel: .minimal
+                default: nil
+                }
+            }.value
+            guard let self, self.enhancementLayerURL == url else { return }
+            self.dolbyVisionEnhancementLayer = layer
+        }
+    }
+
+    /// The engine's decoder labels and 1 Hz telemetry for the Details pane; nil fields while idle.
+    func advancedStats() -> AetherAdvancedStats {
+        let t = engine.diagnostics.liveTelemetry
+        return AetherAdvancedStats(
+            backend: engine.activeVideoDecoder,
+            audioBridge: engine.activeAudioDecoder,
+            audioDelivery: Self.audioDeliveryLabel(engine.audioDelivery),
+            instantBitrateMbps: t?.instantBitrateMbps,
+            averageBitrateMbps: t?.averageBitrateMbps,
+            audioBridgeBitrateMbps: t?.audioBridgeBitrateMbps,
+            observedFps: t?.observedFps,
+            droppedFrameCount: t?.droppedFrameCount,
+            forwardBufferSeconds: t?.forwardBufferSeconds,
+            cachedBytes: t?.cachedBytes,
+            networkThroughputMbps: t?.networkThroughputMbps,
+            networkTransferredBytes: t?.networkTransferredBytes,
+            avSyncGapMs: t?.avSyncGapMs,
+            producerRestartCount: t?.producerRestartCount,
+            muxedBytesLifetime: t?.muxedBytesLifetime,
+            serverBytesSentLifetime: t?.serverBytesSentLifetime,
+            serverRequestCount: t?.serverRequestCount,
+            demuxerBytesFetched: t?.demuxerBytesFetched,
+            audioBridgeLiveBytes: t?.audioBridgeLiveBytes,
+            rssMb: t?.rssMb
+        )
+    }
+
+    /// Exhaustive on purpose: a case the engine adds should fail the build here, not render blank.
+    private static func audioDeliveryLabel(_ delivery: AudioDelivery) -> String? {
+        switch delivery {
+        case .none: return nil
+        case .noAudioInSource: return String(localized: "No audio in source")
+        case .streamCopy: return String(localized: "Stream copy")
+        case .bridged: return String(localized: "Bridged")
+        case .decoded: return String(localized: "Decoded")
+        case .droppedNoPipeline: return String(localized: "Video only (audio dropped)")
+        case .playerManaged: return "AVFoundation"
+        }
+    }
 
     /// A still of the loaded file at `seconds`, keyframe-snapped and cached by the engine.
     /// nil when the source cannot open a second reader.

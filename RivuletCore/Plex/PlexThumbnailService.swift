@@ -142,16 +142,9 @@ final class PlexThumbnailService {
             let urlString = "\(serverURL)/library/parts/\(partId)/indexes/\(quality)"
             // print("🖼️ Trying BIF URL: \(urlString)")
 
-            guard var urlComponents = URLComponents(string: urlString) else {
-                print("⚠️ Failed to create URL components")
-                continue
-            }
-            urlComponents.queryItems = [
-                URLQueryItem(name: "X-Plex-Token", value: authToken)
-            ]
-
-            guard let url = urlComponents.url else {
-                print("⚠️ Failed to create URL from components")
+            // The token rides the header below: a URL holding it would be kept in the URL cache.
+            guard let url = URL(string: urlString) else {
+                print("⚠️ Failed to create URL")
                 continue
             }
 

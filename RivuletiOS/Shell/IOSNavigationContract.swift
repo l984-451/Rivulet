@@ -29,9 +29,11 @@ struct IOSPlexDetailRoute: Hashable {
     let item: MediaItem
     let sourceID: String
 
-    init(item: MediaItem, scope: String) {
+    /// `source` is the tile tapped when it shows a different item from the one the page opens (Discover's
+    /// TMDB tile for your own copy), so the zoom still starts from it.
+    init(item: MediaItem, scope: String, source: MediaItem? = nil) {
         self.item = item
-        sourceID = Self.sourceID(item, scope: scope)
+        sourceID = Self.sourceID(source ?? item, scope: scope)
     }
 
     static func sourceID(_ item: MediaItem, scope: String) -> String {
@@ -94,11 +96,14 @@ private struct IOSPlexDestinations: ViewModifier {
             .navigationDestination(for: MediaLibrary.self) { IOSLibraryPage(library: $0).iosPlexActionHost() }
             .navigationDestination(for: IOSPlexHubRoute.self) { IOSPlexHubGridView(route: $0).iosPlexActionHost() }
             .navigationDestination(for: IOSPlexPlaylistRoute.self) { IOSPlexPlaylistView(route: $0).iosPlexActionHost() }
+            .iosMusicDestinations()
     }
 
     @ViewBuilder
     private func detail(_ item: MediaItem, sourceID: String) -> some View {
-        if let namespace {
+        if let album = item.musicAlbum {
+            IOSAlbumPage(album: album)
+        } else if let namespace {
             IOSPlexDetailView(item: item)
                 .iosPlexActionHost()
                 .navigationTransition(.zoom(sourceID: sourceID, in: namespace))

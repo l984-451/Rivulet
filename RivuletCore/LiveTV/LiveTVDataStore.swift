@@ -1069,6 +1069,12 @@ class LiveTVDataStore: ObservableObject {
 
     // MARK: - EPG Loading
 
+    /// Re-reads one source's guide from its server, past the provider's cache.
+    func refreshGuide(sourceID: String) async {
+        await providers[sourceID]?.discardGuideCache()
+        await loadEPG(startDate: Date(), hours: Self.refreshWindowHours)
+    }
+
     /// How far before now a full EPG load keeps programmes: the live player's
     /// timeline splits a stream's rewind window at the programmes it reaches
     /// into, and those have ended (`LiveTimelineLayout.maximumLookback`).
@@ -1630,14 +1636,21 @@ class LiveTVDataStore: ObservableObject {
             .sorted { key($0) < key($1) }
     }
 
+    /// Off the main actor: two regexes per programme held it for seconds on a big lineup.
     private func rememberEventSlots() {
-        let seen = epg.compactMap { id, programs in
-            eventSlotIds.contains(id) ? nil
-                : programs.contains { $0.isPregameBlock || $0.isEmptySlot } ? id : nil
+        let epg = epg, known = eventSlotIds
+        Task { [weak self] in
+            let seen = await Task.detached(priority: .utility) { Self.eventSlotChannels(in: epg, excluding: known) }.value
+            guard let self, !seen.isEmpty else { return }
+            eventSlotIds.formUnion(seen)
+            userDefaults.set(Array(eventSlotIds), forKey: eventSlotsKey)
         }
-        guard !seen.isEmpty else { return }
-        eventSlotIds.formUnion(seen)
-        userDefaults.set(Array(eventSlotIds), forKey: eventSlotsKey)
+    }
+
+    nonisolated static func eventSlotChannels(in epg: [String: [UnifiedProgram]], excluding known: Set<String>) -> [String] {
+        epg.compactMap { id, programs in
+            known.contains(id) ? nil : programs.contains { $0.isPregameBlock || $0.isEmptySlot } ? id : nil
+        }
     }
 
     func loadFavorites() {

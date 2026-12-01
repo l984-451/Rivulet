@@ -66,12 +66,7 @@ enum MusicPresenter {
 
     /// A Music request the server did not answer: the app's notice card, one OK button.
     static func reportFailure(_ error: Error, from presenter: UIViewController? = nil) {
-        let message = switch error as? MediaProviderError {
-        case .unreachable: String(localized: "Couldn't reach the server.")
-        case .unauthorized: String(localized: "The server didn't accept your sign-in.")
-        case .notFound: String(localized: "The server no longer has this item.")
-        default: String(localized: "The server didn't answer as expected.")
-        }
+        let message = MusicActions.failureMessage(error)
         top(from: presenter)?.present(
             ConfirmationPopupViewController(title: String(localized: "Couldn't Load"), message: message, confirmTitle: String(localized: "OK"),
                                             cancelTitle: nil, onConfirm: {}),
@@ -105,7 +100,7 @@ enum MusicPresenter {
         let ref = MediaItemRef(providerID: provider.id, itemID: parts[1])
         switch parts[0] {
         case "artist": show(.artist(ref))
-        case "play": MusicMenus.play({ try await provider.tracks(for: ref) })
+        case "play": MusicActions.play({ try await provider.tracks(for: ref) })
         case "playlist":
             Task {
                 for library in (try? await provider.musicLibraries()) ?? [] {

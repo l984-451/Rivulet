@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 //
-//  Home rows the user asks for in Settings > Home > Rows: Favorite Movies and Favorite
-//  TV Shows (off by default), one row each per server, and the playlists switched on there
+//  Home rows the user asks for in Settings > Home > Rows: Favorite Movies, Favorite
+//  TV Shows and Favorite Albums (off by default), one row each per server, and the playlists switched on there
 //  (`HomePlaylistPins`). The hero reads the same lists. Both apps fetch them here and
 //  each draws the result in its own Home.
 //
@@ -20,6 +20,8 @@ nonisolated struct PersonalRow: Sendable, Equatable {
     /// The library a favorites row follows on Home; nil for a playlist.
     var libraryKey: String?
     var items: [MediaItem]
+    /// The server user the items were fetched for (`MediaProvider.accountID`); a row of another user is never kept.
+    var accountID: String?
 }
 
 nonisolated enum PersonalRows {
@@ -27,15 +29,24 @@ nonisolated enum PersonalRows {
     /// Tiles per row. None of these rows pages; a playlist's own page lists the rest.
     static let rowLimit = 50
 
+    /// The video kinds with a favorites row: the Favorites page's poster grid and the hero read only these.
+    static let videoFavoriteKinds: [MediaLibrary.LibraryKind] = [.movies, .shows]
+
     /// The library kinds with a favorites row. Mixed libraries (home videos) have none.
-    static let favoriteKinds: [MediaLibrary.LibraryKind] = [.movies, .shows]
+    /// A music library's favorites are its albums on every server (Plex: rated above three stars).
+    static let favoriteKinds: [MediaLibrary.LibraryKind] = videoFavoriteKinds + [.music]
 
     static let favoritesChangedNotification = Notification.Name("homeFavoritesSettingChanged")
 
     static let playlistRowPrefix = "rivulet.playlist."
 
     private static func favoritesKey(_ kind: MediaLibrary.LibraryKind) -> String {
-        HomeSettingsScope.key(kind == .shows ? "showHomeFavoriteShows" : "showHomeFavoriteMovies")
+        let base = switch kind {
+        case .shows: "showHomeFavoriteShows"
+        case .music: "showHomeFavoriteAlbums"
+        default: "showHomeFavoriteMovies"
+        }
+        return HomeSettingsScope.key(base)
     }
 
     /// Off by default, so a fresh install's Home is still what the servers say.
@@ -49,7 +60,11 @@ nonisolated enum PersonalRows {
     }
 
     static func favoritesIdentifier(_ kind: MediaLibrary.LibraryKind) -> String {
-        kind == .shows ? "rivulet.favorites.shows" : "rivulet.favorites.movies"
+        switch kind {
+        case .shows: "rivulet.favorites.shows"
+        case .music: "rivulet.favorites.albums"
+        default: "rivulet.favorites.movies"
+        }
     }
 
     static func playlistRowID(providerID: String, playlistID: String) -> String {
@@ -57,17 +72,25 @@ nonisolated enum PersonalRows {
     }
 
     static func favoritesTitle(_ kind: MediaLibrary.LibraryKind) -> String {
-        kind == .shows ? String(localized: "Favorite TV Shows") : String(localized: "Favorite Movies")
+        switch kind {
+        case .shows: String(localized: "Favorite TV Shows")
+        case .music: String(localized: "Favorite Albums")
+        default: String(localized: "Favorite Movies")
+        }
     }
 
-    /// The hero source that shows a favorites kind.
-    static func heroSource(_ kind: MediaLibrary.LibraryKind) -> HeroSources.Source {
-        kind == .shows ? .favoriteShows : .favoriteMovies
+    /// The hero source that shows a favorites kind; albums have none.
+    static func heroSource(_ kind: MediaLibrary.LibraryKind) -> HeroSources.Source? {
+        switch kind {
+        case .shows: .favoriteShows
+        case .movies: .favoriteMovies
+        default: nil
+        }
     }
 
     /// The kinds whose favorites are fetched: a Home row or a hero source asks for them.
     static var wantedKinds: [MediaLibrary.LibraryKind] {
-        favoriteKinds.filter { showsFavorites($0) || HeroSources.isOn(heroSource($0)) }
+        favoriteKinds.filter { kind in showsFavorites(kind) || heroSource(kind).map(HeroSources.isOn) == true }
     }
 
     /// Every playlist the hero or Home shows, hero pins after row pins, once each.
@@ -128,11 +151,14 @@ nonisolated enum PersonalRows {
                 if !items.isEmpty {
                     next.append(PersonalRow(id: id, providerID: request.provider.id, title: favoritesTitle(request.kind),
                                             identifier: favoritesIdentifier(request.kind),
-                                            libraryKey: request.libraryKey, items: Array(items.prefix(rowLimit))))
+                                            libraryKey: request.libraryKey, items: Array(items.prefix(rowLimit)),
+                                            accountID: request.provider.accountID))
                 }
             } catch {
                 DiagLog.error(.servers, "\(request.provider.kind) favorites failed: \(DiagLog.describe(error))")
-                if let kept = previous.first(where: { $0.id == id }) { next.append(kept) }
+                if let kept = previous.first(where: { $0.id == id && $0.accountID == request.provider.accountID }) {
+                    next.append(kept)
+                }
             }
         }
         for pin in pins {
@@ -143,20 +169,24 @@ nonisolated enum PersonalRows {
                 let items = try await provider.playlistEntries(ref).entries.prefix(rowLimit).map(\.item)
                 guard !items.isEmpty else { continue }
                 next.append(PersonalRow(id: id, providerID: pin.providerID, title: currentTitle(pin) ?? pin.title,
-                                        identifier: id, libraryKey: nil, items: items))
+                                        identifier: id, libraryKey: nil, items: items, accountID: provider.accountID))
             } catch {
                 DiagLog.error(.servers, "\(provider.kind) pinned playlist failed: \(DiagLog.describe(error))")
-                if let kept = previous.first(where: { $0.id == id }) { next.append(kept) }
+                if let kept = previous.first(where: { $0.id == id && $0.accountID == provider.accountID }) {
+                    next.append(kept)
+                }
             }
         }
         return next
     }
 
     /// Drops the rows nothing asks for now, so a row just switched off leaves Home before the refetch ends.
-    static func keeping(_ rows: [PersonalRow], kinds: [MediaLibrary.LibraryKind], pins: [HomePlaylistPins.Pin]) -> [PersonalRow] {
+    /// A row fetched for another user of its server goes too (`accountFor` names the server's current one).
+    static func keeping(_ rows: [PersonalRow], kinds: [MediaLibrary.LibraryKind], pins: [HomePlaylistPins.Pin],
+                        accountFor: (String) -> String? = { _ in nil }) -> [PersonalRow] {
         let wanted = Set(pins.map { playlistRowID(providerID: $0.providerID, playlistID: $0.playlistID) }
             + kinds.map(favoritesIdentifier))
-        return rows.filter { wanted.contains($0.identifier) }
+        return rows.filter { wanted.contains($0.identifier) && $0.accountID == accountFor($0.providerID) }
     }
 
     /// The rows Home draws, not those fetched for the hero alone.

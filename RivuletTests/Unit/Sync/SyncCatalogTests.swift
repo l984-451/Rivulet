@@ -24,6 +24,7 @@ final class SyncCatalogTests: XCTestCase {
         XCTAssertTrue(SyncCatalog.isSynced("homePlaylistPins_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("showHomeFavoriteMovies_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("showHomeFavoriteShows_user_7"))
+        XCTAssertTrue(SyncCatalog.isSynced("showHomeFavoriteAlbums_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("homeHeroSources_user_7"))
         XCTAssertTrue(SyncCatalog.isSynced("homeHeroSources"), "a profile-less device")
         XCTAssertTrue(SyncCatalog.isSynced("heroPlaylistPins_user_7"))
@@ -58,6 +59,7 @@ final class SyncCatalogTests: XCTestCase {
             "plexClientIdentifier", "plexDirectCertificateHashesByAddress", "selectedPlexUserId",
             "homeStreamingQuality", "awayStreamingQuality", "upscaleLowResolution", "audioSyncOffsetMs",
             "subtitleDelayByMedia", "subtitleHeightUnits", "downloadQuality", "iosShowPlaylists",
+            "picturePosition", "pictureNudgeTop", "pictureNudgeBottom",
             "recentSearchItems", "iosRecentSearches", "lastSeenBuild", "setupComplete",
             "liveTVRecentChannelIds", "liveTVViewings", "liveTVEventSlotChannelIds",
             // The switch itself and its bookkeeping.

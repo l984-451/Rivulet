@@ -13,6 +13,11 @@
 import XCTest
 @testable import Rivulet
 
+private actor LookupCount {
+    private(set) var value = 0
+    func bump() { value += 1 }
+}
+
 @MainActor
 final class PlexProviderSeamTests: XCTestCase {
 
@@ -206,6 +211,16 @@ final class PlexProviderSeamTests: XCTestCase {
         XCTAssertEqual(network.libraryCalls.first?.collections, true)
     }
 
+    /// Highest Rated read `rating`, which an IMDb-agent library leaves empty (the score is `audienceRating`).
+    func test_highestRated_sortsOnAudienceRatingThenTitle() async throws {
+        let network = StubNetwork()
+        let library = MediaLibrary(id: "7", providerID: "plex:test", title: "Movies", kind: .movies)
+        _ = try await provider(network).items(in: library, sort: .ratingDesc, page: Page(offset: 0, limit: 50))
+        XCTAssertEqual(network.libraryCalls.first?.sort, "audienceRating:desc,titleSort")
+        XCTAssertEqual(LibrarySortOption.ratingDesc.apiParameter, network.libraryCalls.first?.sort)
+        XCTAssertEqual(LibrarySortOption.ratingDesc.rawValue, "rating:desc", "the persisted key does not change")
+    }
+
     func test_libraryItemsURL_putsStartWithSizeAndTheFilter() throws {
         let url = try XCTUnwrap(PlexNetworkManager.libraryItemsURL(
             serverURL: "http://plex.test", sectionId: "7", start: 50, size: 25, sort: "addedAt:desc",
@@ -262,6 +277,24 @@ final class PlexProviderSeamTests: XCTestCase {
                       TitleMatch(kind: .movie, externalIDs: [:], plexGUID: "g/b")]
         let items = try await provider(network).ownedItems(matching: titles, limit: 1)
         XCTAssertEqual(items.map(\.ref.itemID), ["a"])
+    }
+
+    /// Discover asks every Plex server about a row at once: an uncached title goes to plex.tv once.
+    func test_ownedItems_twoServersAskingAtOnceShareOneLookup() async throws {
+        let count = LookupCount()
+        let lookup: @Sendable (TitleMatch, String) async -> String? = { _, _ in
+            await count.bump()
+            try? await Task.sleep(for: .milliseconds(200))
+            return "plex://movie/shared"
+        }
+        let first = provider(StubNetwork(), lookup: lookup)
+        let second = provider(StubNetwork(), lookup: lookup)
+        let titles = [TitleMatch(kind: .movie, externalIDs: ["tmdb": "90210"], plexGUID: nil)]
+        async let a = first.ownedItems(matching: titles, limit: 10)
+        async let b = second.ownedItems(matching: titles, limit: 10)
+        _ = try await (a, b)
+        let lookups = await count.value
+        XCTAssertEqual(lookups, 1)
     }
 
     func test_ownedItems_noGuidsMakesNoRequest() async throws {

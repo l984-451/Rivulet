@@ -217,7 +217,7 @@ final class MusicNowPlayingViewController: UIViewController, UIGestureRecognizer
         observeQueue()
         applyStage(animated: false)
         menuTask = Task { [weak self] in
-            await MusicMenus.loadPlaylists()
+            await MusicActions.loadPlaylists()
             self?.refreshMenu()
         }
     }

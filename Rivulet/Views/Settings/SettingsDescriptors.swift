@@ -34,6 +34,8 @@ enum SettingsDescriptorStore {
         // so they cannot have their own entry. Fall back on the row KIND, which
         // is what the panel wants to explain anyway.
         if id.hasPrefix("homeRow_") { return descriptors["homeRowItem"] }
+        if id.hasPrefix("embyUser_") || id.hasPrefix("jellyfinUser_") { return descriptors["serverUserRow"] }
+        if id.hasPrefix("embyRemove_") || id.hasPrefix("jellyfinRemove_") { return descriptors["serverUserRemoveRow"] }
         if id.hasPrefix("pinnedCollection_") { return descriptors["pinnedCollection"] }
         if id.hasPrefix("homePlaylist_") { return descriptors["homePlaylist"] }
         if id.hasPrefix("fav_") { return descriptors["liveTVFavoriteRow"] }
@@ -42,6 +44,8 @@ enum SettingsDescriptorStore {
         if id.hasPrefix("al_") { return descriptors["audioLanguage"] }
         if id.hasPrefix("sl_") { return descriptors["subtitleLanguage"] }
         if id.hasPrefix("hs_") { return descriptors["heightSpeakers"] }
+        if id == "dv7_dualLayer" { return descriptors["dolbyVisionDualLayer"] }
+        if id.hasPrefix("dv7_") { return descriptors["dolbyVision"] }
         if id.hasPrefix("sm_") { return descriptors["subtitleMode"] }
         if id.hasPrefix("ai_") { return descriptors["appIcon"] }
         if id.hasPrefix("hh_") { return descriptors["homeHero"] }
@@ -155,6 +159,10 @@ enum SettingsDescriptorStore {
             icon: "star",
             description: "Select to show or hide your favorite TV shows on Home. Once they are shown, hold Select to move them up or down."
         ),
+        "homeFavoriteAlbums": SettingDescriptor(
+            icon: "star",
+            description: "Select to show or hide your favorite albums on Home. Once they are shown, hold Select to move them up or down."
+        ),
         "homeFavoriteChannels": SettingDescriptor(
             icon: "star",
             description: "Select to show or hide your favorite Live TV channels on Home. Once they are shown, hold Select to move them up or down."
@@ -214,7 +222,7 @@ enum SettingsDescriptorStore {
         ),
         "useIntroDB": SettingDescriptor(
             icon: "magnifyingglass",
-            description: "Fills in missing intro, recap and credits markers from introdb.app."
+            description: "Fills in missing intro, recap and credits markers from introdb.app and TheIntroDB."
         ),
         "promptResumeOrRestart": SettingDescriptor(
             icon: "questionmark.circle",
@@ -268,7 +276,11 @@ enum SettingsDescriptorStore {
             icon: "hifispeaker.2",
             description: "Plays surround soundtracks as stereo with the subwoofer channel mixed into left and right, for 2.1 speakers on a stereo connection."
         ),
-        "dolbyVisionFEL": SettingDescriptor(
+        "dolbyVision": SettingDescriptor(
+            icon: "4k.tv",
+            description: "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10."
+        ),
+        "dolbyVisionDualLayer": SettingDescriptor(
             icon: "4k.tv",
             description: "Composes both layers of Dolby Vision Profile 7 FEL on a Dolby Vision TV. Plays without AirPlay or Picture in Picture, and E-AC3 Atmos loses its objects."
         ),
@@ -446,6 +458,30 @@ enum SettingsDescriptorStore {
             icon: "arrow.clockwise",
             description: "Reload this server's libraries and Home rows now."
         ),
+        "serverUserRow": SettingDescriptor(
+            icon: "person.crop.circle",
+            description: "Switch to this user. Each user has their own Continue Watching, watched state and favorites."
+        ),
+        "serverUserRemoveRow": SettingDescriptor(
+            icon: "person.crop.circle.badge.minus",
+            description: "Remove this user from Rivulet. The user stays on the server."
+        ),
+        "embyAddUser": SettingDescriptor(
+            icon: "person.badge.plus",
+            description: "Sign in another user of this server, for example a child's, and switch between users from the profile in the sidebar."
+        ),
+        "embyRemoveUser": SettingDescriptor(
+            icon: "person.crop.circle.badge.minus",
+            description: "Remove a user you added from Rivulet."
+        ),
+        "jellyfinAddUser": SettingDescriptor(
+            icon: "person.badge.plus",
+            description: "Sign in another user of this server, for example a child's, and switch between users from the profile in the sidebar."
+        ),
+        "jellyfinRemoveUser": SettingDescriptor(
+            icon: "person.crop.circle.badge.minus",
+            description: "Remove a user you added from Rivulet."
+        ),
         "embySignOut": SettingDescriptor(
             icon: "rectangle.portrait.and.arrow.right",
             description: "Sign out of this \(embyName) server and remove its saved credentials."
@@ -481,6 +517,10 @@ enum SettingsDescriptorStore {
         "refreshChannels": SettingDescriptor(
             icon: "arrow.clockwise",
             description: "Reloads this source's channels and guide."
+        ),
+        "refreshGuide": SettingDescriptor(
+            icon: "calendar.badge.clock",
+            description: "Reloads the guide only, for when it stays empty or out of date."
         ),
         "removeSource": SettingDescriptor(
             icon: "trash",
@@ -687,6 +727,8 @@ enum SettingsDescriptorStore {
         case .plexServerDetail: return ("server.rack", .systemOrange)
         case .jellyfin: return ("server.rack", .systemPurple)
         case .emby: return ("server.rack", .systemGreen)
+        case .jellyfinAddUser, .jellyfinRemoveUser: return ("person.2.fill", .systemPurple)
+        case .embyAddUser, .embyRemoveUser: return ("person.2.fill", .systemGreen)
         case .iptv: return ("tv.and.mediabox", .systemBlue)
         case .libraries: return ("sidebar.squares.left", .systemPurple)
         case .homeRows: return ("rectangle.grid.1x2", .systemTeal)
@@ -702,6 +744,7 @@ enum SettingsDescriptorStore {
         case .skipIntervalPicker: return ("forward.fill", .systemBlue)
         case .skipBackIntervalPicker: return ("backward.fill", .systemBlue)
         case .heightSpeakersPicker: return ("hifispeaker.2", .systemCyan)
+        case .dolbyVisionPicker: return ("4k.tv", .systemIndigo)
         case .subtitleModePicker: return ("captions.bubble", .systemYellow)
         case .autoplayLimitPicker: return ("moon.zzz", .systemPurple)
         case .homeQualityPicker: return ("house.fill", .systemBlue)

@@ -3,14 +3,31 @@
 
 import SwiftUI
 
-/// Every server's favorite movies, then shows (`FavoritesFeed`). Parity source:
-/// RivuletiOS/Plex/Library/IOSFavoritesView.swift.
+/// Every server's favorites (`FavoritesFeed`) on the library page's pieces: a hero of its own titles
+/// and the poster grid the Browse page uses (`FavoritesPage`), with the favorite albums in a row below,
+/// filled as each server answers, with the library's Sort and Filter menus.
+/// Parity source: RivuletiOS/Plex/Library/IOSFavoritesView.swift.
 struct MacFavoritesView: View {
     @EnvironmentObject private var browse: BrowseStore
+    /// Same key as the tvOS library hero setting.
+    @AppStorage("showLibraryHero") private var showHero = true
+    @AppStorage("macLibrarySort.\(FavoritesPage.libraryKey)") private var sortRaw = LibrarySortOption.titleAsc.rawValue
+    @State private var filter = LibraryFilter.remembered(FavoritesPage.libraryKey)
     /// Nil until the first load lands.
     @State private var items: [MediaItem]?
 
+    private var sort: LibrarySortOption { LibrarySortOption(rawValue: sortRaw) ?? .titleAsc }
+
+    /// Show: All, Unwatched or Watched, over the two flags.
+    private var show: Binding<String> {
+        Binding(get: { filter.unwatchedOnly ? "unwatched" : filter.watchedOnly ? "watched" : "all" },
+                set: { filter.unwatchedOnly = $0 == "unwatched"; filter.watchedOnly = $0 == "watched" })
+    }
+
     var body: some View {
+        let shown = FavoritesPage.videos(items ?? [], filter: filter, sort: sort)
+        let albums = FavoritesPage.albums(items ?? [], filter: filter)
+        let heroItems = showHero ? FavoritesPage.heroItems(shown) : []
         Group {
             if let items, items.isEmpty {
                 ContentUnavailableView {
@@ -18,33 +35,64 @@ struct MacFavoritesView: View {
                 } description: {
                     Text("Right-click a movie or show, then choose Add to Favorites.")
                 }
-            } else if let items {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        section("Movies", items.filter { $0.kind == .movie })
-                        section("Shows", items.filter { $0.kind != .movie })
+            } else if items != nil, shown.isEmpty, albums.isEmpty {
+                ContentUnavailableView("No favorites match this filter.", systemImage: "heart")
+            } else if items != nil {
+                MacHeroFeed(rows: [], heroItems: heroItems, banners: []) {
+                    if !shown.isEmpty { MacPosterGrid(items: shown, loadMore: nil) }
+                    if !albums.isEmpty {
+                        MacShelfView(hub: MediaHub(id: "favorites.albums", providerID: "", title: String(localized: "Albums"),
+                                                style: .shelf, items: albums))
                     }
-                    .padding(.vertical, 20)
                 }
+                .safeAreaPadding(.top, heroItems.isEmpty ? 20 : 0)
             } else {
                 ProgressView()
             }
         }
         .navigationTitle("Favorites")
+        .toolbar {
+            if items?.isEmpty == false {
+                ToolbarItem {
+                    Menu {
+                        Picker("Sort By", selection: $sortRaw) {
+                            ForEach(FavoritesPage.sortOptions, id: \.self) { Text($0.displayName).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
+                }
+                ToolbarItem {
+                    Menu {
+                        Picker("Show", selection: show) {
+                            Text("All").tag("all")
+                            Text("Unwatched").tag("unwatched")
+                            Text("Watched").tag("watched")
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Filter", systemImage: filter.isActive ? "line.3.horizontal.decrease.circle.fill"
+                                                                     : "line.3.horizontal.decrease")
+                    }
+                }
+            }
+        }
+        .onChange(of: filter) { _, new in LibraryFilter.remember(new, for: FavoritesPage.libraryKey) }
         .macPageRefresh { Task { await load() } }
         // A favorite change and playback both bump the revision, so the page follows.
         .task(id: browse.watchStateRevision) { await load() }
     }
 
-    @ViewBuilder
-    private func section(_ title: LocalizedStringKey, _ items: [MediaItem]) -> some View {
-        if !items.isEmpty {
-            Text(title).font(.title3.bold()).padding(.horizontal, MacMetrics.pageMargin)
-            MacPosterGrid(items: items, loadMore: nil)
-        }
-    }
-
+    /// The first load adds tiles as each server answers; a refresh gathers the new list aside and
+    /// swaps it in once, so the grid is never emptied under the viewer.
     private func load() async {
-        items = await FavoritesFeed.load(from: browse.allProviders)
+        let isFirst = items == nil
+        var fresh: [MediaItem] = []
+        for await batch in FavoritesFeed.arrivals(from: browse.allProviders, kinds: PersonalRows.favoriteKinds) {
+            if isFirst { items = FavoritesPage.arrived(items ?? [], batch) } else { fresh = FavoritesPage.arrived(fresh, batch) }
+        }
+        guard !Task.isCancelled else { return }
+        items = isFirst ? items ?? [] : fresh
     }
 }

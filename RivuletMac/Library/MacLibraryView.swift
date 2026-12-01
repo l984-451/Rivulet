@@ -226,8 +226,8 @@ private struct MacLibraryBrowseView: View {
             filterOptions = (try? await provider.filterOptions(in: library)) ?? LibraryFilterOptions()
         }
         .task(id: "\(queryKey)|\(browse.watchStateRevision)") {
-            // Nothing claimed and nothing shown: a first page that was cancelled when the view left.
-            if loadedQuery != queryKey || (slots.slots.isEmpty && slots.claimedPages.isEmpty) {
+            // Nothing shown: a first page cancelled when the view left, which may still hold its claim.
+            if loadedQuery != queryKey || slots.slots.isEmpty {
                 await restart()
             } else if loadedRevision != browse.watchStateRevision {
                 await refetchLoaded()

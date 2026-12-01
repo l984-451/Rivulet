@@ -46,6 +46,13 @@ extension BrowseStore {
                 self?.reloadPersonalRows()
             }
             .store(in: &cancellables)
+        // Favorite Albums waits on the music libraries, which load apart from Home.
+        MusicLibraries.shared.$libraries.dropFirst().removeDuplicates()
+            .sink { [weak self] _ in
+                self?.homeSettingsRevision += 1
+                self?.reloadPersonalRows()
+            }
+            .store(in: &cancellables)
     }
 
     /// Refetches the favorites and playlists rows. A failed row keeps its last items.
@@ -54,18 +61,12 @@ extension BrowseStore {
         let (selected, secondary) = providersInPlay
         let providers = (selected.map { [$0] } ?? []) + secondary
         let shown = Set(providers.map(\.id))
-        // Libraries pinned to Home, less the ones hidden from the sidebar.
-        let candidates = libraries.compactMap { library -> (provider: any MediaProvider, library: MediaLibrary, key: String)? in
-            guard let provider = providers.first(where: { $0.id == library.providerID }),
-                  library.isPinnedToHome,
-                  isSidebarLibraryShown(library) else { return nil }
-            return (provider, library, library.id)
-        }
+        let candidates = personalCandidates(providers: providers)
         let kinds = PersonalRows.wantedKinds
         let favorites = PersonalRows.requests(libraries: candidates, kinds: kinds)
         let pins = PersonalRows.wantedPins.filter { shown.contains($0.providerID) }
 
-        let kept = PersonalRows.keeping(personalRows, kinds: kinds, pins: pins)
+        let kept = PersonalRows.keeping(personalRows, kinds: kinds, pins: pins, accountFor: { registry.provider(for: $0)?.accountID })
         if kept != personalRows { personalRows = kept }
         guard !favorites.isEmpty || !pins.isEmpty else { return }
 
@@ -80,6 +81,24 @@ extension BrowseStore {
             guard !Task.isCancelled else { return }
             personalRows = next
         }
+    }
+
+    /// Libraries pinned to Home, less the ones hidden from the sidebar, plus the music libraries
+    /// (`MusicLibraries`) that Favorite Albums reads: they never reach `libraries`, which feeds Home's shelves.
+    private func personalCandidates(providers: [any MediaProvider]) -> [(provider: any MediaProvider, library: MediaLibrary, key: String)] {
+        (libraries + MusicLibraries.shared.libraries).compactMap { library in
+            guard let provider = providers.first(where: { $0.id == library.providerID }),
+                  library.isPinnedToHome,
+                  isSidebarLibraryShown(library) else { return nil }
+            return (provider, library, library.id)
+        }
+    }
+
+    /// Whether a signed-in server has a shown music library to take favorite albums from, so Settings offers the row.
+    var offersAlbumFavorites: Bool {
+        let (selected, secondary) = providersInPlay
+        return !PersonalRows.requests(libraries: personalCandidates(providers: (selected.map { [$0] } ?? []) + secondary),
+                                      kinds: [.music]).isEmpty
     }
 
     // MARK: - Home's rows
@@ -135,7 +154,7 @@ extension BrowseStore {
                                            kind: .shelf(hiddenID: id), isOn: !HomeRowSettings.isHidden(id)))
         }
         if offersFavorites {
-            for kind in PersonalRows.favoriteKinds {
+            for kind in PersonalRows.favoriteKinds where kind != .music || offersAlbumFavorites {
                 entries.append(HomeRowEntry(id: PersonalRows.favoritesIdentifier(kind), title: PersonalRows.favoritesTitle(kind),
                                                kind: .favorites(kind), isOn: PersonalRows.showsFavorites(kind)))
             }

@@ -902,6 +902,7 @@ private struct IOSPlexPlayerScreen: View {
     @State private var showsChapters = false
     @State private var subtitleSearch: SubtitleSearchModel?
     @State private var showsWatchTogether = false
+    @State private var showsDetails = false
     /// A passing note: Watch Together's, or the session's own.
     @State private var notice: PlaybackNotice?
     @ObservedObject private var room = WatchTogetherSession.shared
@@ -946,6 +947,7 @@ private struct IOSPlexPlayerScreen: View {
                 selectSubtitle: session.selectSubtitle,
                 searchSubtitles: session.subtitleSearchAvailable ? { subtitleSearch = session.makeSubtitleSearch() } : nil,
                 stepAudioDelay: player.stepAudioDelay,
+                details: { showsDetails = true },
                 pictureInPicture: controller.startPictureInPicture,
                 toggleMute: { player.setMuted(!player.isMuted) },
                 setFillsScreen: { player.fillsScreen = $0 },
@@ -996,6 +998,9 @@ private struct IOSPlexPlayerScreen: View {
         }
         .sheet(item: $subtitleSearch) { model in
             IOSSubtitleSearchPane(model: model)
+        }
+        .sheet(isPresented: $showsDetails) {
+            IOSPlayerDetailsPane { PlaybackDetails.sections(for: session.request, host: player.detailsHost, stats: player.advancedStats()) }
         }
         .task(id: session.request.id) { await session.refreshSubtitleSearch() }
         .sheet(isPresented: $showsWatchTogether) {

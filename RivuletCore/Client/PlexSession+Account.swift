@@ -9,6 +9,9 @@ extension PlexSession {
     func installProfileHooks() {
         PlexUserProfileManager.onProfileChanged = { [weak self] in
             guard let self else { return }
+            // The queue reports progress with whichever token is current.
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
             contentSessionChanged()
             // Locked: nothing loads, and the last profile's rows must not stay up.
             if !isConfigured { clearContent() }

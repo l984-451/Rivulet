@@ -134,6 +134,11 @@ struct MacHeroFeed<Below: View>: View {
             onHeroShown()
         }
         .loadsYearInReview(into: $yearInReviewOnHome, when: showsYearInReview)
+        // The pages' full-screen backdrops are slow the first time; load them before they open.
+        .task(id: yearInReviewOnHome?.id) {
+            guard let art = yearInReviewOnHome?.artwork else { return }
+            for url in art.backdrops + art.posters { _ = await MacArtworkCache.shared.image(for: url) }
+        }
         .sheet(item: $openYearInReview) { session in
             YearInReviewPages(session: session) { MacImage(url: $0) }
                 .frame(minWidth: 960, idealWidth: 1120, minHeight: 600, idealHeight: 700)

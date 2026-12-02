@@ -92,6 +92,13 @@ struct YearInReviewSession: Identifiable {
     func imageURL(_ path: String?, width: Int, height: Int) -> URL? {
         path.flatMap { image($0, width, height) }
     }
+
+    /// What the pages will ask for, at the sizes they ask for it, so a host can load it ahead:
+    /// full-screen backdrops (slow the first time, while the server scales them) and posters.
+    var artwork: (backdrops: [URL], posters: [URL]) {
+        ([review.firstPlay, review.topShow, review.topArtist].compactMap { imageURL($0?.art, width: 1920, height: 1080) },
+         review.topMovies.compactMap { imageURL($0.poster, width: 520, height: 780) })
+    }
 }
 
 // MARK: - Glow
@@ -151,7 +158,7 @@ private struct YearInReviewLoader: ViewModifier {
             }
             let found = await YearInReviewStore.home(year: year)
             guard !Task.isCancelled else { return }
-            session = found
+            session = found.flatMap { YearInReviewStore.isRemoved($0) ? nil : $0 }
         }
     }
 }

@@ -612,6 +612,10 @@ enum SettingsDescriptorStore {
             icon: "list.bullet.rectangle",
             description: "Release notes for every version of Rivulet."
         ),
+        "yearInReview": SettingDescriptor(
+            icon: "sparkles",
+            description: "Your year on Rivulet: what you watched most, your biggest day and when you watch."
+        ),
         "licensesLegal": SettingDescriptor(
             icon: "doc.text.fill",
             description: "Rivulet's license and the open-source software it uses, including FFmpeg (LGPL), libdovi, and Sentry."

@@ -3115,6 +3115,28 @@
         }
       }
     },
+    "Year in Review" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahresrückblick"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ανασκόπηση χρονιάς"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilan de l’année"
+          }
+        }
+      }
+    },
     "Your copy is %lld seconds longer than the room's, so it may not line up." : {
       "localizations" : {
         "de" : {

@@ -306,20 +306,26 @@ enum YearInReviewStore {
         return result
     }
 
-    /// Home's year: the selected Plex server's, else the first other server that has one. Nil when
-    /// there is none or the profile removed it.
+    /// The year Home last loaded, removed from Home or not: Settings > About opens it from there.
+    private(set) static var latest: YearInReviewSession?
+
+    /// Home's year: the selected Plex server's, else the first other server that has one. Home leaves
+    /// out one the profile removed (`isRemoved`).
     static func home(year: Int) async -> YearInReviewSession? {
+        latest = await find(year: year)
+        return latest
+    }
+
+    private static func find(year: Int) async -> YearInReviewSession? {
         let auth = PlexAuthManager.shared
         if let serverURL = auth.selectedServerURL, let token = auth.selectedServerToken,
            let review = await load(serverURL: serverURL, token: token, year: year) {
-            let session = YearInReviewSession(review: review, serverURL: serverURL, token: token,
-                                              profileID: PlexUserProfileManager.shared.selectedUser?.id ?? 0)
-            return isRemoved(session) ? nil : session
+            return YearInReviewSession(review: review, serverURL: serverURL, token: token,
+                                       profileID: PlexUserProfileManager.shared.selectedUser?.id ?? 0)
         }
         for provider in MediaProviderRegistry.shared.secondaryProviders where provider.kind != .plex {
             if let review = await load(provider: provider, year: year) {
-                let session = YearInReviewSession(review: review, provider: provider)
-                return isRemoved(session) ? nil : session
+                return YearInReviewSession(review: review, provider: provider)
             }
         }
         return nil

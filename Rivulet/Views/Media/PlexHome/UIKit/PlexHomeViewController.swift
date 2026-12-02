@@ -8163,6 +8163,13 @@ extension PlexHomeViewController {
         guard session?.id != yearInReview?.id || session?.review != yearInReview?.review else { return }
         yearInReview = session
         setNeedsSnapshotApply()
+        if let art = session?.artwork {
+            // The pages' full-screen backdrops are slow the first time; load them before they open.
+            Task {
+                for url in art.backdrops { _ = await ImageCacheManager.shared.image(for: url, quality: .full) }
+                for url in art.posters { _ = await ImageCacheManager.shared.image(for: url, quality: .thumb) }
+            }
+        }
         #if DEBUG
         // `-YearInReviewOpen YES` opens the pages as soon as they load.
         if session != nil, UserDefaults.standard.bool(forKey: "YearInReviewOpen") { presentYearInReview() }

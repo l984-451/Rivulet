@@ -131,6 +131,9 @@ enum HomeSectionKind: Equatable {
     /// Search mode only — the results' tab bar (`SearchTabBarCell`), shown when two or more
     /// categories have results.
     case searchTabs
+    /// Search mode only — Top Results: the best matches as a 3-column grid of cards
+    /// (`SearchLockupCell`), from `topResults`.
+    case searchTopResults
     /// Home only — the Year in Review banner, one card.
     case yearInReview
     /// A row of What's On cards, from `liveCards`: Home's Favorite Channels (#623), and Search's
@@ -167,6 +170,8 @@ struct HomeSectionData {
     var people: [MediaPerson] = []
     /// The Favorite Channels row.
     var liveCards: [LiveCardItem] = []
+    /// Search's Top Results grid.
+    var topResults: [SearchTopResult] = []
 
     /// True when this section holds music (artist/album/track). Sections are
     /// content-uniform (a whole row / library is music or not), so the first
@@ -330,6 +335,24 @@ struct HomeSectionData {
             hubKey: nil,
             hubIdentifier: nil
         )
+    }
+
+    /// Search mode: Top Results, the best matches as a grid of cards.
+    static func searchTopResults(_ results: [SearchTopResult]) -> HomeSectionData {
+        var section = HomeSectionData(
+            id: HomeSectionID.searchGroup("top"),
+            kind: .searchTopResults,
+            title: nil,
+            headerStyle: .swiftUIInfiniteRow,
+            totalSize: nil,
+            items: [],
+            watchlistItems: [],
+            heroItems: [],
+            hubKey: nil,
+            hubIdentifier: nil
+        )
+        section.topResults = results
+        return section
     }
 
     /// Search mode: the results' tab bar.
@@ -1359,21 +1382,20 @@ final class PlexHomeViewController: UIViewController {
         searchTabs = SearchTab.visible(withResultsIn: categories)
         searchTab = SearchTab.resolved(searchTab, in: searchTabs)
 
-        let bar: [HomeSectionData] = searchTabs.isEmpty ? [] : [.searchTabs()]
+        // One category or none: no bar, and the page is that category in full, since a Top
+        // Results grid would only show part of it. People and music, found nowhere else, follow.
+        guard !searchTabs.isEmpty else {
+            let only = SearchTab.allCases.filter { $0 != .topResults && categories.contains($0) }
+            return only.flatMap { categorySections($0, results) } + otherResultSections(results)
+        }
+        let bar: [HomeSectionData] = [.searchTabs()]
         switch searchTab {
         case .topResults:
-            return bar + topResultsSections(results)
-        case .movies:
-            return bar + gridRows(.movies, items: results.named.filter { $0.kind == .movie },
-                                  columns: MediaRowMetrics.posterFullCount)
-        case .shows:
-            return bar + gridRows(.shows, items: results.named.filter { $0.kind == .show },
-                                  columns: MediaRowMetrics.posterFullCount)
-        case .episodes:
-            return bar + gridRows(.episodes, items: results.episodes, columns: Self.episodeGridColumns)
-        case .liveTV:
-            return bar + liveRows(live, onNowTitle: String(localized: "On Now"),
-                                  comingUpTitle: String(localized: "Coming Up"), idPrefix: "live.tab")
+            let picked = SearchTopResults.pick(trimmedSearchQuery, titles: results.named,
+                                               episodes: results.episodes, live: live)
+            return bar + [.searchTopResults(picked)] + otherResultSections(results)
+        case .movies, .shows, .episodes, .liveTV:
+            return bar + categorySections(searchTab, results)
         }
     }
 
@@ -1389,42 +1411,49 @@ final class PlexHomeViewController: UIViewController {
 
     /// Episode stills across a row: the episode card is a quarter of the grid.
     private static let episodeGridColumns = 4
-    /// Most guide results Top Results draws; the Live TV tab draws all of them.
-    private static let topResultsLiveLimit = LiveProgramSearch.resultLimit
 
-    /// Every kind of result: Movies & TV, Live TV, then each collection and genre shelf, People,
-    /// Episodes & Seasons, and Music.
-    private func topResultsSections(_ results: SearchPageResults) -> [HomeSectionData] {
-        let shelves = SearchResults.distinct(results.plex.shelves + results.others.shelves,
-                                             excluding: Set(results.named.map(\.ref)))
-        let people = Self.interleave(results.plex.people, results.others.people)
+    /// A category's full list: Movies and TV Shows as poster grids with their collections below,
+    /// Episodes & Seasons as a grid of stills, Live TV as what is on now and what starts later.
+    private func categorySections(_ tab: SearchTab, _ results: SearchPageResults) -> [HomeSectionData] {
+        switch tab {
+        case .movies, .shows:
+            let kind: MediaKind = tab == .movies ? .movie : .show
+            let titles = results.named.filter { $0.kind == kind }
+            return gridRows(tab, items: titles, columns: MediaRowMetrics.posterFullCount)
+                + collectionRows(results, of: kind, excluding: Set(titles.map(\.ref)))
+        case .episodes:
+            return gridRows(.episodes, items: results.episodes, columns: Self.episodeGridColumns)
+        case .liveTV:
+            return liveRows(results.live, onNowTitle: String(localized: "On Now"),
+                            comingUpTitle: String(localized: "Coming Up"), idPrefix: "live.tab")
+        case .topResults:
+            return []
+        }
+    }
+
+    /// Each matching collection of `kind` as a row, without the titles already in the grid above.
+    /// Genres are not search results: a genre's name matching the query says little about its titles.
+    private func collectionRows(_ results: SearchPageResults, of kind: MediaKind,
+                                excluding shown: Set<MediaItemRef>) -> [HomeSectionData] {
+        let collections = (results.plex.shelves + results.others.shelves).filter {
+            $0.kind == .collection && $0.items.first?.kind == kind
+        }
         let labelsServers = ServerDataStore.shared.labelsServers
-
-        var sections: [HomeSectionData] = []
-        if !results.named.isEmpty {
-            sections.append(.searchGrid(id: .searchGroup("titles"), title: String(localized: "Movies & TV"),
-                                        items: results.named))
-        }
-        // After the library's own titles, always in this place, so the rows never move between
-        // queries: what is on now, then what starts later.
-        sections += liveRows(Array(results.live.prefix(Self.topResultsLiveLimit)),
-                             onNowTitle: String(localized: "Live TV · On Now"),
-                             comingUpTitle: String(localized: "Live TV · Coming Up"), idPrefix: "live")
-        for (index, shelf) in shelves.enumerated() {
-            let title = shelf.kind == .collection
-                ? String(localized: "\(shelf.name) · Collection")
-                : String(localized: "\(shelf.name) · Genre")
-            var section = HomeSectionData.searchGrid(id: .searchGroup("shelf:\(index):\(shelf.name)"), title: title,
-                                                     items: shelf.items)
+        return SearchResults.distinct(collections, excluding: shown).enumerated().map { index, shelf in
+            var section = HomeSectionData.searchGrid(
+                id: .searchGroup("collection:\(kind.rawValue):\(index):\(shelf.name)"),
+                title: String(localized: "\(shelf.name) · Collection"), items: shelf.items)
             section.sourceBadge = shelf.items.first.flatMap { Self.sourceBadge(for: $0.ref, labelsServers: labelsServers) }
-            sections.append(section)
+            return section
         }
+    }
+
+    /// People and music: no tab of their own, so they follow Top Results (or a lone category).
+    private func otherResultSections(_ results: SearchPageResults) -> [HomeSectionData] {
+        var sections: [HomeSectionData] = []
+        let people = Self.interleave(results.plex.people, results.others.people)
         if !people.isEmpty {
             sections.append(.searchPeople(people: people))
-        }
-        if !results.episodes.isEmpty {
-            sections.append(.searchGrid(id: .searchGroup("episodes"), title: String(localized: "Episodes & Seasons"),
-                                        items: results.episodes))
         }
         // Other servers' music is not browsable here, so Music is Plex's. Tap routing reads the
         // metas index-for-index.
@@ -1462,6 +1491,24 @@ final class PlexHomeViewController: UIViewController {
             liveSearchRows[id] = results
             return .searchLive(id: id, title: title,
                                cards: results.map { $0.card(now: now) }.markingRecordings(recordings))
+        }
+    }
+
+    /// A Top Results card: a title opens its detail page (the grid mixes kinds, so there is no
+    /// carousel to page through); a programme on now plays, a later one opens its menu.
+    private func handleTopResultTap(_ result: SearchTopResult?) {
+        switch result {
+        case .title(let item):
+            saveRecentSearchItem(item)
+            selectMediaItem(item)
+        case .live(let live):
+            if live.isOnNow(at: Date()) {
+                playLiveChannel(live.featured.channel)
+            } else {
+                presentLiveCardMenu(live.card(), otherAirings: Array(live.otherAirings), sourceFrame: focusedTileFrame())
+            }
+        case nil:
+            return
         }
     }
 
@@ -3183,6 +3230,7 @@ final class PlexHomeViewController: UIViewController {
         collectionView.register(SearchRecentsCell.self, forCellWithReuseIdentifier: SearchRecentsCell.reuseID)
         collectionView.register(SearchStateCell.self, forCellWithReuseIdentifier: SearchStateCell.reuseID)
         collectionView.register(SearchTabBarCell.self, forCellWithReuseIdentifier: SearchTabBarCell.reuseID)
+        collectionView.register(SearchLockupCell.self, forCellWithReuseIdentifier: SearchLockupCell.reuseID)
 
         view.addSubview(collectionView)
         NSLayoutConstraint.activate([
@@ -3264,6 +3312,8 @@ final class PlexHomeViewController: UIViewController {
             return makeGridSectionLayout(section: section)
         case .searchPrompt, .searchState, .searchTabs:
             return makeSearchFullWidthLayout()
+        case .searchTopResults:
+            return makeSearchTopResultsLayout()
         case .yearInReview:
             return makeHubSectionLayout(section: section, isContinueWatching: false, tile: MediaRowMetrics.yearInReview)
         }
@@ -3363,6 +3413,26 @@ final class PlexHomeViewController: UIViewController {
         let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
         let section = NSCollectionLayoutSection(group: group)
         section.contentInsetsReference = .none
+        return section
+    }
+
+    /// Top Results: three cards across on the grid's 3-column width, as the Apple TV app's search.
+    private func makeSearchTopResultsLayout() -> NSCollectionLayoutSection {
+        let columns = 3
+        let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+            widthDimension: .absolute(MediaRowMetrics.gridWidth(columns: columns)),
+            heightDimension: .absolute(SearchLockupCell.height)))
+        let group = NSCollectionLayoutGroup.horizontal(
+            layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
+                                               heightDimension: .absolute(SearchLockupCell.height)),
+            repeatingSubitem: item, count: columns)
+        group.interItemSpacing = .fixed(MediaRowMetrics.tileGap)
+        let section = NSCollectionLayoutSection(group: group)
+        // Margins from the PANEL edge, like every other row.
+        section.contentInsetsReference = .none
+        section.interGroupSpacing = MediaRowMetrics.tileGap
+        section.contentInsets = NSDirectionalEdgeInsets(top: 24, leading: MediaRowMetrics.rowLeading,
+                                                        bottom: 56, trailing: MediaRowMetrics.rowTrailing)
         return section
     }
 
@@ -3494,7 +3564,7 @@ final class PlexHomeViewController: UIViewController {
         let loadedCount: Int
         switch section.kind {
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
-             .searchPrompt, .searchState, .searchTabs, .yearInReview:
+             .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview:
             loadedCount = 0
         case .continueWatching, .recentlyAdded, .recommendations, .grid, .discoverList,
              .searchGrid:
@@ -3717,6 +3787,11 @@ final class PlexHomeViewController: UIViewController {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SearchStateCell.reuseID, for: indexPath) as! SearchStateCell
             cell.configure(state: currentSearchState)
             cell.onRetry = { [weak self] in self?.submitSearch() }
+            return cell
+
+        case .searchTopResults:
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SearchLockupCell.reuseID, for: indexPath) as! SearchLockupCell
+            if let result = section.topResults[safe: indexPath.item] { cell.configure(result) }
             return cell
 
         case .searchTabs:
@@ -4270,6 +4345,8 @@ final class PlexHomeViewController: UIViewController {
             case .searchTabs:
                 // One stable item: switching tabs swaps the sections below, never the bar under focus.
                 ids = [HomeItemID(sectionID: section.id, itemID: "search-tabs")]
+            case .searchTopResults:
+                ids = section.topResults.map { HomeItemID(sectionID: section.id, itemID: $0.id) }
             case .yearInReview:
                 ids = [HomeItemID(sectionID: section.id, itemID: "year-in-review")]
             }
@@ -4312,7 +4389,7 @@ final class PlexHomeViewController: UIViewController {
         switch kind {
         case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .searchGrid, .searchPeople, .liveChannels: return true
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .searchTabs, .yearInReview: return false
+             .sortHeader, .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview: return false
         }
     }
 
@@ -4535,7 +4612,7 @@ final class PlexHomeViewController: UIViewController {
                            imageURL: person.imageURL)
             return cell
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .searchTabs, .yearInReview:
+             .sortHeader, .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview:
             return nil
         }
     }
@@ -4590,7 +4667,7 @@ final class PlexHomeViewController: UIViewController {
         case .searchPeople:
             presentPersonPage(section.people[itemIndex])
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .searchTabs, .yearInReview:
+             .sortHeader, .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview:
             return
         }
     }
@@ -4604,7 +4681,7 @@ final class PlexHomeViewController: UIViewController {
             break
         case .hero, .watchlist, .watchlistGrid, .recommendations, .grid, .discoverList,
              .recommendationsLoading, .recommendationsError, .sortHeader,
-             .searchPrompt, .searchState, .searchTabs, .yearInReview, .searchGrid, .searchPeople, .liveChannels:
+             .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview, .searchGrid, .searchPeople, .liveChannels:
             return  // No pagination for these (hubKey == nil)
         }
         guard itemIndex >= section.items.count - 5 else { return }
@@ -4680,7 +4757,7 @@ final class PlexHomeViewController: UIViewController {
         case .watchlist:
             presentWatchlistTileMenu(sectionID: sectionID, itemIndex: itemIndex)
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .searchTabs, .yearInReview, .searchPeople:
+             .sortHeader, .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview, .searchPeople:
             return  // hero / state cells and people don't get menus
         }
     }
@@ -4848,7 +4925,7 @@ final class PlexHomeViewController: UIViewController {
             }
             return playableItem(section.items[itemIndex])
         case .watchlist, .watchlistGrid, .hero, .grid, .recommendationsLoading,
-             .recommendationsError, .sortHeader, .searchPrompt, .searchState, .searchTabs, .yearInReview, .searchPeople,
+             .recommendationsError, .sortHeader, .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview, .searchPeople,
              .liveChannels:
             return nil
         }
@@ -6200,6 +6277,8 @@ final class PlexHomeViewController: UIViewController {
             return  // the embedded buttons open their own menus
         case .searchPrompt, .searchState, .searchTabs:
             return  // recents pills / Try Again are FocusableActionButtons
+        case .searchTopResults:
+            handleTopResultTap(section.topResults[safe: indexPath.item])
         case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .searchGrid, .searchPeople, .liveChannels:
             return  // shelf rows route taps through their own delegate (handleShelfTap)
         case .grid:
@@ -7001,7 +7080,7 @@ final class PlexHomeViewController: UIViewController {
         let section = sectionsSnapshot[sectionIndex]
         switch section.kind {
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
-             .searchPrompt, .searchState, .searchTabs, .yearInReview, .searchPeople, .liveChannels:
+             .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview, .searchPeople, .liveChannels:
             return nil
         case .continueWatching, .recentlyAdded, .recommendations, .grid, .discoverList,
              .searchGrid:
@@ -7296,7 +7375,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
              .liveChannels:
             break
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .grid,
-             .watchlistGrid, .searchPrompt, .searchState, .searchTabs, .yearInReview:
+             .watchlistGrid, .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview:
             return true
         }
 
@@ -7334,7 +7413,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
             previewHiddenRowID != nil && section.id.raw == previewHiddenRowID
         switch section.kind {
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
-             .searchPrompt, .searchState, .searchTabs, .yearInReview, .searchGrid, .searchPeople, .watchlistGrid:
+             .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview, .searchGrid, .searchPeople, .watchlistGrid:
             return  // No pagination for these (the watchlist is fetched whole)
         case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .liveChannels:
             return  // Shelf rows paginate from their own willDisplay (shelfWillDisplay)
@@ -7377,6 +7456,16 @@ extension PlexHomeViewController: UICollectionViewDelegate {
                 [weak self] in self?.removeYearInReview()
             }
             present(TileMenuPopupViewController(sections: [[remove]], sourceFrame: focusedTileFrame()), animated: false)
+            return
+        }
+        if case .searchTopResults = section.kind {
+            guard let result = section.topResults[safe: indexPath.item] else { return }
+            switch result {
+            case .title(let item):
+                presentTileMenu(for: item, isContinueWatching: false)
+            case .live(let live):
+                presentLiveCardMenu(live.card(), otherAirings: Array(live.otherAirings), sourceFrame: focusedTileFrame())
+            }
             return
         }
         // Watchlist tiles are Discover entries, not library items: they get the
@@ -8208,7 +8297,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
             // (ported from MediaLibraryViewController.updateLeftEdgeGuide).
             break
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
-             .searchPrompt, .searchState, .searchTabs, .yearInReview:
+             .searchPrompt, .searchState, .searchTabs, .searchTopResults, .yearInReview:
             leftEdgeFocusGuide.preferredFocusEnvironments = []
             return
         }

@@ -72,12 +72,13 @@ nonisolated enum SearchResults {
         return merged
     }
 
-    /// Per server: Movies, TV Shows, each collection and genre shelf, People, Episodes & Seasons. With
-    /// several servers each server's own, in `providerOrder`. People show only under All.
+    /// Per server: Movies, TV Shows, each collection shelf, People, Episodes & Seasons. With several
+    /// servers each server's own, in `providerOrder`. People show only under All. Genres are not
+    /// search results: a genre named like the query says little about its titles.
     static func groups(_ hits: SearchHits, scope: Scope, providerOrder: [String]) -> [Group] {
         let visible = hits.titles.filter { scope.includes($0.kind) }
         let people = scope == .all ? hits.people : []
-        let shelves = hits.shelves.compactMap { shelf -> SearchShelf? in
+        let shelves = hits.shelves.filter { $0.kind == .collection }.compactMap { shelf -> SearchShelf? in
             var shelf = shelf
             shelf.items = shelf.items.filter { scope.includes($0.kind) }
             return shelf.items.isEmpty ? nil : shelf

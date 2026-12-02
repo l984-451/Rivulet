@@ -56,7 +56,9 @@ struct IOSPlexSearchView: View {
     /// A Live TV source is set up; its guide may still be loading.
     private var hasLiveTV: Bool { !liveStore.sources.isEmpty }
 
-    private var hasResults: Bool { !groups.isEmpty || !shownLiveResults.isEmpty }
+    private var hasResults: Bool {
+        scope == .topResults ? !topPicks.isEmpty || !peopleGroups.isEmpty : !groups.isEmpty || !shownLiveResults.isEmpty
+    }
 
     @ViewBuilder
     private var content: some View {
@@ -83,6 +85,15 @@ struct IOSPlexSearchView: View {
                 // The Live TV scope is all guide; elsewhere the sections say what they are.
                 let liveOnly = scope == .liveTV
                 List {
+                    if scope == .topResults {
+                        // The best matches of every kind, then people, found nowhere else.
+                        if !topPicks.isEmpty {
+                            Section(String(localized: "Top Results")) {
+                                ForEach(topPicks) { topRow($0, now: now) }
+                            }
+                        }
+                        ForEach(peopleGroups) { group($0) }
+                    }
                     ForEach(groups[..<split]) { group($0) }
                     // What is on now, then what starts later, each its own section.
                     if !onNow.isEmpty {
@@ -113,6 +124,33 @@ struct IOSPlexSearchView: View {
         }
     }
 
+    /// A Top Results entry: a title as its usual row, a programme as its Live TV row.
+    @ViewBuilder
+    private func topRow(_ result: SearchTopResult, now: Date) -> some View {
+        switch result {
+        case .title(let item):
+            NavigationLink(value: item) { IOSPlexSearchRow(item: item) }
+        case .live(let live):
+            liveRow(live, now: now)
+        }
+    }
+
+    /// The best matches across kinds, for Top Results (`SearchTopResults`); the scopes hold the rest.
+    private var topPicks: [SearchTopResult] {
+        guard scope == .topResults else { return [] }
+        let titles = results.titles
+        return SearchTopResults.pick(trimmedQuery, titles: titles.filter { $0.kind == .movie || $0.kind == .show },
+                                     episodes: titles.filter { $0.kind == .episode || $0.kind == .season },
+                                     live: liveResults)
+    }
+
+    /// People have no scope of their own, so Top Results lists them below its best matches.
+    private var peopleGroups: [SearchResults.Group] {
+        guard scope == .topResults else { return [] }
+        return SearchResults.groups(results, scope: .all, providerOrder: browse.providerOrder)
+            .filter { $0.section == .people }
+    }
+
     /// On now plays the channel; anything later opens its details. The menu adds the other channels showing it.
     private func liveRow(_ result: LiveSearchResult, now: Date) -> some View {
         let featured = result.featured
@@ -134,14 +172,8 @@ struct IOSPlexSearchView: View {
         }
     }
 
-    /// Top Results draws as many guide results as the tvOS page; the Live TV scope all of them.
-    private var shownLiveResults: [LiveSearchResult] {
-        switch scope {
-        case .liveTV: liveResults
-        case .topResults: Array(liveResults.prefix(LiveProgramSearch.resultLimit))
-        case .movies, .shows, .episodes: []
-        }
-    }
+    /// The Live TV scope's sections; Top Results takes its programmes into `topPicks`.
+    private var shownLiveResults: [LiveSearchResult] { scope == .liveTV ? liveResults : [] }
 
     /// Only the Live TV results, against the guide as it is now; the servers are not asked again.
     private func refreshLiveResults() async {
@@ -206,7 +238,7 @@ struct IOSPlexSearchView: View {
 
     /// By kind; with several servers, each server's own, under its name.
     private var groups: [SearchResults.Group] {
-        guard let libraryScope = scope.libraryScope else { return [] }
+        guard scope != .topResults, let libraryScope = scope.libraryScope else { return [] }
         return SearchResults.groups(results, scope: libraryScope, providerOrder: browse.providerOrder)
     }
 

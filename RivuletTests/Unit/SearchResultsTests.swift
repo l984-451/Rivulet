@@ -79,15 +79,15 @@ final class SearchResultsTests: XCTestCase {
         MediaPerson(id: name, name: name, role: nil, imageURL: nil, providerID: provider)
     }
 
-    func test_groups_order_titlesThenShelvesThenPeopleThenEpisodes() {
+    func test_groups_order_titlesThenCollectionsThenPeopleThenEpisodes_noGenres() {
         let hits = SearchHits(
             titles: [item("e", .episode, provider: "plex:a"), item("m", .movie, provider: "plex:a")],
             people: [person("Al", provider: "plex:a")],
             shelves: [SearchShelf(kind: .collection, name: "Christmas", items: [item("c", .movie, provider: "plex:a")]),
                       SearchShelf(kind: .genre, name: "Holiday", items: [item("g", .movie, provider: "plex:a")])])
         let groups = SearchResults.groups(hits, scope: .all, providerOrder: ["plex:a"])
-        XCTAssertEqual(groups.map(\.section), [.movies, .collection("Christmas"), .genre("Holiday"), .people, .episodes])
-        XCTAssertEqual(groups[3].people.map(\.name), ["Al"])
+        XCTAssertEqual(groups.map(\.section), [.movies, .collection("Christmas"), .people, .episodes])
+        XCTAssertEqual(groups[2].people.map(\.name), ["Al"])
     }
 
     func test_shelves_dropTitlesShownAbove_andEmptiedShelves() {
@@ -104,9 +104,11 @@ final class SearchResultsTests: XCTestCase {
     func test_people_onlyUnderAll_andShelvesFollowScope() {
         let hits = SearchHits(
             people: [person("Al", provider: "plex:a")],
-            shelves: [SearchShelf(kind: .genre, name: "G", items: [item("s", .show, provider: "plex:a")])])
+            shelves: [SearchShelf(kind: .collection, name: "C", items: [item("s", .show, provider: "plex:a")]),
+                      SearchShelf(kind: .genre, name: "G", items: [item("t", .show, provider: "plex:a")])])
         XCTAssertEqual(SearchResults.groups(hits, scope: .movies, providerOrder: ["plex:a"]).map(\.section), [])
-        XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).map(\.section), [.genre("G")])
+        XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).map(\.section),
+                       [.collection("C")], "genres are not search results")
     }
 
     func test_people_groupPerServer_withSeveralServers() {

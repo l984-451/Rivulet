@@ -470,3 +470,161 @@ final class SearchTabBarCell: UICollectionViewCell {
         pending = nil
     }
 }
+
+// MARK: - Top Results card
+
+/// A Top Results card, as the Apple TV app's search draws them: a frosted rounded card with the
+/// poster on the left, the title (two lines) and a grey detail line. A guide programme shows its
+/// poster or icon, else its channel's logo, and says whether it is on now in red.
+@MainActor
+final class SearchLockupCell: UICollectionViewCell {
+    static let reuseID = "SearchLockupCell"
+    static let height: CGFloat = 184
+
+    private let card = UIView()
+    private let thumbnail = UIImageView()
+    private let titleLabel = UILabel()
+    private let detailLabel = UILabel()
+    private var imageTask: Task<Void, Never>?
+    private var imageURL: URL?
+
+    private enum Metrics {
+        static let cornerRadius: CGFloat = 24
+        static let thumbnailSize = CGSize(width: 96, height: 144)
+        static let padding: CGFloat = 20
+        static let focusedScale: CGFloat = 1.04
+        static let restingFill = UIColor.white.withAlphaComponent(0.1)
+        static let focusedFill = UIColor.white.withAlphaComponent(0.24)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        card.backgroundColor = Metrics.restingFill
+        card.layer.cornerRadius = Metrics.cornerRadius
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(card)
+
+        // Shadow on the unclipped content view, so the lift reads on focus.
+        contentView.layer.shadowColor = UIColor.black.cgColor
+        contentView.layer.shadowOpacity = 0
+        contentView.layer.shadowRadius = 24
+        contentView.layer.shadowOffset = CGSize(width: 0, height: 14)
+
+        thumbnail.contentMode = .scaleAspectFill
+        thumbnail.clipsToBounds = true
+        thumbnail.layer.cornerRadius = 10
+        thumbnail.layer.cornerCurve = .continuous
+        thumbnail.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        thumbnail.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(thumbnail)
+
+        titleLabel.font = .systemFont(ofSize: 31, weight: .medium)
+        titleLabel.textColor = .white
+        titleLabel.numberOfLines = 2
+        detailLabel.font = .systemFont(ofSize: 25, weight: .regular)
+        detailLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        detailLabel.numberOfLines = 1
+        let text = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        text.axis = .vertical
+        text.spacing = 4
+        text.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(text)
+
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: contentView.topAnchor),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+
+            thumbnail.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Metrics.padding),
+            thumbnail.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            thumbnail.widthAnchor.constraint(equalToConstant: Metrics.thumbnailSize.width),
+            thumbnail.heightAnchor.constraint(equalToConstant: Metrics.thumbnailSize.height),
+
+            text.leadingAnchor.constraint(equalTo: thumbnail.trailingAnchor, constant: Metrics.padding),
+            text.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Metrics.padding),
+            text.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(_ result: SearchTopResult, now: Date = Date()) {
+        switch result {
+        case .title(let item):
+            titleLabel.text = item.kind == .season ? (item.seriesTitle ?? item.displayTitle) : item.displayTitle
+            detailLabel.attributedText = nil
+            detailLabel.text = Self.detail(for: item)
+            thumbnail.contentMode = .scaleAspectFill
+            // Episodes and seasons show the show's poster, as the poster tiles do.
+            load(item.grandparentArtwork?.poster ?? (item.kind == .season ? item.parentArtwork?.poster : nil)
+                 ?? item.artwork.poster)
+        case .live(let live):
+            let program = live.featured.program
+            titleLabel.text = program.displayTitle
+            detailLabel.attributedText = Self.detail(for: live, now: now, font: detailLabel.font)
+            let art = program.posterURL ?? program.iconURL
+            thumbnail.contentMode = art == nil ? .scaleAspectFit : .scaleAspectFill
+            load(art ?? live.featured.channel.logoURL)
+        }
+    }
+
+    /// "Movie · Crime · 2018", "TV Show · Drama · 2019", "Tatort · S2, E5", "Season · Tatort".
+    private static func detail(for item: MediaItem) -> String {
+        let parts: [String?] = switch item.kind {
+        case .movie: [String(localized: "Movie"), item.genres?.first, item.year.map(String.init)]
+        case .show: [String(localized: "TV Show"), item.genres?.first, item.year.map(String.init)]
+        case .episode: [item.seriesTitle, item.episodeCode]
+        case .season: [item.seasonLabel, item.seriesTitle]
+        default: [item.year.map(String.init)]
+        }
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "LIVE · Das Erste" or "On Now · Das Erste" in red, else "Sat 20:15 · Das Erste".
+    private static func detail(for live: LiveSearchResult, now: Date, font: UIFont) -> NSAttributedString {
+        let program = live.featured.program
+        let onNow = live.isOnNow(at: now)
+        let when = onNow
+            ? (program.isLiveAiring ? String(localized: "LIVE") : String(localized: "On Now"))
+            : LiveCardItem.startLabel(program, now: now)
+        let text = NSMutableAttributedString(
+            string: when, attributes: [.foregroundColor: onNow ? UIColor.systemRed : UIColor.white.withAlphaComponent(0.55)])
+        text.append(NSAttributedString(string: " · \(live.featured.channel.name)",
+                                       attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.55)]))
+        text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
+        return text
+    }
+
+    private func load(_ url: URL?) {
+        guard url != imageURL else { return }
+        imageTask?.cancel()
+        imageURL = url
+        thumbnail.image = nil
+        guard let url else { return }
+        imageTask = Task { [weak self] in
+            let image = await ImageCacheManager.shared.image(for: url)
+            guard let self, !Task.isCancelled, self.imageURL == url else { return }
+            self.thumbnail.image = image
+        }
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        let focused = isFocused
+        coordinator.addCoordinatedAnimations {
+            self.transform = focused ? CGAffineTransform(scaleX: Metrics.focusedScale, y: Metrics.focusedScale) : .identity
+            self.card.backgroundColor = focused ? Metrics.focusedFill : Metrics.restingFill
+            self.contentView.layer.shadowOpacity = focused ? 0.35 : 0
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        imageTask?.cancel()
+        imageURL = nil
+        thumbnail.image = nil
+    }
+}

@@ -56,6 +56,11 @@ final class SearchContainerViewController: UIViewController {
             self?.presentMusicDetail(meta)
         }
 
+        // Behind the keyboard and the results alike, so the page reads as one surface.
+        let background = SearchBackgroundView(frame: view.bounds)
+        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(background)
+
         // No safe-area inset for the sidebar pill (#292): the search controller restores its
         // collapsed chrome without it and clips the keyboard. `TVSidebarView` hides the pill instead.
         addChild(searchContainer)
@@ -307,4 +312,26 @@ extension SearchContainerViewController: SidebarTabReselecting {
     func reselectSidebarTab() {
         move(to: .keyboard)
     }
+}
+
+/// The Apple TV app's search surface: a dark slate that lightens slightly toward the top, instead
+/// of black. Measured by eye from the TV app on tvOS 26; it carries no artwork, so it stays calm
+/// behind the keyboard.
+private final class SearchBackgroundView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        let gradient = layer as! CAGradientLayer
+        gradient.colors = [
+            UIColor(red: 0.17, green: 0.21, blue: 0.25, alpha: 1).cgColor,
+            UIColor(red: 0.12, green: 0.15, blue: 0.18, alpha: 1).cgColor,
+        ]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }

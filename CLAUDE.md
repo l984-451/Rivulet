@@ -813,7 +813,8 @@ functions over those signals in the same file (`cost`, `chooseSlot`, `choose`,
   or on a macOS bench** (swiftc the two pure files plus a small `main.swift`;
   the Mac's Vision returns real maps), never in the simulator.
 - **Vision and drawing run on `ContinueWatchingCardCache`'s own serial queue
-  (`offPool`), never in a `Task`.** On Swift's cooperative pool a few cards'
+  (`ContinueWatchingCardCompositor.offPool`; that file extends the compositor),
+  never in a `Task`.** On Swift's cooperative pool a few cards'
   analysis held every thread of a 3-core Apple TV (2nd-gen 4K), and image
   loads and Plex requests queued behind it: Home stayed empty on some
   launches. The simulator has the Mac's cores and never shows it. Top Shelf's

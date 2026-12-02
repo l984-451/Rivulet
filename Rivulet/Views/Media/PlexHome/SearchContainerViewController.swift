@@ -13,6 +13,10 @@ final class SearchContainerViewController: UIViewController {
     private let results = PlexHomeViewController(mode: .search)
     private let searchController: UISearchController
     private let searchContainer: UISearchContainerViewController
+    /// Home's background, as Settings borrows it: the last page's artwork wash under the frosted
+    /// material, on the TV app's slate for when no page has washed yet.
+    private let ambientView = AmbientBackdropView()
+    private let frost = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
 
 
     /// Reports whether a music detail covers the page. Delivered async because callers can run
@@ -57,9 +61,13 @@ final class SearchContainerViewController: UIViewController {
         }
 
         // Behind the keyboard and the results alike, so the page reads as one surface.
-        let background = SearchBackgroundView(frame: view.bounds)
-        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(background)
+        for layer in [SearchBackgroundView(), ambientView, frost] as [UIView] {
+            layer.isUserInteractionEnabled = false
+            layer.frame = view.bounds
+            layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(layer)
+        }
+        frost.isHidden = true
 
         // No safe-area inset for the sidebar pill (#292): the search controller restores its
         // collapsed chrome without it and clips the keyboard. `TVSidebarView` hides the pill instead.
@@ -107,6 +115,11 @@ final class SearchContainerViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         updatePlaceholder()
+        // The colours of the last hero seen on Home or in a library; still while Search is up,
+        // since a wash that followed focus would shift behind the keyboard and the results.
+        ambientView.setAmbient(url: AmbientBackdropView.lastURL)
+        // The frost only over artwork: on the bare slate it would just grey it.
+        frost.isHidden = !ambientView.hasAmbient
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -315,12 +328,12 @@ extension SearchContainerViewController: SidebarTabReselecting {
 }
 
 /// The Apple TV app's search surface: a dark slate that lightens slightly toward the top, instead
-/// of black. Measured by eye from the TV app on tvOS 26; it carries no artwork, so it stays calm
-/// behind the keyboard.
+/// of black. Measured by eye from the TV app on tvOS 26. Search's base: it shows alone until a
+/// page has washed artwork (`AmbientBackdropView.lastURL`), as with Live TV only, where Home is hidden.
 private final class SearchBackgroundView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
 
-    override init(frame: CGRect) {
+    override init(frame: CGRect = .zero) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         let gradient = layer as! CAGradientLayer

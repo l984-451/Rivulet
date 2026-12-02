@@ -913,17 +913,18 @@ final class PlexHomeViewController: UIViewController {
                 updateHomeState()
                 refreshDiscoverHeroState()
                 updateBackdropForCurrentHeroItem()
+                await discoverModel.checkOwnership()
+                refreshDiscoverHeroState()
             }
-            // The sidebar builds LibraryGUIDIndex in the background; on cold
-            // launch our load() races it and the in-library set comes up
-            // empty (every hero/tile shows Watchlist instead of Play).
-            // Re-derive matches whenever the index repopulates.
-            NotificationCenter.default.publisher(for: .libraryGUIDIndexDidUpdate)
+            // The other servers sign in after launch: ask again when they arrive or go.
+            ServerDataStore.shared.$sources
+                .dropFirst()
+                .removeDuplicates()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self else { return }
                     Task { @MainActor in
-                        await self.discoverModel.refreshLibraryMatches()
+                        await self.discoverModel.checkOwnership()
                         self.refreshDiscoverHeroState()
                     }
                 }
@@ -2516,20 +2517,12 @@ final class PlexHomeViewController: UIViewController {
                         titleCheck: HeroTitleCheck(logo: request.logoURL, title: item.showTitle, tmdb: item.heroTMDB))
     }
 
-    /// Discover hero Play, shown only for library-matched items: plays the match directly, falling back
-    /// to the carousel.
+    /// Discover hero Play, shown only for owned titles: plays a server's copy, falling back to the detail.
     private func discoverHeroPlay(_ item: MediaItem) {
-        guard let heroTMDB = discoverListItems[.hero],
-              let index = heroIndex(of: item, in: heroTMDB)
-        else { return }
-        let tmdbItem = heroTMDB[index]
-        Task { @MainActor in
-            // Matched in the library: play the file directly, like the home hero's Play.
-            if let metadata = await discoverModel.libraryMatch(for: tmdbItem) {
-                playItemDirectly(metadata)
-            } else {
-                discoverHeroInfo(item)
-            }
+        if let copy = discoverModel.copies[item.ref] {
+            playResolvingEpisode(copy)
+        } else {
+            discoverHeroInfo(item)
         }
     }
 
@@ -2537,7 +2530,7 @@ final class PlexHomeViewController: UIViewController {
     /// Watchlist (with current on/off state) otherwise.
     private func applyDiscoverHeroState(for item: MediaItem, on cell: HeroOverlayCell?) {
         guard case .discover = mode, let cell else { return }
-        let matched = item.tmdbID.map { discoverModel.inLibraryTMDBIds.contains($0) } ?? false
+        let matched = discoverModel.copies[item.ref] != nil
         let onWatchlist = item.tmdbID.map { watchlistService.contains(tmdbId: $0) } ?? false
         cell.overlay.setMediaItemPrimaryAction(matchedInLibrary: matched, isOnWatchlist: onWatchlist)
     }
@@ -2612,10 +2605,7 @@ final class PlexHomeViewController: UIViewController {
     /// Library-matched items are upgraded first so the chrome offers Play;
     /// metadata-only items get the Watchlist-primary chrome.
     private func discoverHeroInfo(_ item: MediaItem) {
-        Task { @MainActor in
-            let upgraded = await upgradeDiscoverItems([item]).first ?? item
-            presentStandaloneExpandedDetail(upgraded)
-        }
+        presentStandaloneExpandedDetail(upgradeDiscoverItems([item]).first ?? item)
     }
 
     private func heroIndex(of item: MediaItem, in tmdbItems: [TMDBListItem]) -> Int? {
@@ -2637,31 +2627,10 @@ final class PlexHomeViewController: UIViewController {
         applyDiscoverHeroState(for: section.heroMediaItems[heroCurrentIndex], on: cell)
     }
 
-    /// Swap library-matched TMDB items for their provider-backed MediaItems
-    /// so the carousel / detail chrome offers Play + Watched for content the
-    /// user owns; metadata-only items keep the Watchlist primary. Lookups are
-    /// in-memory (LibraryGUIDIndex); the matched items arrive in one batched fetch.
-    private func upgradeDiscoverItems(_ items: [MediaItem]) async -> [MediaItem] {
-        guard let serverURL = authManager.selectedServerURL,
-              let token = authManager.selectedServerToken else { return items }
-        let providerID = MediaProviderRegistry.shared.plexProvider?.id ?? "plex:\(serverURL)"
-        var matches: [(index: Int, entry: LibraryGUIDIndex.Entry)] = []
-        for (i, item) in items.enumerated() {
-            guard let decoded = TMDBMediaMapper.decodeItemID(item.ref.itemID),
-                  item.isMetadataOnly,
-                  discoverModel.inLibraryTMDBIds.contains(decoded.tmdbId),
-                  let entry = await LibraryGUIDIndex.shared.lookup(tmdbId: decoded.tmdbId, type: decoded.type)
-            else { continue }
-            matches.append((i, entry))
-        }
-        guard !matches.isEmpty else { return items }
-        let owned = await LibraryGUIDIndex.items(for: matches.map(\.entry), serverURL: serverURL, authToken: token)
-        var out = items
-        for match in matches {
-            guard let plex = owned[match.entry.ratingKey] else { continue }
-            out[match.index] = PlexMediaMapper.item(plex, providerID: providerID, serverURL: serverURL, authToken: token)
-        }
-        return out
+    /// Swap owned TMDB items for a server's copy so the carousel / detail chrome offers Play + Watched;
+    /// metadata-only items keep the Watchlist primary.
+    private func upgradeDiscoverItems(_ items: [MediaItem]) -> [MediaItem] {
+        items.map { discoverModel.copies[$0.ref] ?? $0 }
     }
 
     // MARK: - State overlays (loading / empty / error / not-connected,
@@ -4350,7 +4319,7 @@ final class PlexHomeViewController: UIViewController {
                 : original.ref.itemID
             let indexPath = IndexPath(item: itemIndex, section: sectionIndex)
             Task { @MainActor in
-                let upgraded = await upgradeDiscoverItems(section.items)
+                let upgraded = upgradeDiscoverItems(section.items)
                 presentPreviewOverlay(
                     items: upgraded,
                     selectedIndex: itemIndex,
@@ -4770,16 +4739,9 @@ final class PlexHomeViewController: UIViewController {
         let item = tmdbItems[itemIndex]
         var actions: [TileMenuAction] = []
 
-        if discoverModel.inLibraryTMDBIds.contains(item.id) {
+        if let copy = discoverModel.copy(of: item) {
             actions.append(TileMenuAction(title: "Details", systemImage: "info.circle") { [weak self] in
-                guard let self else { return }
-                Task { @MainActor in
-                    guard let metadata = await self.discoverModel.libraryMatch(for: item),
-                          let serverURL = self.authManager.selectedServerURL,
-                          let token = self.authManager.selectedServerToken else { return }
-                    let providerID = MediaProviderRegistry.shared.plexProvider?.id ?? "plex:\(serverURL)"
-                    self.selectMediaItem(PlexMediaMapper.item(metadata, providerID: providerID, serverURL: serverURL, authToken: token))
-                }
+                self?.selectMediaItem(copy)
             })
         }
 

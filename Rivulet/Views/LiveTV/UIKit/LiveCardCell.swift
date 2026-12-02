@@ -323,7 +323,8 @@ final class LiveCardCell: UICollectionViewCell {
 
     private static let fieldCache = NSCache<NSURL, UIImage>()
 
-    private static func colorField(for url: URL) async -> UIImage? {
+    /// The colour field for the artwork at `url`, cached. Search's Top Results cards use it too.
+    static func colorField(for url: URL) async -> UIImage? {
         if let cached = fieldCache.object(forKey: url as NSURL) { return cached }
         guard let source = await ImageCacheManager.shared.image(for: url, quality: .thumb)?.cgImage else { return nil }
         let field = await Task.detached(priority: .utility) { colorField(from: source) }.value

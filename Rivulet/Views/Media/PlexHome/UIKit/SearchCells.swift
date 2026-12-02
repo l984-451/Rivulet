@@ -474,23 +474,30 @@ final class SearchTabBarCell: UICollectionViewCell {
 // MARK: - Top Results card
 
 /// A Top Results card, as the Apple TV app's search draws them: a frosted rounded card with the
-/// poster on the left, the title (two lines) and a grey detail line. A guide programme shows its
-/// poster or icon, else its channel's logo, and says whether it is on now in red.
+/// poster on the left, the title (two lines) and a grey detail line. A guide programme says whether
+/// it is on now in red; its image keeps the 2:3 slot without being cropped (`showLive`).
 @MainActor
 final class SearchLockupCell: UICollectionViewCell {
     static let reuseID = "SearchLockupCell"
     static let height: CGFloat = 184
 
     private let card = UIView()
+    /// The 2:3 slot: a colour field, the artwork, and for a guide programme its channel's logo.
+    private let slot = UIView()
+    private let field = UIImageView()
     private let thumbnail = UIImageView()
+    private let logo = UIImageView()
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
     private var imageTask: Task<Void, Never>?
-    private var imageURL: URL?
+    /// What the slot is drawing, so a reused cell drops a load that finishes for its last result.
+    private var shownKey: String?
 
     private enum Metrics {
         static let cornerRadius: CGFloat = 24
         static let thumbnailSize = CGSize(width: 96, height: 144)
+        /// The channel logo in the band under a wide picture.
+        static let logoSize = CGSize(width: 60, height: 22)
         static let padding: CGFloat = 20
         static let focusedScale: CGFloat = 1.04
         static let restingFill = UIColor.white.withAlphaComponent(0.1)
@@ -511,13 +518,23 @@ final class SearchLockupCell: UICollectionViewCell {
         contentView.layer.shadowRadius = 24
         contentView.layer.shadowOffset = CGSize(width: 0, height: 14)
 
+        slot.clipsToBounds = true
+        slot.layer.cornerRadius = 10
+        slot.layer.cornerCurve = .continuous
+        slot.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        slot.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(slot)
+        field.contentMode = .scaleAspectFill
         thumbnail.contentMode = .scaleAspectFill
-        thumbnail.clipsToBounds = true
-        thumbnail.layer.cornerRadius = 10
-        thumbnail.layer.cornerCurve = .continuous
-        thumbnail.backgroundColor = UIColor.white.withAlphaComponent(0.08)
-        thumbnail.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(thumbnail)
+        logo.contentMode = .scaleAspectFit
+        logo.layer.shadowColor = UIColor.black.cgColor
+        logo.layer.shadowOpacity = 0.5
+        logo.layer.shadowRadius = 3
+        logo.layer.shadowOffset = CGSize(width: 0, height: 1)
+        for view in [field, thumbnail, logo] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(view)
+        }
 
         titleLabel.font = .systemFont(ofSize: 31, weight: .medium)
         titleLabel.textColor = .white
@@ -537,12 +554,26 @@ final class SearchLockupCell: UICollectionViewCell {
             card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
 
-            thumbnail.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Metrics.padding),
-            thumbnail.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            thumbnail.widthAnchor.constraint(equalToConstant: Metrics.thumbnailSize.width),
-            thumbnail.heightAnchor.constraint(equalToConstant: Metrics.thumbnailSize.height),
+            slot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Metrics.padding),
+            slot.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            slot.widthAnchor.constraint(equalToConstant: Metrics.thumbnailSize.width),
+            slot.heightAnchor.constraint(equalToConstant: Metrics.thumbnailSize.height),
 
-            text.leadingAnchor.constraint(equalTo: thumbnail.trailingAnchor, constant: Metrics.padding),
+            field.topAnchor.constraint(equalTo: slot.topAnchor),
+            field.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+            field.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            thumbnail.topAnchor.constraint(equalTo: slot.topAnchor),
+            thumbnail.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+            thumbnail.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+            thumbnail.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            // Centred in the band below a picture fitted to the slot's width (16:9: 54 of 144 pt).
+            logo.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+            logo.centerYAnchor.constraint(equalTo: slot.bottomAnchor, constant: -Metrics.thumbnailSize.height / 6),
+            logo.widthAnchor.constraint(equalToConstant: Metrics.logoSize.width),
+            logo.heightAnchor.constraint(equalToConstant: Metrics.logoSize.height),
+
+            text.leadingAnchor.constraint(equalTo: slot.trailingAnchor, constant: Metrics.padding),
             text.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Metrics.padding),
             text.centerYAnchor.constraint(equalTo: card.centerYAnchor),
         ])
@@ -557,18 +588,78 @@ final class SearchLockupCell: UICollectionViewCell {
             titleLabel.text = item.kind == .season ? (item.seriesTitle ?? item.displayTitle) : item.displayTitle
             detailLabel.attributedText = nil
             detailLabel.text = Self.detail(for: item)
-            thumbnail.contentMode = .scaleAspectFill
             // Episodes and seasons show the show's poster, as the poster tiles do.
-            load(item.grandparentArtwork?.poster ?? (item.kind == .season ? item.parentArtwork?.poster : nil)
-                 ?? item.artwork.poster)
+            showPoster(item.grandparentArtwork?.poster ?? (item.kind == .season ? item.parentArtwork?.poster : nil)
+                       ?? item.artwork.poster)
         case .live(let live):
-            let program = live.featured.program
-            titleLabel.text = program.displayTitle
+            titleLabel.text = live.featured.program.displayTitle
             detailLabel.attributedText = Self.detail(for: live, now: now, font: detailLabel.font)
-            let art = program.posterURL ?? program.iconURL
-            thumbnail.contentMode = art == nil ? .scaleAspectFit : .scaleAspectFill
-            load(art ?? live.featured.channel.logoURL)
+            showLive(live)
         }
+    }
+
+    /// A library title's poster, filling the slot.
+    private func showPoster(_ url: URL?) {
+        guard begin(key: "poster|\(url?.absoluteString ?? "")") else { return }
+        thumbnail.contentMode = .scaleAspectFill
+        guard let url else { return }
+        imageTask = Task { [weak self] in
+            let image = await ImageCacheManager.shared.image(for: url)
+            guard let self, !Task.isCancelled else { return }
+            self.thumbnail.image = image
+        }
+    }
+
+    /// A guide programme in the 2:3 slot, never cropped: a portrait image (a real poster) fills
+    /// it; a wide one is shown whole across the slot on a colour field of itself, with the
+    /// channel's logo in the band below; with no programme image, the logo on its own field. The
+    /// image's own shape decides, since many guides declare no icon sizes.
+    private func showLive(_ live: LiveSearchResult) {
+        let program = live.featured.program
+        let art = program.posterURL ?? program.iconURL
+        let channelLogo = live.featured.channel.logoURL
+        guard begin(key: "live|\(art?.absoluteString ?? "")|\(channelLogo?.absoluteString ?? "")") else { return }
+        imageTask = Task { [weak self] in
+            guard let art else {
+                // No programme image: the channel's logo, whole, on a field of its colours.
+                guard let channelLogo else { return }
+                async let field = LiveCardCell.colorField(for: channelLogo)
+                let image = await ImageCacheManager.shared.image(for: channelLogo)
+                let fieldImage = await field
+                guard let self, !Task.isCancelled else { return }
+                self.thumbnail.contentMode = .scaleAspectFit
+                self.thumbnail.image = image
+                self.field.image = fieldImage
+                return
+            }
+            let image = await ImageCacheManager.shared.image(for: art)
+            guard let self, !Task.isCancelled, let image else { return }
+            guard image.size.width > image.size.height else {
+                self.thumbnail.contentMode = .scaleAspectFill
+                self.thumbnail.image = image
+                return
+            }
+            async let field = LiveCardCell.colorField(for: art)
+            var logoImage: UIImage?
+            if let channelLogo { logoImage = await ImageCacheManager.shared.image(for: channelLogo) }
+            let fieldImage = await field
+            guard !Task.isCancelled else { return }
+            self.thumbnail.contentMode = .scaleAspectFit
+            self.thumbnail.image = image
+            self.field.image = fieldImage
+            self.logo.image = logoImage
+        }
+    }
+
+    /// Clears the slot for a new image; false when it already shows `key`.
+    private func begin(key: String) -> Bool {
+        guard key != shownKey else { return false }
+        imageTask?.cancel()
+        shownKey = key
+        thumbnail.image = nil
+        field.image = nil
+        logo.image = nil
+        return true
     }
 
     /// "Movie · Crime · 2018", "TV Show · Drama · 2019", "Tatort · S2, E5", "Season · Tatort".
@@ -598,19 +689,6 @@ final class SearchLockupCell: UICollectionViewCell {
         return text
     }
 
-    private func load(_ url: URL?) {
-        guard url != imageURL else { return }
-        imageTask?.cancel()
-        imageURL = url
-        thumbnail.image = nil
-        guard let url else { return }
-        imageTask = Task { [weak self] in
-            let image = await ImageCacheManager.shared.image(for: url)
-            guard let self, !Task.isCancelled, self.imageURL == url else { return }
-            self.thumbnail.image = image
-        }
-    }
-
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         let focused = isFocused
@@ -623,8 +701,7 @@ final class SearchLockupCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        imageTask?.cancel()
-        imageURL = nil
-        thumbnail.image = nil
+        _ = begin(key: "")
+        shownKey = nil
     }
 }

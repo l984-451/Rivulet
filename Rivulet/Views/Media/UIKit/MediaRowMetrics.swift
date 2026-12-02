@@ -176,6 +176,13 @@ enum MediaRowMetrics {
     static var showsPosterTitles: Bool {
         (UserDefaults.standard.object(forKey: posterTitlesKey) as? Bool) ?? posterTitlesDefault
     }
+    /// Settings → Appearance → Progress on Posters: the watch-progress bar at the
+    /// bottom of in-progress posters. Continue Watching cards always show it.
+    static let posterProgressKey = "showPosterProgress"
+    static let posterProgressDefault = true
+    static var showsPosterProgress: Bool {
+        (UserDefaults.standard.object(forKey: posterProgressKey) as? Bool) ?? posterProgressDefault
+    }
     /// Extra row height for the title line, 0 while the setting is off.
     static var posterCaptionSpace: CGFloat { showsPosterTitles ? posterCaptionHeight : 0 }
 

@@ -45,6 +45,8 @@ final class PosterCell: UICollectionViewCell {
     /// Bottom-quarter blur under the info bar, in-progress items only. Created lazily:
     /// a UIVisualEffectView per cell was a measured part of the launch snapshot apply.
     private var bottomInfoBlur: BottomInfoBlurView?
+    /// The item has partial progress; the bar shows only if Settings also allows it.
+    private var isInProgress = false
 
     @discardableResult
     private func ensureBottomInfoBlur() -> BottomInfoBlurView {
@@ -144,6 +146,9 @@ final class PosterCell: UICollectionViewCell {
         // (The blur band is created lazily — see ensureBottomInfoBlur.)
         progressInfoBar.translatesAutoresizingMaskIntoConstraints = false
         progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
+        // Settings → Appearance → Progress on Posters can flip while posters are on screen.
+        NotificationCenter.default.addObserver(self, selector: #selector(userDefaultsDidChange),
+                                               name: UserDefaults.didChangeNotification, object: nil)
         overlayContainer.addSubview(progressInfoBar)
 
         // Unwatched count then edition badge: top-trailing, 10pt inset. Hidden badges collapse.
@@ -374,6 +379,7 @@ final class PosterCell: UICollectionViewCell {
         placeholderPanel.isHidden = true
         currentURL = nil
         clearArtwork()
+        isInProgress = false
         progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
         progressInfoBar.reset()
         unwatchedBadge.text = nil
@@ -551,16 +557,34 @@ final class PosterCell: UICollectionViewCell {
         // (0 < watchProgress < 1). Audio items (album / artist / track)
         // suppress progress entirely.
         if isAudioItem(item) {
-            progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
-            progressInfoBar.reset()
+            setProgressBar(inProgress: false)
             return
         }
         if let progress = item.watchProgress, progress > 0, progress < 1 {
-            progressInfoBar.isHidden = false; ensureBottomInfoBlur().isHidden = false
-            progressInfoBar.configure(item: item)
+            setProgressBar(inProgress: true) { progressInfoBar.configure(item: item) }
         } else {
-            progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
-            progressInfoBar.reset()
+            setProgressBar(inProgress: false)
+        }
+    }
+
+    /// Configures the bar for an in-progress item (or clears it), then shows it
+    /// only while Settings → Appearance → Progress on Posters is on.
+    private func setProgressBar(inProgress: Bool, configure: () -> Void = {}) {
+        isInProgress = inProgress
+        if inProgress { configure() } else { progressInfoBar.reset() }
+        applyProgressBarVisibility()
+    }
+
+    private func applyProgressBarVisibility() {
+        let show = isInProgress && MediaRowMetrics.showsPosterProgress
+        guard show == progressInfoBar.isHidden else { return }
+        progressInfoBar.isHidden = !show
+        if show { ensureBottomInfoBlur().isHidden = false } else { bottomInfoBlur?.isHidden = true }
+    }
+
+    @objc private func userDefaultsDidChange() {
+        if Thread.isMainThread { applyProgressBarVisibility() } else {
+            DispatchQueue.main.async { [weak self] in self?.applyProgressBarVisibility() }
         }
     }
 
@@ -619,8 +643,7 @@ final class PosterCell: UICollectionViewCell {
         // MediaItem has no audio kind equivalent; only person/collection/playlist are
         // "no progress" -- treat anything without a runtime as suppressed.
         guard item.kind != .person, item.kind != .collection, item.kind != .playlist else {
-            progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
-            progressInfoBar.reset()
+            setProgressBar(inProgress: false)
             return
         }
         let offset = item.userState.viewOffset
@@ -631,11 +654,9 @@ final class PosterCell: UICollectionViewCell {
             fraction = 0
         }
         if fraction > 0 && fraction < 1 {
-            progressInfoBar.isHidden = false; ensureBottomInfoBlur().isHidden = false
-            progressInfoBar.configure(item: item)
+            setProgressBar(inProgress: true) { progressInfoBar.configure(item: item) }
         } else {
-            progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
-            progressInfoBar.reset()
+            setProgressBar(inProgress: false)
         }
     }
 

@@ -62,11 +62,12 @@ enum TopShelfComposer {
                           let logoURL = URL(string: logoURLString),
                           let backdrop = await ImageCacheManager.shared.image(for: backdropURL, quality: .full),
                           let logo = await ImageCacheManager.shared.image(for: logoURL, quality: .full),
-                          let data = await ContinueWatchingCardCompositor.offPool({
-                              TopShelfImageCompositor.compose(backdrop: backdrop, logo: logo)
-                                  .jpegData(compressionQuality: 0.9)
-                          }),
-                          TopShelfCache.shared.writeComposite(data, fileName: fileName) {
+                          // The write stays off main too: a slow disk hung the app.
+                          await ContinueWatchingCardCompositor.offPool({
+                              guard let data = TopShelfImageCompositor.compose(backdrop: backdrop, logo: logo)
+                                  .jpegData(compressionQuality: 0.9) else { return false }
+                              return TopShelfCache.shared.writeComposite(data, fileName: fileName)
+                          }) {
                     compositeFileName = fileName
                 }
                 if let compositeFileName { keptFiles.insert(compositeFileName) }

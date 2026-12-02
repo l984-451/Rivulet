@@ -3772,7 +3772,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 metadata: probe, serverURL: server, authToken: authToken)) else { return nil }
         let kbps = await ThroughputProbe.measure(
             url: direct.url, headers: rivuletDirectPlayHeaders(),
-            bytes: { try await PlexNetworkManager.shared.openEndedBytes(for: $0) })
+            data: { try await PlexNetworkManager.shared.openEndedData(for: $0, delegate: $1) })
         if let kbps { lastThroughput = (kbps, Date()) }
         diagnostics.step("throughput_probe", detail: kbps.map { "\($0) kbps" } ?? "failed")
         return kbps

@@ -2261,6 +2261,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         try await openEndedSession.bytes(for: request)
     }
 
+    /// A whole response on the long-timeout session, with a task delegate (the speed probe's metrics).
+    func openEndedData(for request: URLRequest, delegate: URLSessionTaskDelegate) async throws -> (Data, URLResponse) {
+        try await openEndedSession.data(for: request, delegate: delegate)
+    }
+
     /// Stop a Plex transcode session. Call this when stopping playback to free server resources
     /// and prevent timeouts when immediately starting a new session.
     func stopTranscodeSession(serverURL: String, authToken: String, sessionId: String) async {

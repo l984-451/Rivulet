@@ -720,7 +720,7 @@ final class PlexHomeViewController: UIViewController {
     private var isLoadingRecommendations = false
     private var recommendationsError: String?
     /// Home's Year in Review, once loaded for this profile; nil shows no card.
-    private var yearInReview: YearInReview?
+    private var yearInReview: YearInReviewSession?
 
     /// Empty-state copy for the current surface; Discover is TMDB-fed, so it never blames the library.
     private var emptyStateMessage: String {
@@ -3527,7 +3527,7 @@ final class PlexHomeViewController: UIViewController {
 
         case .yearInReview:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: YearInReviewCardCell.reuseID, for: indexPath) as! YearInReviewCardCell
-            cell.configure(year: yearInReview?.year ?? 0)
+            cell.configure(year: yearInReview?.review.year ?? 0)
             return cell
         }
     }
@@ -8133,8 +8133,6 @@ extension PlexHomeViewController: MenuBackHandling, SidebarTabReselecting {
 // MARK: - Year in Review
 
 extension PlexHomeViewController {
-    private var yearInReviewProfileID: Int { PlexUserProfileManager.shared.selectedUser?.id ?? 0 }
-
     /// The year the card shows today, if any. DEBUG builds take `-YearInReviewYear <year>`.
     private var yearInReviewYear: Int? {
         #if DEBUG
@@ -8145,46 +8143,40 @@ extension PlexHomeViewController {
     }
 
     fileprivate var showsYearInReview: Bool {
-        guard case .home = mode, let review = yearInReview, EasterEggs.enabled else { return false }
-        return !YearInReviewStore.isRemoved(year: review.year, profileID: yearInReviewProfileID)
+        guard case .home = mode, let session = yearInReview, EasterEggs.enabled else { return false }
+        return !YearInReviewStore.isRemoved(session)
     }
 
-    /// Loads the selected profile's year once per session; a profile switch changes the token and loads again.
+    /// Loads Home's year once per session (`YearInReviewStore.home`); a profile switch loads again.
     fileprivate func refreshYearInReview() {
         guard case .home = mode else { return }
-        guard let year = yearInReviewYear, EasterEggs.enabled,
-              let serverURL = authManager.selectedServerURL,
-              let token = authManager.selectedServerToken else {
-            return setYearInReview(nil)
-        }
-        if let cached = YearInReviewStore.cached(token: token, year: year) { return setYearInReview(cached) }
+        guard let year = yearInReviewYear, EasterEggs.enabled else { return setYearInReview(nil) }
+        let token = authManager.selectedServerToken
         Task { [weak self] in
-            let review = await YearInReviewStore.load(serverURL: serverURL, token: token, year: year)
+            let session = await YearInReviewStore.home(year: year)
             guard let self, self.authManager.selectedServerToken == token else { return }
-            self.setYearInReview(review)
+            self.setYearInReview(session)
         }
     }
 
-    private func setYearInReview(_ review: YearInReview?) {
-        guard review != yearInReview else { return }
-        yearInReview = review
+    private func setYearInReview(_ session: YearInReviewSession?) {
+        guard session?.id != yearInReview?.id || session?.review != yearInReview?.review else { return }
+        yearInReview = session
         setNeedsSnapshotApply()
         #if DEBUG
         // `-YearInReviewOpen YES` opens the pages as soon as they load.
-        if review != nil, UserDefaults.standard.bool(forKey: "YearInReviewOpen") { presentYearInReview() }
+        if session != nil, UserDefaults.standard.bool(forKey: "YearInReviewOpen") { presentYearInReview() }
         #endif
     }
 
     fileprivate func presentYearInReview() {
-        guard let review = yearInReview, presentedViewController == nil,
-              let serverURL = authManager.selectedServerURL,
-              let token = authManager.selectedServerToken else { return }
-        present(YearInReviewViewController(review: review, serverURL: serverURL, token: token), animated: true)
+        guard let session = yearInReview, presentedViewController == nil else { return }
+        present(YearInReviewViewController(session: session), animated: true)
     }
 
     fileprivate func removeYearInReview() {
-        guard let review = yearInReview else { return }
-        YearInReviewStore.remove(year: review.year, profileID: yearInReviewProfileID)
+        guard let session = yearInReview else { return }
+        YearInReviewStore.remove(session)
         setNeedsSnapshotApply()
     }
 }

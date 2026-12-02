@@ -17,10 +17,9 @@ final class YearInReviewViewController: UIViewController {
     private static let dissolve: TimeInterval = 0.45
     private static let margin: CGFloat = 120
 
-    private let review: YearInReview
+    private let session: YearInReviewSession
+    private var review: YearInReview { session.review }
     private let pages: [YearInReview.Page]
-    private let serverURL: String
-    private let token: String
     private var index = 0
 
     private let glow = WelcomeGlowView(style: .blurred)
@@ -31,11 +30,9 @@ final class YearInReviewViewController: UIViewController {
     private let anchor = PreviewFocusAnchorView()
     private var input: DirectionalInputBinding?
 
-    init(review: YearInReview, serverURL: String, token: String) {
-        self.review = review
-        self.pages = review.pages
-        self.serverURL = serverURL
-        self.token = token
+    init(session: YearInReviewSession) {
+        self.session = session
+        self.pages = session.review.pages
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
         modalTransitionStyle = .crossDissolve
@@ -359,8 +356,7 @@ final class YearInReviewViewController: UIViewController {
     }
 
     private func imageURL(_ path: String, width: Int, height: Int) -> URL? {
-        PlexNetworkManager.shared.buildThumbnailURL(serverURL: serverURL, authToken: token, thumbPath: path,
-                                                    width: width, height: height)
+        session.imageURL(path, width: width, height: height)
     }
 
     private func load(_ url: URL, into imageView: UIImageView, quality: ImageQuality) {

@@ -69,14 +69,28 @@ extension YearInReview {
 /// A year with the server it came from, which its artwork is fetched from.
 struct YearInReviewSession: Identifiable {
     let review: YearInReview
-    let serverURL: String
-    let token: String
-    var id: Int { review.year }
+    /// Whose card it is: the Plex profile, or the Jellyfin or Emby user. Removal is kept per owner.
+    let owner: String
+    var id: String { "\(review.year)|\(owner)" }
+    private let image: (String, Int, Int) -> URL?
+
+    /// Plex: art values are server paths.
+    init(review: YearInReview, serverURL: String, token: String, profileID: Int) {
+        self.review = review
+        owner = String(profileID)
+        image = { PlexNetworkManager.shared.buildThumbnailURL(serverURL: serverURL, authToken: token, thumbPath: $0,
+                                                              width: $1, height: $2) }
+    }
+
+    /// Jellyfin and Emby: art values are absolute URLs, sized by the provider.
+    init(review: YearInReview, provider: any MediaProvider) {
+        self.review = review
+        owner = provider.sessionKey
+        image = { path, width, height in URL(string: path).map { provider.imageURL($0, width: width, height: height) } }
+    }
 
     func imageURL(_ path: String?, width: Int, height: Int) -> URL? {
-        guard let path else { return nil }
-        return PlexNetworkManager.shared.buildThumbnailURL(serverURL: serverURL, authToken: token, thumbPath: path,
-                                                           width: width, height: height)
+        path.flatMap { image($0, width, height) }
     }
 }
 
@@ -112,8 +126,7 @@ struct YearInReviewGlow: View {
 // MARK: - Home card
 
 extension View {
-    /// Loads Home's Year in Review into `session`: the selected profile's year on the selected Plex
-    /// server, nil while there is none to show or the profile removed it.
+    /// Loads Home's Year in Review into `session` (`YearInReviewStore.home`).
     @available(tvOS, unavailable)
     func loadsYearInReview(into session: Binding<YearInReviewSession?>, when enabled: Bool) -> some View {
         modifier(YearInReviewLoader(session: session, enabled: enabled))
@@ -130,16 +143,15 @@ private struct YearInReviewLoader: ViewModifier {
 
     func body(content: Content) -> some View {
         // The profile is part of the id: Plex Home profiles can share one token.
-        content.task(id: "\(enabled && easterEggs)|\(auth.selectedServerToken ?? "")|\(profiles.selectedUser?.id ?? 0)") {
-            guard enabled, easterEggs, let year = YearInReview.year(showingOn: Date()),
-                  let serverURL = auth.selectedServerURL, let token = auth.selectedServerToken,
-                  !YearInReviewStore.isRemoved(year: year, profileID: profiles.selectedUser?.id ?? 0) else {
+        let servers = MediaProviderRegistry.shared.secondaryProviders.map(\.sessionKey).joined(separator: ",")
+        content.task(id: "\(enabled && easterEggs)|\(auth.selectedServerToken ?? "")|\(profiles.selectedUser?.id ?? 0)|\(servers)") {
+            guard enabled, easterEggs, let year = YearInReview.year(showingOn: Date()) else {
                 session = nil
                 return
             }
-            let review = await YearInReviewStore.load(serverURL: serverURL, token: token, year: year)
+            let found = await YearInReviewStore.home(year: year)
             guard !Task.isCancelled else { return }
-            session = review.map { YearInReviewSession(review: $0, serverURL: serverURL, token: token) }
+            session = found
         }
     }
 }
@@ -185,8 +197,7 @@ struct YearInReviewCard: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contextMenu {
             Button("Remove from Home", systemImage: "xmark", role: .destructive) {
-                YearInReviewStore.remove(year: session.review.year,
-                                         profileID: PlexUserProfileManager.shared.selectedUser?.id ?? 0)
+                YearInReviewStore.remove(session)
                 self.session = nil
             }
         }

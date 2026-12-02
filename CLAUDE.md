@@ -162,9 +162,9 @@ Standing exceptions:
 - The pause screen is tvOS only: iOS and the Mac app keep their controls up while paused, as the system player does.
 - CarPlay and Apple HomeView are iPhone only, and video only: Apple allows one CarPlay category per app, so music is not offered there.
 - Start from Beginning on Live TV is Plex only: Jellyfin, Emby and IPTV have no recorder session to join.
-- Year in Review is Plex only: it is built from the server's per-play history and statistics.
-  Jellyfin and Emby keep only each item's play count and last play, unless the server runs the
-  Playback Reporting plugin (not supported yet). tvOS draws its own pages; iOS and Mac share `YearInReviewViews`.
+- Year in Review on Jellyfin and Emby needs the Playback Reporting plugin (`PlaybackReporting`)
+  holding the whole year, and an admin account: the plugin answers 403 to anyone else, and by
+  default it deletes rows after 3 months. Without it the servers keep only a last-played date. tvOS draws its own pages; iOS and Mac share `YearInReviewViews`.
 - Picture Position is tvOS only: iOS and the Mac app have no projector setups to line up with. It lives in the player's Playback Options pane (the Picture card), not in Settings, and is not synced. Emby has no preview images, so its bars are read from the engine's stills.
 
 **The iPhone tab bar holds at most five**: Home, Discover, Library, Live TV (only while a Live TV

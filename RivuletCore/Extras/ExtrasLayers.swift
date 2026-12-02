@@ -61,6 +61,7 @@ enum ExtrasLayers {
         case .snow: snow(size)
         case .sparks: sparks(size)
         case .rain: rain(size, scale: scale)
+        case .bats: bats(size)
         case .roll, .tilt, .flip: nil
         }
     }
@@ -311,14 +312,84 @@ enum ExtrasLayers {
         return (root, 8)
     }
 
+    /// Bats and ghosts fly across from the left; one last ghost hits the right edge, squashes and falls off.
+    private static func bats(_ size: CGSize) -> (CALayer, TimeInterval) {
+        let root = CALayer()
+        // Sized for a TV's 1920 points; smaller screens get smaller, slower ones.
+        let k = min(1, max(0.35, size.width / 1920))
+        let emitter = CAEmitterLayer()
+        emitter.frame = CGRect(origin: .zero, size: size)
+        // A rectangle emits at angle 0 to the right (a line's 0 is up; see `snow`).
+        emitter.emitterShape = .rectangle
+        emitter.emitterPosition = CGPoint(x: -80 * k, y: size.height / 2)
+        emitter.emitterSize = CGSize(width: 1, height: size.height * 0.8)
+        emitter.emitterCells = [("🦇", 16, 1200, 90), ("👻", 4, 700, 110)].map { emoji, rate, speed, points in
+            let cell = CAEmitterCell()
+            cell.contents = emojiImage(emoji, size: points * k)
+            cell.birthRate = Float(rate)
+            cell.lifetime = 5
+            cell.velocity = speed * k
+            cell.velocityRange = speed * k * 0.3
+            cell.emissionLongitude = 0
+            cell.emissionRange = .pi / 10
+            cell.yAcceleration = -10
+            cell.scale = 0.8
+            cell.scaleRange = 0.35
+            return cell
+        }
+        stop(emitter, after: 2.5, total: 7.5)
+        root.addSublayer(emitter)
+        root.addSublayer(crashingGhost(size, scale: k, at: CACurrentMediaTime() + 3))
+        return (root, 7.5)
+    }
+
+    private static func crashingGhost(_ size: CGSize, scale k: CGFloat, at start: CFTimeInterval) -> CALayer {
+        let image = emojiImage("👻", size: 130 * k)
+        let ghost = CALayer()
+        ghost.contents = image
+        ghost.bounds = CGRect(x: 0, y: 0, width: CGFloat(image?.width ?? 0), height: CGFloat(image?.height ?? 0))
+        // Anchored on its right edge so the squash presses against the wall.
+        ghost.anchorPoint = CGPoint(x: 1, y: 0.5)
+        ghost.position = CGPoint(x: -ghost.bounds.width, y: size.height * 0.4)
+
+        let duration: CFTimeInterval = 3.2
+        let hit = 1.8 / duration, recovered = 2.3 / duration
+        let times = [0, hit, recovered, 1].map { NSNumber(value: $0) }
+        let falls: [CAMediaTimingFunction] = [.init(name: .easeIn), .init(name: .linear), .init(name: .easeIn)]
+        let across = CAKeyframeAnimation(keyPath: "position.x")
+        across.values = [0, size.width, size.width, size.width - 60 * k]
+        let down = CAKeyframeAnimation(keyPath: "position.y")
+        down.values = [size.height * 0.4, size.height * 0.4, size.height * 0.4, size.height + ghost.bounds.height]
+        for path in [across, down] {
+            path.keyTimes = times
+            path.timingFunctions = falls
+        }
+        let squash = CAKeyframeAnimation(keyPath: "transform")
+        squash.values = [
+            CATransform3DIdentity, CATransform3DIdentity,
+            CATransform3DMakeScale(0.55, 1.2, 1), CATransform3DMakeScale(1.1, 0.95, 1),
+            CATransform3DIdentity, CATransform3DMakeRotation(-.pi * 0.9, 0, 0, 1),
+        ].map { NSValue(caTransform3D: $0) }
+        squash.keyTimes = [0, hit, 1.88 / duration, 2.05 / duration, recovered, 1].map { NSNumber(value: $0) }
+        let group = CAAnimationGroup()
+        group.animations = [across, down, squash]
+        group.beginTime = start
+        group.duration = duration
+        group.fillMode = .both
+        group.isRemovedOnCompletion = false
+        ghost.add(group, forKey: "crash")
+        return ghost
+    }
+
     /// Stops `emitter` making particles at `after` and fades it out by `total`.
+    /// Starting the emitter's clock now keeps it from filling the screen as if it had run before; its
+    /// animations are then timed on that clock.
     private static func stop(_ emitter: CAEmitterLayer, after: TimeInterval, total: TimeInterval) {
-        let now = CACurrentMediaTime()
-        emitter.beginTime = now
+        emitter.beginTime = CACurrentMediaTime()
         let off = CABasicAnimation(keyPath: "birthRate")
         off.fromValue = 1
         off.toValue = 0
-        off.beginTime = now + after
+        off.beginTime = after
         off.duration = 0.3
         off.fillMode = .forwards
         off.isRemovedOnCompletion = false
@@ -326,7 +397,7 @@ enum ExtrasLayers {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1
         fade.toValue = 0
-        fade.beginTime = now + total - 1
+        fade.beginTime = total - 1
         fade.duration = 1
         fade.fillMode = .forwards
         fade.isRemovedOnCompletion = false
@@ -346,6 +417,19 @@ enum ExtrasLayers {
                                   colors: [color, color.copy(alpha: 0)!] as CFArray, locations: [0.3, 1])!
         context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center,
                                    endRadius: diameter / 2, options: [])
+        return context.makeImage()
+    }
+
+    private static func emojiImage(_ emoji: String, size: CGFloat) -> CGImage? {
+        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, size, nil)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: emoji, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+        ]))
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+        guard let context = context(CGSize(width: ceil(width), height: ceil(ascent + descent))) else { return nil }
+        context.textPosition = CGPoint(x: 0, y: descent)
+        CTLineDraw(line, context)
         return context.makeImage()
     }
 

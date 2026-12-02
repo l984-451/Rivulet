@@ -2198,7 +2198,6 @@ final class PlexHomeViewController: UIViewController {
             Task { await refreshPageAfterWatchStateChange() }
         }
         refreshYearInReview()
-        if !isDrillInPage { HalloweenBats.showIfHalloween(in: view) }
         if let window = view.window {
             MenuPressInterceptor.install(in: window)
             MenuPressInterceptor.register(self)

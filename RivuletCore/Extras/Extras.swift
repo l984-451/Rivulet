@@ -13,7 +13,7 @@ import CryptoKit
 import Foundation
 
 nonisolated enum Extra: String, Sendable, CaseIterable {
-    case swim, roll, tilt, flip, snow, sparks, rain
+    case swim, roll, tilt, flip, snow, sparks, rain, bats
 }
 
 @MainActor
@@ -30,6 +30,7 @@ enum Extras {
     private static let days: [String: Extra] = [
         "3f51a535d4383808e6e3a61e": .snow, "0f4ba50bda6a2f2725db1585": .snow,
         "0ab5a1f023a7f6ac69562d3d": .sparks, "c78fb4e6d77be1161f8b15cf": .sparks,
+        "3280f8871dc0afd6bb0cff3c": .bats,
     ]
     /// The remote's and a keyboard's sequence (ending in two buttons), and the touch one (swipes only).
     nonisolated static let sequences: Set<String> = ["7ea131c86901e09cf08a6d50", "0598338dbb1aa58eed4ec34b"]

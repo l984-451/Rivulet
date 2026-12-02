@@ -24,8 +24,11 @@ struct MacDetailView: View {
 
     private var shown: MediaItem { detail?.item ?? item }
 
-    /// A season opens its show: only the season picker shows one season.
-    init(item: MediaItem) { self.item = item.seasonShow ?? item }
+    /// A season opens its show: only the season picker shows one season. It starts on that season.
+    init(item: MediaItem) {
+        self.item = item.seasonShow ?? item
+        _seasonKey = State(initialValue: item.kind == .season ? item.ref : nil)
+    }
     private var isSeries: Bool { shown.kind == .show || shown.kind == .season }
 
     var body: some View {

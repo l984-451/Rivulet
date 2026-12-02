@@ -50,15 +50,20 @@ enum RivuletLinkResolver {
     /// a server holding it twice (a 4K library) opens its first copy, whose page lists the other.
     @MainActor
     static func outcome(for title: RivuletLink.Title, server: String?, in browse: BrowseStore) async -> TitleOutcome {
-        await outcome(for: title, server: server, among: browse.allProviders)
+        await outcome(for: title, server: server, among: browse.allProviders,
+                      linkID: linkIDs(selectedPlex: browse.providersInPlay.selected?.id,
+                                      machineID: PlexAuthManager.shared.selectedServerMachineID))
     }
 
-    /// `outcome(for:server:in:)` over the servers in play, in their order.
-    static func outcome(for title: RivuletLink.Title, server: String?,
-                        among providers: [any MediaProvider]) async -> TitleOutcome {
+    /// `outcome(for:server:in:)` over the servers in play, in their order. `linkID` is the id a link
+    /// names a server by, from its provider id.
+    static func outcome(for title: RivuletLink.Title, server: String?, among providers: [any MediaProvider],
+                        linkID: @Sendable (String) -> String = { $0 }) async -> TitleOutcome {
         let servers: [any MediaProvider]
         if let server {
-            guard let named = providers.first(where: { $0.id == server }) else { return .unknownServer(server) }
+            guard let named = providers.first(where: { $0.id == server || linkID($0.id) == server }) else {
+                return .unknownServer(server)
+            }
             servers = [named]
         } else {
             servers = providers
@@ -71,9 +76,17 @@ enum RivuletLinkResolver {
             return await group.reduce(into: [Int: MediaItem]()) { $0[$1.0] = $1.1 }
         }
         let hits = servers.indices.compactMap { index in
-            found[index].map { (server: Server(id: servers[index].id, name: servers[index].displayName), item: $0) }
+            found[index].map { (server: Server(id: linkID(servers[index].id), name: servers[index].displayName), item: $0) }
         }
         return outcome(hits)
+    }
+
+    /// The selected Plex server's provider id is `plex:<hash of its URL>` after a relaunch, until it is picked
+    /// again; links name it by its machine id, which the sign-in keeps across launches. Other ids are as given.
+    nonisolated static func linkIDs(selectedPlex: String?, machineID: String?) -> @Sendable (String) -> String {
+        guard let selectedPlex, let machineID, !machineID.isEmpty else { return { $0 } }
+        let stable = "plex:\(machineID)"
+        return { $0 == selectedPlex ? stable : $0 }
     }
 
     /// At most one hit per server, in server order.
@@ -111,6 +124,9 @@ enum RivuletLinkResolver {
               let seasonItem = seasons.first(where: { $0.kind == .season && $0.seasonNumber == season })
         else { return nil }
         guard let episode = title.episode else { return seasonItem }
-        return try? await provider.children(of: seasonItem.ref).first { $0.episodeNumber == episode }
+        // A server can list specials inside a season; they keep season 0 (`EpisodePicker.upNext`).
+        return try? await provider.children(of: seasonItem.ref).first {
+            $0.episodeNumber == episode && ($0.seasonNumber ?? season) == season
+        }
     }
 }

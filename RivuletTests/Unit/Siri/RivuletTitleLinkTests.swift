@@ -194,4 +194,60 @@ final class RivuletTitleLinkTests: XCTestCase {
         XCTAssertEqual(outcome, .found(emby.ownedItemsResult[0]))
         XCTAssertEqual(emby.ownedRequests.first?.map(\.kind), [.movie, .show])
     }
+
+    func testASpecialListedInsideASeasonIsNotTheEpisode() async throws {
+        let title = try XCTUnwrap(RivuletLink.Title(tmdb: 1399, imdb: nil, kind: .show, season: 1, episode: 2))
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        jf.ownedItemsResult = [item("show", on: "jellyfin:s", .show, ids: ["tmdb": "1399"])]
+        jf.childrenByParent["show"] = [item("s1", on: "jellyfin:s", .season, season: 1)]
+        // Jellyfin's "display specials within seasons": S00E02 listed in season 1, ahead of S01E02.
+        jf.childrenByParent["s1"] = [item("special", on: "jellyfin:s", .episode, season: 0, episode: 2),
+                                     item("e2", on: "jellyfin:s", .episode, season: 1, episode: 2)]
+
+        let outcome = await RivuletLinkResolver.outcome(for: title, server: nil, among: [jf])
+
+        XCTAssertEqual(outcome, .found(jf.childrenByParent["s1"]![1]))
+    }
+
+    func testTheSelectedPlexServerIsNamedByItsMachineID() async {
+        // After a relaunch the selected server's provider id is a hash of its URL.
+        let plex = StubMediaProvider(id: "plex:5f3c2a", kind: .plex, displayName: "Home")
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin, displayName: "NAS")
+        plex.ownedItemsResult = [item("p1", on: "plex:5f3c2a", .movie, ids: ["tmdb": "603"])]
+        jf.ownedItemsResult = [item("j1", on: "jellyfin:s", .movie, ids: ["tmdb": "603"])]
+        let linkID = RivuletLinkResolver.linkIDs(selectedPlex: "plex:5f3c2a", machineID: "abc123")
+
+        let named = await RivuletLinkResolver.outcome(for: matrix, server: "plex:abc123", among: [plex, jf], linkID: linkID)
+        XCTAssertEqual(named, .found(plex.ownedItemsResult[0]))
+
+        // The alert hands out the id that survives a relaunch, not the hash.
+        let ambiguous = await RivuletLinkResolver.outcome(for: matrix, server: nil, among: [plex, jf], linkID: linkID)
+        XCTAssertEqual(ambiguous, .ambiguous(title: "p1", servers: [.init(id: "plex:abc123", name: "Home"),
+                                                                    .init(id: "jellyfin:s", name: "NAS")]))
+
+        XCTAssertEqual(RivuletLinkResolver.linkIDs(selectedPlex: "plex:5f3c2a", machineID: nil)("plex:5f3c2a"), "plex:5f3c2a")
+    }
+
+    // MARK: - Time limit
+
+    func testTheLimitHoldsWhenTheWorkIgnoresCancellation() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        // Awaiting another task's value, as a provider awaiting a shared request does: cancelling the waiter doesn't end it.
+        let answer = await WatchTogetherSession.within(.milliseconds(200)) { () async -> Int? in
+            await Task { () -> Int? in
+                try? await Task.sleep(for: .seconds(5))
+                return 1
+            }.value
+        }
+
+        XCTAssertNil(answer)
+        XCTAssertLessThan(clock.now - start, .seconds(2))
+    }
+
+    func testWorkThatAnswersInTimeIsKept() async {
+        let answer = await WatchTogetherSession.within(.seconds(5)) { () async -> Int? in 7 }
+
+        XCTAssertEqual(answer, 7)
+    }
 }

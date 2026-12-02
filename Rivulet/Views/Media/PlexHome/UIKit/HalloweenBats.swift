@@ -1,11 +1,5 @@
 import UIKit
 
-/// Settings > Appearance > Easter Eggs. Every seasonal surprise checks this first.
-enum EasterEggs {
-    static let key = "easterEggsEnabled"
-    static var enabled: Bool { SettingsStore.bool(key, default: true) }
-}
-
 /// Halloween easter egg: a few seconds of bats and ghosts across Home on Oct 31, once per launch.
 /// Sublayers, not views, so the focus engine's occlusion test never sees them.
 @MainActor

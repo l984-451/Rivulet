@@ -25,3 +25,9 @@ enum SettingsStore {
         UserDefaults.standard.set(value, forKey: key)
     }
 }
+
+/// Settings > Appearance > Easter Eggs. Every seasonal surprise checks this first.
+enum EasterEggs {
+    static let key = "easterEggsEnabled"
+    static var enabled: Bool { SettingsStore.bool(key, default: true) }
+}

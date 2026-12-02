@@ -139,9 +139,8 @@ final class YearInReviewViewController: UIViewController {
             return centered(eyebrow: nil, headline: String(localized: "Your \(year)"), headlineSize: 160,
                             detail: String(localized: "A look back at what you watched"))
         case .started(let title):
-            var detail = title.date.map(Self.dateAndTime) ?? ""
-            if let episode = title.detail { detail = String(localized: "“\(episode)”, \(detail)") }
-            return titled(eyebrow: String(localized: "Your \(year) started with"), title: title.name, detail: detail, art: title.art)
+            return titled(eyebrow: String(localized: "Your \(year) started with"), title: title.name,
+                          detail: YearInReview.startedDetail(title), art: title.art)
         case .hours:
             return hoursPage()
         case .topShow(let title):
@@ -149,22 +148,15 @@ final class YearInReviewViewController: UIViewController {
         case .topMovies:
             return topMoviesPage()
         case .biggestDay(let day):
-            let hours = day.hours.formatted(.number.precision(.fractionLength(1)))
-            let detail = day.topTitle.map { String(localized: "\(hours) hours, mostly \($0)") } ?? String(localized: "\(hours) hours")
-            return centered(eyebrow: String(localized: "Your biggest day"), headline: Self.dayFormatter.string(from: day.date),
-                            headlineSize: 110, detail: detail)
+            return centered(eyebrow: String(localized: "Your biggest day"), headline: YearInReview.dayName(day.date),
+                            headlineSize: 110, detail: YearInReview.biggestDayDetail(day))
         case .whenYouWatch:
             return whenYouWatchPage()
         case .topArtist(let title):
             return titled(eyebrow: String(localized: "Your top artist"), title: title.name,
                           detail: String(localized: "\(title.plays) plays"), art: title.art)
         case .outro:
-            let counts = [review.movieCount > 0 ? String(localized: "\(review.movieCount) movies") : nil,
-                          review.episodeCount > 0 ? String(localized: "\(review.episodeCount) episodes") : nil,
-                          review.songCount > 0 ? String(localized: "\(review.songCount) songs") : nil]
-                .compactMap { $0 }
-                .joined(separator: " · ")
-            return centered(eyebrow: counts, headline: String(localized: "That was your \(year)"), headlineSize: 120,
+            return centered(eyebrow: review.countsLine, headline: String(localized: "That was your \(year)"), headlineSize: 120,
                             detail: String(localized: "See you in \(String(review.year + 1))"))
         }
     }
@@ -240,10 +232,7 @@ final class YearInReviewViewController: UIViewController {
 
     private func topMoviesPage() -> UIView {
         let page = UIView()
-        guard let first = review.topMovies.first else { return page }
-        let headline = first.plays > 1
-            ? String(localized: "You watched \(first.name) \(first.plays) times")
-            : String(localized: "Your favorite was \(first.name)")
+        guard let headline = review.topMoviesHeadline else { return page }
         let posters = review.topMovies.map { movie -> UIView in
             let poster = UIImageView()
             poster.contentMode = .scaleAspectFill
@@ -283,14 +272,8 @@ final class YearInReviewViewController: UIViewController {
 
     private func whenYouWatchPage() -> UIView {
         let page = UIView()
-        guard let time = review.watchTime else { return page }
-        let headline = switch time.part {
-        case .morning: String(localized: "You’re a morning watcher")
-        case .afternoon: String(localized: "You’re an afternoon watcher")
-        case .evening: String(localized: "You’re an evening watcher")
-        case .lateNight: String(localized: "You’re a late-night watcher")
-        }
-        let detail = String(localized: "Your busiest hour is \(Self.hourName(time.peakHour)).")
+        guard let time = review.watchTime, let headline = review.watcherHeadline else { return page }
+        let detail = String(localized: "Your busiest hour is \(YearInReview.hourName(time.peakHour)).")
         let text = stack([label(String(localized: "When you watch").uppercased(), size: 30, weight: .bold, alpha: 0.72),
                           label(headline, size: 96, weight: .heavy),
                           label(detail, size: 36, weight: .medium, alpha: 0.85)],
@@ -323,7 +306,7 @@ final class YearInReviewViewController: UIViewController {
         page.addSubview(chart)
         page.addSubview(ticks)
         for hour in stride(from: 0, to: 24, by: 6) {
-            let tick = label(Self.hourName(hour), size: 24, weight: .semibold, alpha: 0.6)
+            let tick = label(YearInReview.hourName(hour), size: 24, weight: .semibold, alpha: 0.6)
             ticks.addSubview(tick)
             tick.centerXAnchor.constraint(equalTo: bars[hour].centerXAnchor).isActive = true
             tick.topAnchor.constraint(equalTo: ticks.topAnchor).isActive = true
@@ -394,19 +377,4 @@ final class YearInReviewViewController: UIViewController {
             }
         }
     }
-
-    private static func hourName(_ hour: Int) -> String {
-        let date = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: Date()) ?? Date()
-        return date.formatted(.dateTime.hour())
-    }
-
-    private static func dateAndTime(_ date: Date) -> String {
-        String(localized: "\(date.formatted(.dateTime.month(.wide).day())) at \(date.formatted(date: .omitted, time: .shortened))")
-    }
-
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("EEEEMMMMd")
-        return formatter
-    }()
 }

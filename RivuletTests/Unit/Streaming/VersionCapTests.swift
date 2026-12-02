@@ -30,6 +30,11 @@ final class VersionCapTests: XCTestCase {
         XCTAssertEqual(VersionRanking.select(.best, in: versions, capKbps: 1500).serverIndex, 2)
     }
 
+    func test_cap_keepsServerOrderAmongVersionsThatFit() {
+        let sources = [media(1, "1080", kbps: 7000), media(2, "1080", kbps: 10000)]
+        XCTAssertEqual(VersionRanking.select(.best, in: sources, capKbps: 15000).serverIndex, 0)
+    }
+
     func test_explicitSource_ignoresCap() {
         XCTAssertEqual(VersionRanking.select(.source("1"), in: versions, capKbps: 1500).serverIndex, 0)
     }

@@ -12,7 +12,7 @@
 import Foundation
 
 enum VersionPicker {
-    /// The item's versions, best first, or empty when it has only one.
+    /// The item's versions in server order, or empty when it has only one.
     static func versions(in detail: MediaItemDetail) -> [MediaSource] {
         let ranked = VersionRanking.ordered(detail.mediaSources)
         return ranked.count >= 2 ? ranked : []
@@ -44,7 +44,7 @@ enum VersionPicker {
         var library: String? = nil
     }
 
-    /// This item's files plus every other copy, best first (ties keep this item first), or empty
+    /// This item's files in server order, followed by each other copy's files, or empty
     /// when there is only one file in all. Rows name their server once copies exist, and their
     /// library too when a server repeats; the shown copy's rows read "This Copy" when its server is unknown.
     static func options(current: [MediaSource], currentServer: String?, currentLibrary: String? = nil,
@@ -66,7 +66,7 @@ enum VersionPicker {
             }
         }
         guard all.count >= 2 else { return [] }
-        return VersionRanking.rankedIndices(all.map { VersionRanking.key($0.source) }).map { all[$0] }
+        return all
     }
 
     /// A page's rows for `subject`, its own files named by its server.

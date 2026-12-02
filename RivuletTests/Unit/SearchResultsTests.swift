@@ -49,7 +49,8 @@ final class SearchResultsTests: XCTestCase {
                        item("s1", .show, provider: "plex:a"), item("n1", .season, provider: "plex:a")]
         let groups = SearchResults.groups(SearchHits(titles: results), scope: .all, providerOrder: ["plex:a"])
         XCTAssertEqual(groups.map(\.section), [.movies, .shows, .episodes])
-        XCTAssertEqual(groups[1].items.map(\.ref.itemID), ["s1", "n1"])
+        XCTAssertEqual(groups[1].items.map(\.ref.itemID), ["s1"])
+        XCTAssertEqual(groups[2].items.map(\.ref.itemID), ["e1", "n1"], "seasons sit with episodes")
         XCTAssertTrue(groups.allSatisfy { $0.providerID == nil })
     }
 
@@ -61,10 +62,15 @@ final class SearchResultsTests: XCTestCase {
     }
 
     func test_scope_filters() {
-        let results = [item("m", .movie, provider: "plex:a"), item("s", .show, provider: "plex:a"), item("e", .episode, provider: "plex:a")]
+        let results = [item("m", .movie, provider: "plex:a"), item("s", .show, provider: "plex:a"),
+                       item("e", .episode, provider: "plex:a"), item("n", .season, provider: "plex:a")]
         let hits = SearchHits(titles: results)
-        XCTAssertEqual(SearchResults.groups(hits, scope: .movies, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID), ["m"])
-        XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID), ["s", "e"])
+        func ids(_ scope: SearchResults.Scope) -> [String] {
+            SearchResults.groups(hits, scope: scope, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID)
+        }
+        XCTAssertEqual(ids(.movies), ["m"])
+        XCTAssertEqual(ids(.shows), ["s"])
+        XCTAssertEqual(ids(.episodes), ["e", "n"])
     }
 
     // MARK: - Shelves and people
@@ -73,15 +79,15 @@ final class SearchResultsTests: XCTestCase {
         MediaPerson(id: name, name: name, role: nil, imageURL: nil, providerID: provider)
     }
 
-    func test_groups_order_titlesThenShelvesThenPeopleThenEpisodes() {
+    func test_groups_order_titlesThenCollectionsThenPeopleThenEpisodes_noGenres() {
         let hits = SearchHits(
             titles: [item("e", .episode, provider: "plex:a"), item("m", .movie, provider: "plex:a")],
             people: [person("Al", provider: "plex:a")],
             shelves: [SearchShelf(kind: .collection, name: "Christmas", items: [item("c", .movie, provider: "plex:a")]),
                       SearchShelf(kind: .genre, name: "Holiday", items: [item("g", .movie, provider: "plex:a")])])
         let groups = SearchResults.groups(hits, scope: .all, providerOrder: ["plex:a"])
-        XCTAssertEqual(groups.map(\.section), [.movies, .collection("Christmas"), .genre("Holiday"), .people, .episodes])
-        XCTAssertEqual(groups[3].people.map(\.name), ["Al"])
+        XCTAssertEqual(groups.map(\.section), [.movies, .collection("Christmas"), .people, .episodes])
+        XCTAssertEqual(groups[2].people.map(\.name), ["Al"])
     }
 
     func test_shelves_dropTitlesShownAbove_andEmptiedShelves() {
@@ -98,9 +104,11 @@ final class SearchResultsTests: XCTestCase {
     func test_people_onlyUnderAll_andShelvesFollowScope() {
         let hits = SearchHits(
             people: [person("Al", provider: "plex:a")],
-            shelves: [SearchShelf(kind: .genre, name: "G", items: [item("s", .show, provider: "plex:a")])])
+            shelves: [SearchShelf(kind: .collection, name: "C", items: [item("s", .show, provider: "plex:a")]),
+                      SearchShelf(kind: .genre, name: "G", items: [item("t", .show, provider: "plex:a")])])
         XCTAssertEqual(SearchResults.groups(hits, scope: .movies, providerOrder: ["plex:a"]).map(\.section), [])
-        XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).map(\.section), [.genre("G")])
+        XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).map(\.section),
+                       [.collection("C")], "genres are not search results")
     }
 
     func test_people_groupPerServer_withSeveralServers() {

@@ -109,8 +109,8 @@ final class ShellSidebarModelTests: XCTestCase {
                playlistServers: playlistServers)
     }
 
-    func test_liveTVOnly_hidesServerTabs_andHome() {
-        XCTAssertEqual(tabs(hasServer: false, liveTV: true), [.account, .liveTV(sourceId: nil), .settings])
+    func test_liveTVOnly_hidesServerTabs_andHome_keepsSearch() {
+        XCTAssertEqual(tabs(hasServer: false, liveTV: true), [.account, .search, .liveTV(sourceId: nil), .settings])
     }
 
     func test_nothingConnected_keepsHomeForTheWelcome() {

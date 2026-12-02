@@ -300,6 +300,10 @@ struct MacRootView: View {
         switch current {
         case .liveTV:
             MacLiveTVView()
+        // With Live TV alone, Search searches its guide. Read, not observed: the root re-renders on
+        // every guide write otherwise, and the choice only matters when the row is picked.
+        case .search where !LiveTVDataStore.shared.sources.isEmpty:
+            MacSearchView()
         case _ where !browse.hasServers:
             MacSignInLanding()
         case .home: MacHomeView()

@@ -2,8 +2,9 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 // Full-width cells for `.search` mode: SearchRecentsCell (the empty-query "Recently Searched" row,
-// #292) and SearchStateCell (searching, error, no results). Both are unfocusable containers; their
-// FocusableActionButtons take focus. `.searchPrompt` hosts the recents and is blank with none.
+// #292), SearchStateCell (searching, error, no results) and SearchTabBarCell (the results' tabs).
+// All are unfocusable containers; their controls take focus. `.searchPrompt` hosts the recents and
+// is blank with none.
 
 import UIKit
 
@@ -359,5 +360,348 @@ final class SearchStateCell: UICollectionViewCell {
             messageLabel.text = String(localized: "Try a different title or check your spelling.")
             retryButton.isHidden = true
         }
+    }
+}
+
+// MARK: - Result tabs
+
+/// The results' tabs (Top Results, Movies, TV Shows, Live TV, Episodes & Seasons), centred between
+/// two hairlines as in the Apple TV app's search. A system segmented control: on tvOS a segment is
+/// selected as focus reaches it, so moving along the bar switches the page below, with no click.
+@MainActor
+final class SearchTabBarCell: UICollectionViewCell {
+    static let reuseID = "SearchTabBarCell"
+
+    /// A segment was selected (focus moved onto it).
+    var onSelect: ((SearchTab) -> Void)?
+
+    private let control = UISegmentedControl()
+    private let leadingRule = UIView()
+    private let trailingRule = UIView()
+    private var tabs: [SearchTab] = []
+    /// Tabs that arrived while focus was on the bar. Swapping segments under focus moves the
+    /// segment the user is on, so they wait until focus leaves.
+    private var pending: (tabs: [SearchTab], selected: SearchTab)?
+
+    private enum Metrics {
+        static let ruleGap: CGFloat = 24
+        static let verticalPadding: CGFloat = 20
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        control.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(control)
+
+        for rule in [leadingRule, trailingRule] {
+            rule.backgroundColor = UIColor.white.withAlphaComponent(0.15)
+            rule.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(rule)
+        }
+
+        NSLayoutConstraint.activate([
+            control.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            control.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Metrics.verticalPadding),
+            control.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Metrics.verticalPadding),
+
+            leadingRule.leadingAnchor.constraint(equalTo: contentView.leadingAnchor,
+                                                 constant: MediaRowMetrics.rowLeading),
+            leadingRule.trailingAnchor.constraint(equalTo: control.leadingAnchor, constant: -Metrics.ruleGap),
+            leadingRule.centerYAnchor.constraint(equalTo: control.centerYAnchor),
+            leadingRule.heightAnchor.constraint(equalToConstant: 1),
+
+            trailingRule.leadingAnchor.constraint(equalTo: control.trailingAnchor, constant: Metrics.ruleGap),
+            trailingRule.trailingAnchor.constraint(equalTo: contentView.trailingAnchor,
+                                                   constant: -MediaRowMetrics.rowTrailing),
+            trailingRule.centerYAnchor.constraint(equalTo: control.centerYAnchor),
+            trailingRule.heightAnchor.constraint(equalToConstant: 1),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// The cell is the collection's focus item; focus goes straight on to the selected segment.
+    override var preferredFocusEnvironments: [UIFocusEnvironment] { [control] }
+
+    var containsFocus: Bool {
+        guard let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView else { return false }
+        return focused.isDescendant(of: self)
+    }
+
+    func configure(tabs: [SearchTab], selected: SearchTab) {
+        guard tabs != self.tabs else {
+            select(selected)
+            return
+        }
+        if containsFocus {
+            pending = (tabs, selected)
+            return
+        }
+        pending = nil
+        self.tabs = tabs
+        control.removeAllSegments()
+        for (index, tab) in tabs.enumerated() {
+            control.insertSegment(withTitle: tab.title, at: index, animated: false)
+        }
+        select(selected)
+    }
+
+    private func select(_ tab: SearchTab) {
+        guard let index = tabs.firstIndex(of: tab), control.selectedSegmentIndex != index else { return }
+        control.selectedSegmentIndex = index
+    }
+
+    @objc private func segmentChanged() {
+        guard tabs.indices.contains(control.selectedSegmentIndex) else { return }
+        onSelect?(tabs[control.selectedSegmentIndex])
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        guard let pending, !containsFocus else { return }
+        configure(tabs: pending.tabs, selected: pending.selected)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onSelect = nil
+        pending = nil
+    }
+}
+
+// MARK: - Top Results card
+
+/// A Top Results card, as the Apple TV app's search draws them: a frosted rounded card with the
+/// poster on the left, the title (two lines) and a grey detail line. A guide programme says whether
+/// it is on now in red; its image keeps the 2:3 slot without being cropped (`showLive`).
+@MainActor
+final class SearchLockupCell: UICollectionViewCell {
+    static let reuseID = "SearchLockupCell"
+    static let height: CGFloat = 184
+
+    private let card = UIView()
+    /// The 2:3 slot: a colour field, the artwork, and for a guide programme its channel's logo.
+    private let slot = UIView()
+    private let field = UIImageView()
+    private let thumbnail = UIImageView()
+    private let logo = UIImageView()
+    private let titleLabel = UILabel()
+    private let detailLabel = UILabel()
+    private var imageTask: Task<Void, Never>?
+    /// What the slot is drawing, so a reused cell drops a load that finishes for its last result.
+    private var shownKey: String?
+
+    private enum Metrics {
+        static let cornerRadius: CGFloat = 24
+        static let thumbnailSize = CGSize(width: 96, height: 144)
+        /// The channel logo in the band under a wide picture.
+        static let logoSize = CGSize(width: 60, height: 22)
+        static let padding: CGFloat = 20
+        static let focusedScale: CGFloat = 1.04
+        static let restingFill = UIColor.white.withAlphaComponent(0.1)
+        static let focusedFill = UIColor.white.withAlphaComponent(0.24)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        card.backgroundColor = Metrics.restingFill
+        card.layer.cornerRadius = Metrics.cornerRadius
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(card)
+
+        // Shadow on the unclipped content view, so the lift reads on focus.
+        contentView.layer.shadowColor = UIColor.black.cgColor
+        contentView.layer.shadowOpacity = 0
+        contentView.layer.shadowRadius = 24
+        contentView.layer.shadowOffset = CGSize(width: 0, height: 14)
+
+        slot.clipsToBounds = true
+        slot.layer.cornerRadius = 10
+        slot.layer.cornerCurve = .continuous
+        slot.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        slot.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(slot)
+        field.contentMode = .scaleAspectFill
+        thumbnail.contentMode = .scaleAspectFill
+        logo.contentMode = .scaleAspectFit
+        logo.layer.shadowColor = UIColor.black.cgColor
+        logo.layer.shadowOpacity = 0.5
+        logo.layer.shadowRadius = 3
+        logo.layer.shadowOffset = CGSize(width: 0, height: 1)
+        for view in [field, thumbnail, logo] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(view)
+        }
+
+        titleLabel.font = .systemFont(ofSize: 31, weight: .medium)
+        titleLabel.textColor = .white
+        titleLabel.numberOfLines = 2
+        detailLabel.font = .systemFont(ofSize: 25, weight: .regular)
+        detailLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        detailLabel.numberOfLines = 1
+        let text = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        text.axis = .vertical
+        text.spacing = 4
+        text.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(text)
+
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: contentView.topAnchor),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+
+            slot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Metrics.padding),
+            slot.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            slot.widthAnchor.constraint(equalToConstant: Metrics.thumbnailSize.width),
+            slot.heightAnchor.constraint(equalToConstant: Metrics.thumbnailSize.height),
+
+            field.topAnchor.constraint(equalTo: slot.topAnchor),
+            field.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+            field.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            thumbnail.topAnchor.constraint(equalTo: slot.topAnchor),
+            thumbnail.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+            thumbnail.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+            thumbnail.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            // Centred in the band below a picture fitted to the slot's width (16:9: 54 of 144 pt).
+            logo.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+            logo.centerYAnchor.constraint(equalTo: slot.bottomAnchor, constant: -Metrics.thumbnailSize.height / 6),
+            logo.widthAnchor.constraint(equalToConstant: Metrics.logoSize.width),
+            logo.heightAnchor.constraint(equalToConstant: Metrics.logoSize.height),
+
+            text.leadingAnchor.constraint(equalTo: slot.trailingAnchor, constant: Metrics.padding),
+            text.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Metrics.padding),
+            text.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(_ result: SearchTopResult, now: Date = Date()) {
+        switch result {
+        case .title(let item):
+            titleLabel.text = item.kind == .season ? (item.seriesTitle ?? item.displayTitle) : item.displayTitle
+            detailLabel.attributedText = nil
+            detailLabel.text = Self.detail(for: item)
+            // Episodes and seasons show the show's poster, as the poster tiles do.
+            showPoster(item.grandparentArtwork?.poster ?? (item.kind == .season ? item.parentArtwork?.poster : nil)
+                       ?? item.artwork.poster)
+        case .live(let live):
+            titleLabel.text = live.featured.program.displayTitle
+            detailLabel.attributedText = Self.detail(for: live, now: now, font: detailLabel.font)
+            showLive(live)
+        }
+    }
+
+    /// A library title's poster, filling the slot.
+    private func showPoster(_ url: URL?) {
+        guard begin(key: "poster|\(url?.absoluteString ?? "")") else { return }
+        thumbnail.contentMode = .scaleAspectFill
+        guard let url else { return }
+        imageTask = Task { [weak self] in
+            let image = await ImageCacheManager.shared.image(for: url)
+            guard let self, !Task.isCancelled else { return }
+            self.thumbnail.image = image
+        }
+    }
+
+    /// A guide programme in the 2:3 slot, never cropped: a portrait image (a real poster) fills
+    /// it; a wide one is shown whole across the slot on a colour field of itself, with the
+    /// channel's logo in the band below; with no programme image, the logo on its own field. The
+    /// image's own shape decides, since many guides declare no icon sizes.
+    private func showLive(_ live: LiveSearchResult) {
+        let program = live.featured.program
+        let art = program.posterURL ?? program.iconURL
+        let channelLogo = live.featured.channel.logoURL
+        guard begin(key: "live|\(art?.absoluteString ?? "")|\(channelLogo?.absoluteString ?? "")") else { return }
+        imageTask = Task { [weak self] in
+            guard let art else {
+                // No programme image: the channel's logo, whole, on a field of its colours.
+                guard let channelLogo else { return }
+                async let field = LiveCardCell.colorField(for: channelLogo)
+                let image = await ImageCacheManager.shared.image(for: channelLogo)
+                let fieldImage = await field
+                guard let self, !Task.isCancelled else { return }
+                self.thumbnail.contentMode = .scaleAspectFit
+                self.thumbnail.image = image
+                self.field.image = fieldImage
+                return
+            }
+            let image = await ImageCacheManager.shared.image(for: art)
+            guard let self, !Task.isCancelled, let image else { return }
+            guard image.size.width > image.size.height else {
+                self.thumbnail.contentMode = .scaleAspectFill
+                self.thumbnail.image = image
+                return
+            }
+            async let field = LiveCardCell.colorField(for: art)
+            var logoImage: UIImage?
+            if let channelLogo { logoImage = await ImageCacheManager.shared.image(for: channelLogo) }
+            let fieldImage = await field
+            guard !Task.isCancelled else { return }
+            self.thumbnail.contentMode = .scaleAspectFit
+            self.thumbnail.image = image
+            self.field.image = fieldImage
+            self.logo.image = logoImage
+        }
+    }
+
+    /// Clears the slot for a new image; false when it already shows `key`.
+    private func begin(key: String) -> Bool {
+        guard key != shownKey else { return false }
+        imageTask?.cancel()
+        shownKey = key
+        thumbnail.image = nil
+        field.image = nil
+        logo.image = nil
+        return true
+    }
+
+    /// "Movie · Crime · 2018", "TV Show · Drama · 2019", "Tatort · S2, E5", "Season · Tatort".
+    private static func detail(for item: MediaItem) -> String {
+        let parts: [String?] = switch item.kind {
+        case .movie: [String(localized: "Movie"), item.genres?.first, item.year.map(String.init)]
+        case .show: [String(localized: "TV Show"), item.genres?.first, item.year.map(String.init)]
+        case .episode: [item.seriesTitle, item.episodeCode]
+        case .season: [item.seasonLabel, item.seriesTitle]
+        default: [item.year.map(String.init)]
+        }
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "LIVE · Das Erste" or "On Now · Das Erste" in red, else "Sat 20:15 · Das Erste".
+    private static func detail(for live: LiveSearchResult, now: Date, font: UIFont) -> NSAttributedString {
+        let program = live.featured.program
+        let onNow = live.isOnNow(at: now)
+        let when = onNow
+            ? (program.isLiveAiring ? String(localized: "LIVE") : String(localized: "On Now"))
+            : LiveCardItem.startLabel(program, now: now)
+        let text = NSMutableAttributedString(
+            string: when, attributes: [.foregroundColor: onNow ? UIColor.systemRed : UIColor.white.withAlphaComponent(0.55)])
+        text.append(NSAttributedString(string: " · \(live.featured.channel.name)",
+                                       attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.55)]))
+        text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
+        return text
+    }
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        let focused = isFocused
+        coordinator.addCoordinatedAnimations {
+            self.transform = focused ? CGAffineTransform(scaleX: Metrics.focusedScale, y: Metrics.focusedScale) : .identity
+            self.card.backgroundColor = focused ? Metrics.focusedFill : Metrics.restingFill
+            self.contentView.layer.shadowOpacity = focused ? 0.35 : 0
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        _ = begin(key: "")
+        shownKey = nil
     }
 }

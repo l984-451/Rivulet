@@ -771,6 +771,10 @@ app and did nothing else.
   `rivulet://play` and `rivulet://detail`, and is compiled into the app and the
   Top Shelf extension. Do not write the scheme, a host or a query name as a
   string anywhere else.
+- **Title links name a title by public id, not a server item** (Mac only; tvOS ignores them,
+  iOS has no link handling): `rivulet://detail|play?tmdb=<id>&type=movie|show` or `imdb=tt<digits>`
+  (`type` optional), with `season=`/`episode=` and `server=<provider id>`. They open only when exactly one
+  server has the title (a second copy on the same server opens the first); `RivuletLinkResolver.outcome`.
 - `DeepLinkHandler` holds a link that arrives before the shell is ready
   (`isShellReady`: launch, the profile gate) and delivers it afterwards.
 - **Verify any change by opening a link**, with the app closed and with it

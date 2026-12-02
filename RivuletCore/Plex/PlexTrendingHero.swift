@@ -10,13 +10,14 @@ enum PlexTrendingHero {
     /// A title's plex:// guid: "" when Plex has none, nil when the request failed.
     typealias Lookup = @Sendable (TitleMatch, String) async -> String?
 
-    /// `kind:tmdb id` → plex:// guid; an empty string is a title Plex has no match for.
+    /// `kind:tmdb id` (or `kind:imdb:tt…`) → plex:// guid; an empty string is a title Plex has no match for.
     private static var plexGUIDs: [String: String] = [:]
     /// Lookups under way, so several Plex servers asked about the same titles at once share each request.
     private static var running: [String: Task<String?, Never>] = [:]
 
     private static func cacheKey(_ title: TitleMatch) -> String? {
         title.externalIDs["tmdb"].map { "\(title.kind):\($0)" }
+            ?? title.externalIDs["imdb"].map { "\(title.kind):imdb:\($0)" }
     }
 
     /// The titles' plex:// guids in title order, each once. A title's own guid is used as given;
@@ -56,13 +57,14 @@ enum PlexTrendingHero {
         return guids.compactMap { byGUID[$0] }
     }
 
-    /// Plex's metadata host: the title's plex:// guid from its TMDB id.
+    /// Plex's metadata host: the title's plex:// guid from its TMDB id, else its IMDb id.
     static func plexTV(_ title: TitleMatch, _ accountToken: String) async -> String? {
-        guard let tmdb = title.externalIDs["tmdb"] else { return nil }
+        guard let external = title.externalIDs["tmdb"].map({ "tmdb://\($0)" })
+                ?? title.externalIDs["imdb"].map({ "imdb://\($0)" }) else { return nil }
         var components = URLComponents(string: "https://metadata.provider.plex.tv/library/metadata/matches")!
         components.queryItems = [
             URLQueryItem(name: "type", value: title.kind == .movie ? "1" : "2"),
-            URLQueryItem(name: "guid", value: "tmdb://\(tmdb)"),
+            URLQueryItem(name: "guid", value: external),
             URLQueryItem(name: "X-Plex-Token", value: accountToken),
         ]
         var request = URLRequest(url: components.url!)

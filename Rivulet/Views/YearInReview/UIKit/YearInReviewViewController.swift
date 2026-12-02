@@ -133,7 +133,7 @@ final class YearInReviewViewController: UIViewController {
     }
 
     private func makePage(_ page: YearInReview.Page) -> UIView {
-        let year = review.year
+        let year = String(review.year)
         switch page {
         case .intro:
             return centered(eyebrow: nil, headline: String(localized: "Your \(year)"), headlineSize: 160,
@@ -165,7 +165,7 @@ final class YearInReviewViewController: UIViewController {
                 .compactMap { $0 }
                 .joined(separator: " · ")
             return centered(eyebrow: counts, headline: String(localized: "That was your \(year)"), headlineSize: 120,
-                            detail: String(localized: "See you in \(year + 1)"))
+                            detail: String(localized: "See you in \(String(review.year + 1))"))
         }
     }
 
@@ -218,7 +218,7 @@ final class YearInReviewViewController: UIViewController {
     private func hoursPage() -> UIView {
         let page = UIView()
         let hours = review.hours
-        let headline = stack([label(String(localized: "In \(review.year) you watched").uppercased(), size: 30, weight: .bold, alpha: 0.72),
+        let headline = stack([label(String(localized: "In \(String(review.year)) you watched").uppercased(), size: 30, weight: .bold, alpha: 0.72),
                               label(Int(hours.video.rounded()).formatted(), size: 260, weight: .heavy),
                               label(String(localized: "hours of movies and TV"), size: 48, weight: .semibold, alpha: 0.9)],
                              spacing: 4, alignment: .center)

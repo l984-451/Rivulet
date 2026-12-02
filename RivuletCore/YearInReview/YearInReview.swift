@@ -264,11 +264,6 @@ enum YearInReviewStore {
 
     private static func key(token: String, year: Int) -> String { "\(year)|\(token)" }
 
-    /// The finished result, or nil (outer) while it has never been loaded.
-    static func cached(token: String, year: Int) -> YearInReview?? {
-        results[key(token: token, year: year)]
-    }
-
     /// The server owner's account id on their own server.
     static let ownerAccountID = 1
 
@@ -276,10 +271,7 @@ enum YearInReviewStore {
     /// A token that sees more than one account is the owner's, which is account 1; anyone else's
     /// is scoped to its own rows by the server.
     static func load(serverURL: String, token: String, year: Int) async -> YearInReview? {
-        let key = key(token: token, year: year)
-        if let done = results[key] { return done }
-        if let running = inFlight[key] { return await running.value }
-        let task = Task<YearInReview?, Never> {
+        await once(key(token: token, year: year)) {
             guard let interval = YearInReview.interval(of: year) else { return nil }
             let network = PlexNetworkManager.shared
             do {
@@ -296,6 +288,17 @@ enum YearInReviewStore {
                 return nil
             }
         }
+    }
+
+    /// A Jellyfin or Emby server's year, once per signed-in user.
+    static func load(provider: any MediaProvider, year: Int) async -> YearInReview? {
+        await once("\(year)|\(provider.sessionKey)") { await provider.yearInReview(year) }
+    }
+
+    private static func once(_ key: String, _ work: @escaping @MainActor () async -> YearInReview?) async -> YearInReview? {
+        if let done = results[key] { return done }
+        if let running = inFlight[key] { return await running.value }
+        let task = Task<YearInReview?, Never> { await work() }
         inFlight[key] = task
         let result = await task.value
         inFlight[key] = nil
@@ -303,17 +306,42 @@ enum YearInReviewStore {
         return result
     }
 
+    /// The year Home last loaded, removed from Home or not: Settings > About opens it from there.
+    private(set) static var latest: YearInReviewSession?
+
+    /// Home's year: the selected Plex server's, else the first other server that has one. Home leaves
+    /// out one the profile removed (`isRemoved`).
+    static func home(year: Int) async -> YearInReviewSession? {
+        latest = await find(year: year)
+        return latest
+    }
+
+    private static func find(year: Int) async -> YearInReviewSession? {
+        let auth = PlexAuthManager.shared
+        if let serverURL = auth.selectedServerURL, let token = auth.selectedServerToken,
+           let review = await load(serverURL: serverURL, token: token, year: year) {
+            return YearInReviewSession(review: review, serverURL: serverURL, token: token,
+                                       profileID: PlexUserProfileManager.shared.selectedUser?.id ?? 0)
+        }
+        for provider in MediaProviderRegistry.shared.secondaryProviders where provider.kind != .plex {
+            if let review = await load(provider: provider, year: year) {
+                return YearInReviewSession(review: review, provider: provider)
+            }
+        }
+        return nil
+    }
+
     // MARK: Removed from Home
 
-    private static func removedKey(year: Int, profileID: Int) -> String {
-        "yearInReviewRemoved.\(year).\(profileID)"
+    private static func removedKey(_ session: YearInReviewSession) -> String {
+        "yearInReviewRemoved.\(session.review.year).\(session.owner)"
     }
 
-    static func isRemoved(year: Int, profileID: Int) -> Bool {
-        UserDefaults.standard.bool(forKey: removedKey(year: year, profileID: profileID))
+    static func isRemoved(_ session: YearInReviewSession) -> Bool {
+        UserDefaults.standard.bool(forKey: removedKey(session))
     }
 
-    static func remove(year: Int, profileID: Int) {
-        UserDefaults.standard.set(true, forKey: removedKey(year: year, profileID: profileID))
+    static func remove(_ session: YearInReviewSession) {
+        UserDefaults.standard.set(true, forKey: removedKey(session))
     }
 }

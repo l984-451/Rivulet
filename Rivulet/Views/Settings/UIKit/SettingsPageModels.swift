@@ -1683,6 +1683,14 @@ enum SettingsContent {
 
     // MARK: About
 
+    /// Home's Year in Review, also after it was removed from Home; nothing outside its season.
+    private static var yearInReviewRows: [SettingsRowItem] {
+        guard EasterEggs.enabled, let session = YearInReviewStore.latest else { return [] }
+        return [SettingsRowItem(id: "yearInReview", title: "Year in Review", kind: .action(destructive: false, handler: { vc in
+            vc.present(YearInReviewViewController(session: session), animated: true)
+        }))]
+    }
+
     private static var about: [SettingsRowItem] {
         let short = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
         let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
@@ -1695,6 +1703,7 @@ enum SettingsContent {
             SettingsRowItem(id: "changelog", title: "Changelog", kind: .action(destructive: false, handler: { vc in
                 presentChangelog(on: vc)
             })),
+        ] + yearInReviewRows + [
             SettingsRowItem(id: "licensesLegal", title: "Licenses & Legal", kind: .action(destructive: false, handler: { vc in
                 presentAcknowledgements(on: vc)
             })),

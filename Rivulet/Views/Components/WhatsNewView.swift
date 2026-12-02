@@ -155,6 +155,12 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.0 (137)", [
+            "A few new surprises are hiding in Rivulet",
+            "## Fixes",
+            "Discover offers Play for titles on any of your signed-in servers",
+            "Chapter thumbnails in the player no longer stay blank",
+        ]),
         ("1.4.0 (135)", [
             "Choose how Dolby Vision Profile 7 plays in Settings > Playback > Dolby Vision",
             "Playback Options in the player for speed, quality and picture position. @hngu-os",

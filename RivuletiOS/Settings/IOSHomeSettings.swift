@@ -7,6 +7,7 @@ import SwiftUI
 struct IOSHomeSettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
     @State private var confirmingReset = false
+    @AppStorage(EasterEggs.key) private var easterEggs = true
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -51,6 +52,12 @@ struct IOSHomeSettingsView: View {
 
             Section {
                 NavigationLink("Rows") { IOSHomeRowsSettingsView() }
+            }
+
+            Section {
+                Toggle("Easter Eggs", isOn: $easterEggs)
+            } footer: {
+                Text("Seasonal surprises on Home, like Year in Review in December.")
             }
         }
         .navigationTitle("Home")

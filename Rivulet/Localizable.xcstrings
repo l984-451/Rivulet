@@ -2267,6 +2267,9 @@
         }
       }
     },
+    "+30 lives" : {
+
+    },
     "1 More Episode" : {
       "localizations" : {
         "de" : {
@@ -11128,24 +11131,24 @@
         }
       }
     },
-    "In %lld you watched" : {
+    "In %@ you watched" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Im Jahr %lld hast du"
+            "value" : "Im Jahr %@ hast du"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Σε %lld παρακολούθησες"
+            "value" : "Σε %@ παρακολούθησες"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En %lld, vous avez regardé"
+            "value" : "En %@, vous avez regardé"
           }
         }
       }
@@ -19455,24 +19458,24 @@
         }
       }
     },
-    "See you in %lld" : {
+    "See you in %@" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wir sehen uns %lld"
+            "value" : "Wir sehen uns %@"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Τα ξαναλέμε σε %lld"
+            "value" : "Τα ξαναλέμε σε %@"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "À dans %lld"
+            "value" : "À dans %@"
           }
         }
       }
@@ -22281,24 +22284,24 @@
         }
       }
     },
-    "That was your %lld" : {
+    "That was your %@" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das war dein %lld"
+            "value" : "Das war dein %@"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Αυτό ήταν το %lld σου"
+            "value" : "Αυτό ήταν το %@ σου"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "C’était votre %lld"
+            "value" : "C’était votre %@"
           }
         }
       }
@@ -26075,46 +26078,46 @@
         }
       }
     },
-    "Your %lld" : {
+    "Your %@" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein %lld"
+            "value" : "Dein %@"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Το %lld σου"
+            "value" : "Το %@ σου"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre %lld"
+            "value" : "Votre %@"
           }
         }
       }
     },
-    "Your %lld started with" : {
+    "Your %@ started with" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein %lld begann mit"
+            "value" : "Dein %@ begann mit"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Το %lld σου ξεκίνησε με"
+            "value" : "Το %@ σου ξεκίνησε με"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre %lld a commencé par"
+            "value" : "Votre %@ a commencé par"
           }
         }
       }
@@ -26442,6 +26445,9 @@
           }
         }
       }
+    },
+    "Your year on Rivulet: what you watched most, your biggest day and when you watch." : {
+
     },
     "Your biggest day" : {
       "localizations" : {

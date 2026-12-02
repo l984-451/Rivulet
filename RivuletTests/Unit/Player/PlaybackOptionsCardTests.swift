@@ -26,6 +26,7 @@ final class PlaybackOptionsCardTests: XCTestCase {
         pane.reload(0)
         XCTAssertNotIdentical(pane.lists[0], old)
         XCTAssertNil(old.superview)
-        XCTAssertEqual(pane.lists[0].bounds.width, pane.lists[1].bounds.width)
+        XCTAssertEqual(pane.lists[0].bounds.width, PlayerCardRowView.cardSize.width)
+        XCTAssertEqual(pane.lists[1].bounds.width, PlayerCardRowView.cardSize.width)
     }
 }

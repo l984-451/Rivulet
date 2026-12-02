@@ -74,6 +74,7 @@ struct MacRootView: View {
             choosingProfile = needed
         }
         .task {
+            MacExtrasStage.install()
             HostPlatform.applySavedIcon()
             showWhatsNewIfUpdated()
         }
@@ -84,6 +85,7 @@ struct MacRootView: View {
         .onChange(of: splashGone) { _, gone in
             if gone { showWhatsNewIfUpdated() }
         }
+        .onChange(of: splashGone, initial: true) { _, gone in if gone { MacExtrasStage.playSeasonal() } }
         .task {
             await plex.verifyConnection()
             // A launch that first had to enter the saved profile is signed in only now.

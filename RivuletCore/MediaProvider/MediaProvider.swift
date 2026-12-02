@@ -239,6 +239,9 @@ protocol MediaProvider: Sendable, Identifiable {
 
     /// Server-made scrub stills for the version (Jellyfin trickplay), or nil. Default: nil.
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)?
+
+    /// The signed-in user's Year in Review on this server, or nil. Default: nil (Plex has its own path).
+    func yearInReview(_ year: Int) async -> YearInReview?
 }
 
 extension MediaProvider {
@@ -268,6 +271,7 @@ extension MediaProvider {
     }
     func playbackExtras(for itemRef: MediaItemRef, sourceID: String?) async -> PlaybackExtras { PlaybackExtras() }
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)? { nil }
+    func yearInReview(_ year: Int) async -> YearInReview? { nil }
     func showIdentityKeys(for showIDs: [String]) async -> [String: [String]] { [:] }
     func contentAdvisory(for ref: MediaItemRef) async throws -> ContentAdvisory? { nil }
     func search(_ query: String, inLibraries libraryIDs: [String]) async throws -> [MediaItem] {

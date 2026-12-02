@@ -8,6 +8,9 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.0 (137)", [
+            "A few new surprises are hiding in Rivulet",
+        ]),
         ("1.4.0 (135)", [
             "Music for your Plex, Jellyfin and Emby libraries, with media keys",
             "Discover has its own tab, with a hero, For You and Watchlist buttons. @priyanshuppal",

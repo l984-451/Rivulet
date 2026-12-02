@@ -46,7 +46,7 @@ struct IOSPlexSearchView: View {
             .toolbar {
                 IOSAccountToolbarItem()
             }
-            .task(id: query) { await search() }
+            .task(id: query) { IOSExtrasStage.search(query); await search() }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
             .onDisappear { if !groups.isEmpty { remember(trimmedQuery) } }
     }

@@ -76,9 +76,19 @@ final class SearchTabTests: XCTestCase {
             "tatort",
             titles: [title("m", "Der Tatort-Film", .movie)],
             episodes: [title("e", "Tatort", .episode)],
-            live: [live("Tatort"), live("Tatort: Reifezeugnis")])
-        XCTAssertEqual(picked.map(\.id), ["live|Tatort", "title|plex:a|e", "live|Tatort: Reifezeugnis",
+            live: [live("Tatort", startingIn: 3600), live("Tatort: Reifezeugnis", startingIn: 3600)])
+        XCTAssertEqual(picked.map(\.id), ["live|Tatort|3600.0", "title|plex:a|e", "live|Tatort: Reifezeugnis|3600.0",
                                           "title|plex:a|m"])
+    }
+
+    func test_topResults_programmesOnAirLead_theRestKeepTheirOrder() {
+        let picked = SearchTopResults.pick(
+            "tatort",
+            titles: [title("m", "Tatort", .movie)],
+            episodes: [],
+            live: [live("Tatort: Reifezeugnis"), live("Tatort Classics", startingIn: 3600)])
+        XCTAssertEqual(picked.map(\.id), ["live|Tatort: Reifezeugnis", "title|plex:a|m",
+                                          "live|Tatort Classics|3600.0"])
     }
 
     func test_topResults_capsAtTheLimit() {

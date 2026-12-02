@@ -29,9 +29,11 @@ nonisolated enum SearchTopResults {
     /// entry is ranked by how well its own name matches `query`; equal matches keep that order,
     /// titles before the guide before episodes, so a film named like the query leads a programme
     /// that only mentions it. A programme shows once, at its first airing in `live` (on now, else
-    /// the soonest): its other airings are the Live TV tab's, and would fill the grid.
+    /// the soonest): its other airings are the Live TV tab's, and would fill the grid. Of the
+    /// entries picked, programmes on air at `now` lead, since they can be watched right away; the
+    /// rest keep their order.
     static func pick(_ query: String, titles: [MediaItem], episodes: [MediaItem], live: [LiveSearchResult],
-                     limit: Int = limit) -> [SearchTopResult] {
+                     now: Date = Date(), limit: Int = limit) -> [SearchTopResult] {
         var seenProgrammes = Set<String>()
         let programmes = live.filter {
             seenProgrammes.insert(SearchRank.normalized($0.featured.program.displayTitle)).inserted
@@ -40,12 +42,17 @@ nonisolated enum SearchTopResults {
             titles.map { (.title($0), SearchRank.of($0, query: query)) }
             + programmes.map { (.live($0), SearchRank.of($0.featured.program.displayTitle, query: query)) }
             + episodes.map { (.title($0), SearchRank.of($0, query: query)) }
-        return candidates.enumerated()
+        let picked = candidates.enumerated()
             .sorted { a, b in
                 if a.element.1 != b.element.1 { return a.element.1 > b.element.1 }
                 return a.offset < b.offset
             }
             .prefix(limit)
             .map(\.element.0)
+        func onAir(_ result: SearchTopResult) -> Bool {
+            if case .live(let live) = result { return live.isOnNow(at: now) }
+            return false
+        }
+        return picked.filter(onAir) + picked.filter { !onAir($0) }
     }
 }

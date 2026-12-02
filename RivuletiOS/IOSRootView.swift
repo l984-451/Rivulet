@@ -146,6 +146,7 @@ struct IOSRootView: View {
             if !home { splashGate.heroIsReady() }
         }
         .onChange(of: splashGone) { presentWhatsNewIfReady() }
+        .onChange(of: splashGone, initial: true) { _, gone in if gone { IOSExtrasStage.playSeasonal() } }
         .iosPlaybackHost(playback)
         .task { showWhatsNewIfUpdated() }
         #if DEBUG

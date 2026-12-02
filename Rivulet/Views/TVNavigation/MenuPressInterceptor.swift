@@ -157,6 +157,9 @@ enum MenuPressInterceptor {
 
         let block: @convention(block) (AnyObject, UIEvent) -> Void = { obj, event in
             guard let pressesEvent = event as? UIPressesEvent else {
+                if event.type == .touches, let touches = event.allTouches {
+                    MainActor.assumeIsolated { ExtrasStage.note(touches) }
+                }
                 if event.type == .touches, event.allTouches?.contains(where: { $0.phase == .began }) == true {
                     MainActor.assumeIsolated {
                         remoteGestures.observe(arrowBegan: nil, arrowFinished: false, touchBegan: true)
@@ -179,6 +182,7 @@ enum MenuPressInterceptor {
                 // gesture recognizer can consume it, which is exactly what the
                 // input probe needs. No-ops unless Input Diagnostics is on.
                 InputProbe.record(presses: pressesEvent.allPresses)
+                if ExtrasStage.hold(pressesEvent.allPresses) { return true }
                 if pressesEvent.allPresses.contains(where: { $0.phase == .began }) {
                     lastPressBeganAt = CACurrentMediaTime()
                     NotificationCenter.default.post(name: .remoteInputBegan, object: nil)

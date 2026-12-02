@@ -1089,6 +1089,7 @@ final class PlexHomeViewController: UIViewController {
         guard case .search = mode, rawQuery != searchQuery else { return }
         searchQuery = rawQuery
         let trimmed = trimmedSearchQuery
+        ExtrasStage.search(trimmed)
         // A new query shows its results from the top. Without this the page
         // keeps whatever offset the last visit left, so the first row is
         // scrolled out of sight above the viewport and a Down press off the

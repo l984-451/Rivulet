@@ -7529,6 +7529,28 @@
         }
       }
     },
+    "Easter Eggs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Easter Eggs"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Κρυφές εκπλήξεις"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Easter eggs"
+          }
+        }
+      }
+    },
     "Empty Playlist" : {
       "localizations" : {
         "de" : {
@@ -13880,6 +13902,9 @@
           }
         }
       }
+    },
+    "Seasonal surprises on Home, like Year in Review in December." : {
+
     },
     "See what you watched this year" : {
       "localizations" : {

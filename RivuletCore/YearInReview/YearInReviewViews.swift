@@ -126,11 +126,12 @@ private struct YearInReviewLoader: ViewModifier {
     let enabled: Bool
     @ObservedObject private var auth = PlexAuthManager.shared
     @ObservedObject private var profiles = PlexUserProfileManager.shared
+    @AppStorage(EasterEggs.key) private var easterEggs = true
 
     func body(content: Content) -> some View {
         // The profile is part of the id: Plex Home profiles can share one token.
-        content.task(id: "\(enabled)|\(auth.selectedServerToken ?? "")|\(profiles.selectedUser?.id ?? 0)") {
-            guard enabled, EasterEggs.enabled, let year = YearInReview.year(showingOn: Date()),
+        content.task(id: "\(enabled && easterEggs)|\(auth.selectedServerToken ?? "")|\(profiles.selectedUser?.id ?? 0)") {
+            guard enabled, easterEggs, let year = YearInReview.year(showingOn: Date()),
                   let serverURL = auth.selectedServerURL, let token = auth.selectedServerToken,
                   !YearInReviewStore.isRemoved(year: year, profileID: profiles.selectedUser?.id ?? 0) else {
                 session = nil

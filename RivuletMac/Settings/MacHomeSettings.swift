@@ -8,6 +8,7 @@ struct MacHomeSettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
     @State private var confirmingReset = false
     @State private var editingRows = false
+    @AppStorage(EasterEggs.key) private var easterEggs = true
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -44,6 +45,12 @@ struct MacHomeSettingsView: View {
                         )) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
                     }
                 }
+            }
+
+            Section {
+                Toggle("Easter Eggs", isOn: $easterEggs)
+            } footer: {
+                Text("Seasonal surprises on Home, like Year in Review in December.")
             }
 
             Section {

@@ -270,7 +270,7 @@ retroactive conformance.
 
 ### Mac app (native, `RivuletMac/`)
 
-Scheme `Rivulet Mac`, macOS 26+, SwiftUI + AppKit, sandboxed. Same parity rule
+Scheme `Rivulet Mac`, macOS 27+ (App Attest, so Discover, needs 27 on a Mac), SwiftUI + AppKit, sandboxed. Same parity rule
 as the other apps (no Downloads). It reads the same `RivuletCore/Client`
 stores as iOS; only `RivuletMac/Player/AetherPlayer.swift` imports AetherEngine
 (a third adapter, so a mapping fix lands in three files until it moves to core).

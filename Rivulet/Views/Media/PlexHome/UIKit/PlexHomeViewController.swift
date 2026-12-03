@@ -606,6 +606,8 @@ final class PlexHomeViewController: UIViewController {
     /// when the GUID index generation hasn't changed since the last completed run.
     private var heroUpgradeTask: Task<Void, Never>?
     private var lastUpgradedIndexGeneration = -1
+    private var lastHeroUpgradeAt = Date.distantPast
+    private static let heroRevalidateInterval: TimeInterval = 300
 
     private var dataStoreObservers: Set<AnyCancellable> = []
 
@@ -3563,6 +3565,10 @@ final class PlexHomeViewController: UIViewController {
                         break  // playback state doesn't change what is on the watchlist
                     case .home:
                         await self.dataStore.refreshAfterWatchStateChange()
+                        self.lastHeroUpgradeAt = .distantPast
+                        self.lastFallbackCheckAt = .distantPast
+                        if HeroSources.isOn(.watchlist) { self.watchlistHeroSourceIDs = nil; self.applySnapshot(animated: false) }
+                        self.requestHeroUpgrade()
                         if self.enablePersonalizedRecommendations {
                             await self.refreshRecommendations(force: true)
                         }
@@ -3684,7 +3690,8 @@ final class PlexHomeViewController: UIViewController {
         for source in HeroSources.Source.allCases where HeroSources.isOn(source) {
             switch source {
             case .trending:
-                lists.append(homeHeroSource == .plex ? heroItems.map(mediaItemMapper()) : homeMediaHeroItems())
+                lists.append((homeHeroSource == .plex ? heroItems.map(mediaItemMapper()) : homeMediaHeroItems())
+                    .filter(HomeHero.isUnwatched))
             case .continueWatching:
                 if let row = sections.first(where: { $0.kind == .continueWatching }) {
                     lists.append(row.items)
@@ -3699,10 +3706,11 @@ final class PlexHomeViewController: UIViewController {
             case .recentlyAdded:
                 let rows = HomeHero.shownOrAll(rail.map(\.row).filter { !$0.isContinueWatching && Self.isRecentlyAddedRow($0) },
                                                isHidden: { HomeRowSettings.isHidden($0.hubIdentifier) })
-                lists.append(Array(Self.roundRobin(rows.map(\.items)).filter(Self.isHeroCandidate).prefix(10)))
+                lists.append(Array(Self.roundRobin(rows.map(\.items)).filter(Self.isHeroCandidate)
+                    .filter(HomeHero.isUnwatched).prefix(10)))
             case .watchlist:
                 refreshWatchlistHeroIfNeeded()
-                lists.append(watchlistHeroItems)
+                lists.append(watchlistHeroItems.filter(HomeHero.isUnwatched))
             case .favoriteMovies, .favoriteShows:
                 let kind: MediaLibrary.LibraryKind = source == .favoriteShows ? .shows : .movies
                 lists.append(Self.roundRobin(PersonalRows.favoriteItems(personal, kind)).filter(hasBackdrop))
@@ -5467,6 +5475,7 @@ final class PlexHomeViewController: UIViewController {
         if isTMDBEligible {
             requestHeroUpgrade()
         }
+        if trendingIsShort { Task { await refreshHubFallbackHero(cacheKey: cacheKey) } }
     }
 
     /// Coalescing entry point for the trending-hero upgrade. Concurrent triggers
@@ -5502,9 +5511,9 @@ final class PlexHomeViewController: UIViewController {
         // Filter first, cap second: capping first would let hidden-library
         // items consume the hero's 20 slots and starve the visible ones.
         func eligible(_ items: [PlexMetadata]) -> [PlexMetadata] {
-            Array(heroItemsVisibleOnHome(items)
-                .filter { $0.ratingKey != nil }
-                .prefix(Self.heroItemCap))
+            let shown = heroItemsVisibleOnHome(items).filter { $0.ratingKey != nil }
+            let unwatched = shown.filter { !$0.isWatched }
+            return Array((unwatched.isEmpty ? shown : unwatched).prefix(Self.heroItemCap))
         }
 
         let curatedKeywords = ["recommended", "promoted", "featured", "spotlight"]
@@ -5527,7 +5536,7 @@ final class PlexHomeViewController: UIViewController {
 
     /// Up to `cap` owned library items from TMDB trending. `type == nil` (Home) interleaves movies and
     /// TV; a typed library fetches only its own type.
-    static func computeTMDBHero(cap: Int, type: TMDBMediaType? = nil) async -> [PlexMetadata] {
+    static func computeTMDBHero(cap: Int, type: TMDBMediaType? = nil) async -> [PlexMetadata]? {
         let indexEmpty = await LibraryGUIDIndex.shared.isEmpty
 
         let ordered: [TMDBListItem]
@@ -5556,6 +5565,9 @@ final class PlexHomeViewController: UIViewController {
             ordered = s
         }
 
+        // Nothing from TMDB, or an index not loaded yet, says nothing about what is owned.
+        guard !ordered.isEmpty, !indexEmpty else { return nil }
+
         // Twice the cap, so dropping low-resolution art still fills the hero.
         var entries: [LibraryGUIDIndex.Entry] = []
         for item in ordered {
@@ -5567,9 +5579,16 @@ final class PlexHomeViewController: UIViewController {
         let auth = PlexAuthManager.shared
         var matches: [PlexMetadata] = []
         if let serverURL = auth.selectedServerURL, let token = auth.selectedServerToken, !entries.isEmpty {
-            let owned = await LibraryGUIDIndex.items(for: entries, serverURL: serverURL, authToken: token)
-            matches = entries.compactMap { owned[$0.ratingKey] }
+            let fetched = await LibraryGUIDIndex.fetchItems(for: entries, serverURL: serverURL, authToken: token)
+            // Nothing back for owned entries, or a section failed and the list is short: a failed read.
+            if fetched.items.isEmpty || (!fetched.complete && fetched.items.count < heroTMDBMinMatches) { return nil }
+            matches = entries.compactMap { fetched.items[$0.ratingKey] }
+        } else if !entries.isEmpty {
+            return nil
         }
+        // Watched titles leave the hero, unless that would empty it.
+        let unwatched = matches.filter { !$0.isWatched }
+        if !unwatched.isEmpty { matches = unwatched }
         matches = Array(await sharpHeroItems(matches).prefix(cap))
         let matchTitles = matches.map { "\($0.title ?? "?") [\($0.type ?? "?")]" }.joined(separator: ", ")
         homeUIKitLog.debug("[Hero] computeTMDBHero: \(ordered.count, privacy: .public) trending items -> \(matches.count, privacy: .public) matches (cap=\(cap, privacy: .public)): \(matchTitles, privacy: .public)")
@@ -5637,81 +5656,132 @@ final class PlexHomeViewController: UIViewController {
         // slot given up before its hubs loaded) still gets its hub fallback
         // retried — hubs may have landed since the last run.
         let generation = await LibraryGUIDIndex.shared.generation
-        guard generation != lastUpgradedIndexGeneration else {
+        // Also re-run every few minutes: a deleted or watched title leaves the hero without a new index.
+        let revalidate = Date.now.timeIntervalSince(lastHeroUpgradeAt) > Self.heroRevalidateInterval
+        guard generation != lastUpgradedIndexGeneration || revalidate else {
             homeUIKitLog.debug("[Hero] upgradeHeroFromTMDB skipped: index generation \(generation, privacy: .public) unchanged")
             resolveHeroWithHubFallback(cacheKey: cacheKey)
             return
         }
         lastUpgradedIndexGeneration = generation
+        lastHeroUpgradeAt = .now
+        if revalidate, HeroSources.isOn(.watchlist) { watchlistHeroSourceIDs = nil }
 
         homeUIKitLog.debug("[Hero] upgradeHeroFromTMDB: starting (gen=\(generation, privacy: .public), current heroItems=\(self.heroItems.count, privacy: .public))")
         // `LibraryGUIDIndex` indexes every library on the server, so a trending
         // match can resolve to a title in a library the user removed from Home.
         // (Which of two mirrored copies the index returns is a separate
         // problem; this only drops copies that are hidden outright.)
-        let curated = heroItemsVisibleOnHome(
-            await Self.computeTMDBHero(cap: Self.heroItemCap, type: heroType)
-        )
-        guard curated.count >= Self.heroTMDBMinMatches else {
-            homeUIKitLog.debug("[Hero] upgradeHeroFromTMDB bailed: only \(curated.count, privacy: .public) matches (need \(Self.heroTMDBMinMatches, privacy: .public))")
-            // A later index generation may yield enough matches; allow re-run.
+        // Nil is a failed lookup (TMDB or the owned-items fetch): change nothing and try again.
+        guard let found = await Self.computeTMDBHero(cap: Self.heroItemCap, type: heroType) else {
+            homeUIKitLog.debug("[Hero] upgradeHeroFromTMDB: lookup failed, hero unchanged")
             lastUpgradedIndexGeneration = -1
             resolveHeroWithHubFallback(cacheKey: cacheKey)
             return
         }
-
-        // Persist the pure trending list, not the merge below: the merge can
-        // carry over the currently-visible slide for in-session continuity,
-        // and persisting that would make a stale slide immortal across
-        // launches (each launch re-preserves index 0 of the cache). Runs
-        // before the no-op guard so the cache heals even when the displayed
-        // carousel doesn't change.
-        persistHeroItems(curated, cacheKey: cacheKey)
-
-        // Preserve currently-visible item if it's in the curated set.
-        let mergedItems: [PlexMetadata]
-        if !heroItems.isEmpty {
-            let clamped = max(0, min(heroCurrentIndex, heroItems.count - 1))
-            let current = heroItems[clamped]
-            if let currentKey = current.ratingKey,
-               curated.contains(where: { $0.ratingKey == currentKey }) {
-                let withoutCurrent = curated.filter { $0.ratingKey != currentKey }
-                let targetIndex = max(0, min(heroCurrentIndex, withoutCurrent.count))
-                var rotated = withoutCurrent
-                rotated.insert(current, at: targetIndex)
-                mergedItems = rotated
-            } else if let _ = current.ratingKey {
-                var merged: [PlexMetadata] = [current]
-                let currentKey = current.ratingKey
-                for item in curated where item.ratingKey != currentKey {
-                    merged.append(item)
-                }
-                mergedItems = Array(merged.prefix(Self.heroItemCap))
-                if heroCurrentIndex != 0 { heroCurrentIndex = 0 }
-            } else {
-                mergedItems = curated
-            }
-        } else {
-            mergedItems = curated
-        }
-
-        let newKeys = mergedItems.compactMap { $0.ratingKey }
-        let currentKeys = heroItems.compactMap { $0.ratingKey }
-        guard newKeys != currentKeys else {
-            homeUIKitLog.debug("[Hero] upgradeHeroFromTMDB no-op: merged hero identical to current (\(newKeys.count, privacy: .public) items)")
+        let curated = heroItemsVisibleOnHome(found)
+        guard curated.count >= Self.heroTMDBMinMatches else {
+            homeUIKitLog.debug("[Hero] upgradeHeroFromTMDB bailed: only \(curated.count, privacy: .public) matches (need \(Self.heroTMDBMinMatches, privacy: .public))")
+            // A later index generation may yield enough matches; allow re-run.
+            lastUpgradedIndexGeneration = -1
+            // A real short answer: the hub-backed hero stands in, and follows the hubs.
+            trendingIsShort = true
+            resolveHeroWithHubFallback(cacheKey: cacheKey)
+            await refreshHubFallbackHero(cacheKey: cacheKey)
             return
         }
+        trendingIsShort = false
+        await reconcileHero(fresh: curated, cacheKey: cacheKey)
+    }
 
-        homeUIKitLog.info("[Hero] upgradeHeroFromTMDB APPLIED: replacing hero with \(mergedItems.count, privacy: .public) trending-matched items")
-        heroItems = mergedItems
+    /// The hub-backed hero follows the current hubs once they are in, while trending can't fill the hero.
+    /// The hubs are fetched once a session, so the server is asked which of their titles still stand.
+    private func refreshHubFallbackHero(cacheKey: String) async {
+        guard trendingIsShort, case .home = mode, !heroItems.isEmpty, !dataStore.hubs.isEmpty else { return }
+        let candidates = computeHubBackedHero(from: dataStore.hubs)
+        let keys = candidates.compactMap(\.ratingKey)
+        let due = Date.now.timeIntervalSince(lastFallbackCheckAt) > Self.heroRevalidateInterval
+        guard !candidates.isEmpty, keys != lastFallbackKeys || due else { return }
+        lastFallbackKeys = keys
+        lastFallbackCheckAt = .now
+        // A failed read changes nothing and is asked again.
+        guard let fallback = await standing(candidates) else { lastFallbackCheckAt = .distantPast; return }
+        guard !fallback.isEmpty else { return }
+        await reconcileHero(fresh: fallback, cacheKey: cacheKey)
+    }
+
+    /// `items` minus what the server no longer has, and minus what is watched unless that leaves
+    /// none. One small request; nil when it failed.
+    private func standing(_ items: [PlexMetadata]) async -> [PlexMetadata]? {
+        guard let serverURL = authManager.selectedServerURL, let token = authManager.selectedServerToken,
+              let latest = try? await PlexNetworkManager.shared.getGuids(
+                  serverURL: serverURL, authToken: token, ratingKeys: items.compactMap(\.ratingKey))
+        else { return nil }
+        return Self.standing(items, latest: latest)
+    }
+
+    nonisolated static func standing(_ items: [PlexMetadata], latest: [PlexMetadata]) -> [PlexMetadata] {
+        let watched = Dictionary(latest.compactMap { item in item.ratingKey.map { ($0, item.isWatched) } },
+                                 uniquingKeysWith: { first, _ in first })
+        let alive = items.filter { $0.ratingKey.flatMap { watched[$0] } != nil }
+        let unwatched = alive.filter { $0.ratingKey.flatMap { watched[$0] } == false }
+        return unwatched.isEmpty ? alive : unwatched
+    }
+
+    private var trendingIsShort = false
+    private var lastFallbackKeys: [String] = []
+    private var lastFallbackCheckAt = Date.distantPast
+
+    /// Persists `fresh` and shows it. The slide on screen stays first if the server still has it
+    /// unwatched; otherwise the hero swaps to `fresh` (see `mergedHero`).
+    private func reconcileHero(fresh: [PlexMetadata], cacheKey: String) async {
+        // Persist the pure list, not the merge: persisting the carried-over slide would make it
+        // immortal across launches. Runs before the no-op guard so the cache heals.
+        persistHeroItems(fresh, cacheKey: cacheKey)
+
+        var stands = false
+        if !heroItems.isEmpty {
+            let shown = heroItems[max(0, min(heroCurrentIndex, heroItems.count - 1))]
+            if let key = shown.ratingKey, !fresh.contains(where: { $0.ratingKey == key }),
+               let serverURL = authManager.selectedServerURL, let token = authManager.selectedServerToken {
+                let latest = try? await PlexNetworkManager.shared.getFullMetadata(
+                    serverURL: serverURL, authToken: token, ratingKey: key)
+                // Only if it is still the slide on screen after the wait.
+                let now = heroItems.isEmpty ? nil : heroItems[max(0, min(heroCurrentIndex, heroItems.count - 1))]
+                stands = latest.map { !$0.isWatched } == true && now?.ratingKey == key
+            }
+        }
+        let merged = Self.mergedHero(current: heroItems, index: heroCurrentIndex, fresh: fresh,
+                                     currentStands: stands, cap: Self.heroItemCap)
+        guard merged.items.compactMap(\.ratingKey) != heroItems.compactMap(\.ratingKey) else {
+            homeUIKitLog.debug("[Hero] hero unchanged after refresh (\(merged.items.count, privacy: .public) items)")
+            return
+        }
+        homeUIKitLog.info("[Hero] hero replaced with \(merged.items.count, privacy: .public) items")
+        heroItems = merged.items
+        heroCurrentIndex = merged.index
         heroState = .loaded
         updateBackdropForCurrentHeroItem()
         applySnapshot(animated: false)
-        // The hero cell's diffable item id is a constant ("hero-overlay"), so
-        // applySnapshot alone never re-vends it — the cell keeps rendering the
-        // items it was first configured with. Force a reconfigure so it picks
-        // up the swapped heroItems.
+        // The hero cell's item id is constant, so the apply never re-vends it; reconfigure to show the new slides.
         reconfigureHeroCell()
+    }
+
+    /// The new hero list. The slide on screen stays where it is when the fresh list has it, and stays
+    /// first when it is missing but still stands (on the server, unwatched); otherwise the fresh list replaces all.
+    nonisolated static func mergedHero(current: [PlexMetadata], index: Int, fresh: [PlexMetadata],
+                           currentStands: Bool, cap: Int) -> (items: [PlexMetadata], index: Int) {
+        guard !current.isEmpty else { return (fresh, 0) }
+        let shown = current[max(0, min(index, current.count - 1))]
+        guard let key = shown.ratingKey else { return (fresh, 0) }
+        let others = fresh.filter { $0.ratingKey != key }
+        if fresh.contains(where: { $0.ratingKey == key }) {
+            let target = max(0, min(index, others.count))
+            var rotated = others
+            rotated.insert(shown, at: target)
+            return (rotated, target)
+        }
+        return currentStands ? (Array(([shown] + others).prefix(cap)), 0) : (fresh, 0)
     }
 
     /// TMDB couldn't produce enough owned matches (cold GUID index, TMDB

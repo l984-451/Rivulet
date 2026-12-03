@@ -892,7 +892,9 @@ repaint.** `PlexDataStore.pollContinueWatching` (the selected Plex server, plus
 `ServerDataStore.refreshContinueWatching` for the others) runs every 30 s, at 2, 5,
 13 and 28 s after playback, when the player starts to close, and when the sidebar
 opens, a detail page closes, Home appears or the app comes forward (one fetch per
-10 s for those). iOS and Mac: `BrowseStore.refreshContinueWatching`. Project Home
+10 s for those). Polling is off while a player is open, and the TV button leaves it open, so
+`refreshTopShelfBehindPlayer` fetches once on the way to the background or Top Shelf stays
+as it was before that title. iOS and Mac: `BrowseStore.refreshContinueWatching`. Project Home
 before Top Shelf and never await `TopShelfFeed.refresh()` in a fetch: it composes up
 to ten cards with artwork downloads and a Vision pass each, and the row used to wait
 on that. These fetches overlap, and `AnswerOrder` (RivuletCore) decides which answer

@@ -367,6 +367,15 @@ class PlexDataStore: ObservableObject {
             }
         }
 
+        // Synchronous: the background task has to begin before the app is suspended.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshTopShelfBehindPlayer() }
+        }
+
         // Observe playback state
         NotificationCenter.default.addObserver(
             forName: .plexPlaybackStarted,
@@ -433,6 +442,33 @@ class PlexDataStore: ObservableObject {
     /// but the server already has the position to within one timeline report.
     func refreshContinueWatchingBeforeReturn() async {
         await pollContinueWatching()
+    }
+
+    private var topShelfBackgroundTask = UIBackgroundTaskIdentifier.invalid
+
+    /// The TV button leaves the player open, so polling stays off and the Home Screen would show
+    /// the row from before this title until the player closes.
+    private func refreshTopShelfBehindPlayer() {
+        guard isPlaybackActive, topShelfBackgroundTask == .invalid else { return }
+        topShelfBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Top Shelf") { [weak self] in
+            self?.endTopShelfBackgroundTask()
+        }
+        Task {
+            async let others: Void = ServerDataStore.shared.refreshContinueWatching()
+            if let serverURL = authManager.selectedServerURL, let token = authManager.selectedServerToken {
+                await fetchContinueWatchingOnly(serverURL: serverURL, token: token)
+            }
+            await others
+            // The fetches start their own refresh without waiting; this one holds the app until it is written.
+            await TopShelfFeed.refresh()
+            endTopShelfBackgroundTask()
+        }
+    }
+
+    private func endTopShelfBackgroundTask() {
+        guard topShelfBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(topShelfBackgroundTask)
+        topShelfBackgroundTask = .invalid
     }
 
     /// Start polling if conditions are met (foreground, not playing, any server signed in)

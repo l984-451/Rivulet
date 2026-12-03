@@ -21,7 +21,8 @@ private let log = Logger(subsystem: "com.rivulet.app", category: "AppAttest")
 actor AppAttestClient {
     static let shared = AppAttestClient()
 
-    private let service = DCAppAttestService.shared
+    /// Unsafe only to the compiler: set once, and the system service takes calls from any thread.
+    private nonisolated(unsafe) let service: DCAppAttestService
     private let baseURL: URL
     private let session: URLSession
 
@@ -43,11 +44,12 @@ actor AppAttestClient {
     private static let backoff: TimeInterval = 60
     private static let maxBackoff: TimeInterval = 60 * 60
 
-    /// A key that fails assertions with `invalidInput` is discarded once per launch.
+    /// A key that fails assertions with `invalidInput` or `unknownSystemFailure` is discarded once per launch.
     /// Once only: if a fresh key fails the same way, re-enrolling per request would cost more.
-    private var discardedForInvalidInput = false
+    private var discardedSuspectKey = false
 
-    init(baseURL: URL = InsightsConfig.apiBaseURL, session: URLSession = .shared) {
+    init(baseURL: URL = InsightsConfig.apiBaseURL, session: URLSession = .shared, service: DCAppAttestService = .shared) {
+        self.service = service
         self.baseURL = baseURL
         self.session = session
         self.keyId = Keychain.load(Self.keychainAccount)
@@ -55,8 +57,8 @@ actor AppAttestClient {
 
     private static let keychainAccount = "app-attest-key-id"
 
-    /// True on real hardware, false in the Simulator (no Secure Enclave).
-    nonisolated var isSupported: Bool { DCAppAttestService.shared.isSupported }
+    /// True on real hardware (a Mac needs macOS 27), false in the Simulator (no Secure Enclave).
+    nonisolated var isSupported: Bool { service.isSupported }
 
     /// Whether `attest` signed the request (an assertion, or the Simulator's dev key).
     nonisolated static func isSigned(_ request: URLRequest) -> Bool {
@@ -82,7 +84,15 @@ actor AppAttestClient {
 
         guard isSupported else { return request }
         guard let keyId = await currentKeyId() else { return request }
+        if let signed = await sign(request, keyId: keyId) { return signed }
 
+        // The failure discarded that key: sign once more with its replacement, so the page loading now recovers.
+        guard self.keyId != keyId, let replacement = await currentKeyId() else { return request }
+        return await sign(request, keyId: replacement) ?? request
+    }
+
+    /// The request with its assertion headers, or nil when the key can't sign it.
+    private func sign(_ request: URLRequest, keyId: String) async -> URLRequest? {
         // The client data we sign must be byte-for-byte what the Worker
         // reconstructs. POST: the exact body. GET: path+query+timestamp.
         var r = request
@@ -94,7 +104,7 @@ actor AppAttestClient {
             r.setValue(ts, forHTTPHeaderField: "X-Rivulet-Timestamp")
             guard let url = request.url,
                   let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-                return request
+                return nil
             }
             // Percent-encoded, as sent: the Worker rebuilds it from the raw URL, so a
             // decoded `|` in Discover's genre list never matched (bad_signature).
@@ -119,18 +129,18 @@ actor AppAttestClient {
         } catch {
             reportFailure("App Attest assertion failed", step: "generateAssertion", error: error)
             // A key the Secure Enclave no longer recognises (restored backup,
-            // reinstall) is dead. `invalidInput` on a key that used to work has
-            // stuck devices unsigned for days, so it gets one fresh key per launch.
+            // reinstall) is dead. `invalidInput`, and `unknownSystemFailure` on Macs,
+            // have stuck devices unsigned for days, so they get one fresh key per launch.
             switch (error as? DCError)?.code {
             case .invalidKey:
                 invalidateKey(ifCurrent: keyId)
-            case .invalidInput where !discardedForInvalidInput:
-                discardedForInvalidInput = true
+            case .invalidInput where !discardedSuspectKey, .unknownSystemFailure where !discardedSuspectKey:
+                discardedSuspectKey = true
                 invalidateKey(ifCurrent: keyId)
             default:
                 break
             }
-            return request
+            return nil
         }
     }
 

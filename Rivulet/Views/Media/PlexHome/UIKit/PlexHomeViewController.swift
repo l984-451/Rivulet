@@ -3926,6 +3926,9 @@ final class PlexHomeViewController: UIViewController {
                 self.reprojectIfHomeLibrariesChanged()
                 self.selectHeroItemsIfNeeded()
                 if case .home = self.mode {
+                    // A grid choice synced from another device lands as a plain defaults write,
+                    // as does the saved user id of a profile switch.
+                    self.reloadHomeGrid(retryingFirstPage: false)
                     if Self.heroSourcesSignature != self.lastHeroSources {
                         self.lastHeroSources = Self.heroSourcesSignature
                         self.applySnapshot(animated: false)
@@ -5082,13 +5085,15 @@ final class PlexHomeViewController: UIViewController {
     /// launch: rebuilds the grid when its library changes.
     /// A profile switch keeps the same library but brings the other profile's
     /// sort and watch state, so the profile is part of what the pages were fetched for.
-    private func reloadHomeGrid() {
+    /// `retryingFirstPage` off for the frequent `UserDefaults` changes, so a failing server is not
+    /// asked on every write.
+    private func reloadHomeGrid(retryingFirstPage: Bool = true) {
         guard case .home = mode else { return }
         let library = HomeGridLibrary.selected
         let identity = library.map { HomeSettingsScope.key(HomeGridLibrary.sortKey($0)) }
         guard identity != homeGridIdentity else {
             // Same grid: only a page 0 that never landed (a slow server at launch) is asked again.
-            if homeGridLibrary != nil, gridItems.isEmpty { loadGridPage(containing: 0) }
+            if retryingFirstPage, homeGridLibrary != nil, gridItems.isEmpty { loadGridPage(containing: 0) }
             return
         }
         homeGridIdentity = identity

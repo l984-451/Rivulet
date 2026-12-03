@@ -308,7 +308,11 @@ enum SettingsContent {
         let off = SettingsRowItem(id: "hg_off", title: "Off", kind: .option(
             isSelected: { HomeGridLibrary.selectedKey == nil },
             select: { HomeGridLibrary.select(nil) }))
-        return [off] + HomeGridLibrary.candidates.map { library in
+        // A choice whose server is offline stays chosen, and checked, until another is picked.
+        let unavailable = HomeGridLibrary.isUnavailable ? [SettingsRowItem(id: "hg_unavailable", title: "Unavailable", kind: .option(
+            isSelected: { HomeGridLibrary.isUnavailable },
+            select: {}))] : []
+        return [off] + unavailable + HomeGridLibrary.candidates.map { library in
             SettingsRowItem(id: "hg_\(library.settingsKey)", verbatim: serverLabeled(library.title, providerID: library.providerID),
                             kind: .option(
                 isSelected: { HomeGridLibrary.selectedKey == library.settingsKey },
@@ -534,8 +538,10 @@ enum SettingsContent {
                             kind: .navigationValue(.homeHeroPicker, value: { homeHeroTitle })),
             SettingsRowItem(id: "homeGrid", title: "Grid",
                             kind: .navigationValue(.homeGridPicker, value: {
-                                HomeGridLibrary.selected.map { serverLabeled($0.title, providerID: $0.providerID) }
-                                    ?? String(localized: "Off")
+                                if let library = HomeGridLibrary.selected {
+                                    return serverLabeled(library.title, providerID: library.providerID)
+                                }
+                                return HomeGridLibrary.isUnavailable ? String(localized: "Unavailable") : String(localized: "Off")
                             })),
             toggle("personalizedRecs", "Personalized Recommendations", key: "enablePersonalizedRecommendations", default: false)
         ]

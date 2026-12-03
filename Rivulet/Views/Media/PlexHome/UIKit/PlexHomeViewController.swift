@@ -556,6 +556,8 @@ final class PlexHomeViewController: UIViewController {
     private var providerHeroItems: [MediaItem] = []
     /// Home only: the library it ends with as a grid (`HomeGridLibrary`).
     private var homeGridLibrary: MediaLibrary?
+    /// The library and profile the grid's pages were fetched for: a profile switch reloads them.
+    private var homeGridIdentity: String?
     /// The library the grid pages through: this page's, or the one Home ends with.
     private var gridLibrary: MediaLibrary? { providerLibrary ?? homeGridLibrary }
 
@@ -1544,18 +1546,20 @@ final class PlexHomeViewController: UIViewController {
         let pageSize = gridPageSize
         let fetchPage: (Int) async throws -> (items: [MediaItem], totalSize: Int?)
         if case .home = mode, let library = homeGridLibrary, library.kind == .music,
-           library.providerID == MediaProviderRegistry.shared.plexProvider?.id,
-           let serverURL = authManager.selectedServerURL,
-           let token = authManager.selectedServerToken {
+           MediaProviderRegistry.shared.kind(of: library.providerID) == .plex,
+           let server = MediaProviderRegistry.shared.plexServer(for: library.providerID) {
             // A Plex music library lists its artists; Home's grid shows its albums (type 9).
             let network = PlexNetworkManager.shared
-            let map = mediaItemMapper()
+            let providerID = library.providerID
             let sort = gridSort.apiParameter
             fetchPage = { start in
                 let result = try await network.getLibraryItemsWithTotal(
-                    serverURL: serverURL, authToken: token, sectionId: library.id,
+                    serverURL: server.address, authToken: server.token, sectionId: library.id,
                     start: start, size: pageSize, sort: sort, type: 9)
-                return (result.items.map(map), result.totalSize)
+                let items = result.items.map {
+                    PlexMediaMapper.item($0, providerID: providerID, serverURL: server.address, authToken: server.token)
+                }
+                return (items, result.totalSize)
             }
         } else if let library = gridLibrary {
             guard let provider = MediaProviderRegistry.shared.provider(for: library.providerID) else { return }
@@ -2775,7 +2779,8 @@ final class PlexHomeViewController: UIViewController {
             // Visible rows only: rows that are all hidden must take the empty
             // state, never the content path with nothing in it. Favorites and
             // playlist rows count as `homeRail` draws them.
-            hubsEmpty = dataStore.homeItems.isEmpty && servers.visibleHomeRows.isEmpty
+            // The grid Home ends with counts too: every row hidden but the grid still shows it.
+            hubsEmpty = homeGridLibrary == nil && dataStore.homeItems.isEmpty && servers.visibleHomeRows.isEmpty
                 && Self.homeRail(plex: [], otherServers: [], personal: PersonalHomeRows.shared.homeRows,
                                  libraryOrder: Self.sidebarLibraryOrder()).isEmpty
         case .library(let key, _):
@@ -3602,6 +3607,7 @@ final class PlexHomeViewController: UIViewController {
                         if self.enablePersonalizedRecommendations {
                             await self.refreshRecommendations(force: true)
                         }
+                        self.refreshHomeGrid()
                     case .library, .collection, .playlist, .playlists, .favorites:
                         // A page nobody can see (another tab, under the player) waits
                         // until it is shown again: see `viewDidAppear`.
@@ -5068,16 +5074,32 @@ final class PlexHomeViewController: UIViewController {
 
     /// Follows Settings > Appearance > Home > Grid, and the libraries arriving after
     /// launch: rebuilds the grid when its library changes.
+    /// A profile switch keeps the same library but brings the other profile's
+    /// sort and watch state, so the profile is part of what the pages were fetched for.
     private func reloadHomeGrid() {
         guard case .home = mode else { return }
         let library = HomeGridLibrary.selected
-        guard library?.settingsKey != homeGridLibrary?.settingsKey else { return }
+        let identity = library.map { HomeSettingsScope.key(HomeGridLibrary.sortKey($0)) }
+        guard identity != homeGridIdentity else {
+            // Same grid: only a page 0 that never landed (a slow server at launch) is asked again.
+            if homeGridLibrary != nil, gridItems.isEmpty { loadGridPage(containing: 0) }
+            return
+        }
+        homeGridIdentity = identity
         homeGridLibrary = library
         gridSort = library.map { LibrarySettingsManager.shared.librarySortOptions[HomeGridLibrary.sortKey($0)] ?? .titleAsc }
             ?? .addedAtDesc
         resetGrid()
         applySnapshot(animated: false)
+        updateHomeState()
         if library != nil { loadGridPage(containing: 0) }
+    }
+
+    /// After a watch-state change: the loaded pages again, for their badges and progress,
+    /// or page 0 when it never landed.
+    private func refreshHomeGrid() {
+        guard homeGridLibrary != nil else { return }
+        if gridItems.isEmpty { loadGridPage(containing: 0) } else { reloadLoadedGridPages() }
     }
 
     /// Home's rows with two servers, never merged: each server's Continue

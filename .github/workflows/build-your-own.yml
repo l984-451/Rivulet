@@ -1,0 +1,82 @@
+name: Build Your Own Copy
+
+# Builds an unsigned Apple TV app with the self-build options (#609) in the fork
+# of whoever runs it, for people without a Mac. It never runs in the main repo:
+# builds published there leave these options off.
+on:
+  workflow_dispatch:
+    inputs:
+      fel:
+        description: Full Dolby Vision FEL
+        type: boolean
+        default: true
+      height_audio:
+        description: TrueHD Atmos and DTS:X height channels
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-your-own-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository != 'l984-451/Rivulet'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Same Xcode as the release builds: codemagic.yaml's `xcode:` pin.
+      - name: Select Xcode
+        run: |
+          VERSION="$(awk '/^ *xcode:/ {print $2; exit}' codemagic.yaml)"
+          sudo xcode-select -s "/Applications/Xcode_$VERSION.app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Turn on the chosen options
+        env:
+          FEL: ${{ inputs.fel }}
+          HEIGHT_AUDIO: ${{ inputs.height_audio }}
+        run: |
+          FLAGS=()
+          if [ "$FEL" = true ]; then FLAGS+=(--fel); fi
+          if [ "$HEIGHT_AUDIO" = true ]; then FLAGS+=(--height-audio); fi
+          if [ ${#FLAGS[@]} -eq 0 ]; then
+            echo "::error::Pick at least one option. Without any, use the App Store app."
+            exit 1
+          fi
+          python3 Scripts/enthusiast-build.py "${FLAGS[@]}"
+          cp RivuletCore/Config/Secrets.swift.template RivuletCore/Config/Secrets.swift
+
+      # No -onlyUsePackageVersionsFromResolvedFile: height audio adds LibTrueHD,
+      # which the committed Package.resolved doesn't list.
+      - name: Build Rivulet (Release, Apple TV, unsigned)
+        run: |
+          xcodebuild \
+            -project Rivulet.xcodeproj \
+            -scheme "Rivulet" \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            -derivedDataPath build \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package the IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-appletvos/Rivulet.app Payload/
+          zip -qry Rivulet-unsigned.ipa Payload
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: Rivulet-unsigned.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 7

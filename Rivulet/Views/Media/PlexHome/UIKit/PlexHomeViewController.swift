@@ -3103,12 +3103,18 @@ final class PlexHomeViewController: UIViewController {
     /// posterFullCount across, which makes the computed column width the
     /// tile's frame width and rests its artwork on the grid.
     /// Search-mode group grids add a row-style header when titled.
+    /// Tiles across a grid row: playlist cards on the playlists page, posters and squares elsewhere.
+    private var gridColumnCount: Int {
+        if case .playlists = mode { return MediaRowMetrics.playlistFullCount }
+        return MediaRowMetrics.posterFullCount
+    }
+
     private func makeGridSectionLayout(section data: HomeSectionData) -> NSCollectionLayoutSection {
         // Music libraries render 1:1 square tiles, playlists 16:9 cards; everything else 2:3.
         let isPlaylists = if case .playlists = mode { true } else { false }
         let tile = isPlaylists ? MediaRowMetrics.playlist
             : (data.isMusic ? MediaRowMetrics.music : MediaRowMetrics.poster)
-        let columns = isPlaylists ? MediaRowMetrics.playlistFullCount : MediaRowMetrics.posterFullCount
+        let columns = gridColumnCount
         // Posters sit on Apple's row pitch; the other tiles keep their padded rows with a gap.
         let isPosterGrid = !isPlaylists && !data.isMusic
         let groupHeight = isPosterGrid
@@ -8136,6 +8142,13 @@ extension PlexHomeViewController: UICollectionViewDelegate {
             break
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
              .searchPrompt, .searchState, .yearInReview:
+            leftEdgeFocusGuide.preferredFocusEnvironments = []
+            return
+        }
+        // A grid's first column is a row's start, as item 0 is: Left goes to the sidebar,
+        // never back to the end of the row above.
+        if section.kind == .grid || section.kind == .watchlistGrid,
+           indexPath.item % gridColumnCount == 0 {
             leftEdgeFocusGuide.preferredFocusEnvironments = []
             return
         }

@@ -303,9 +303,11 @@ enum ShellSidebarModel {
 
     /// A held or long Up stops at Home and at Search: leaving either upward takes
     /// a fresh press or swipe, so the rarely used profile row is never overshot into.
+    /// The gesture that opened the sidebar stops on whichever row it opened on.
     static func stopsUpwardRun(from: SidebarTab?, to: SidebarTab?, headingUp: Bool,
-                               gestureAlreadyMoved: Bool) -> Bool {
-        headingUp && gestureAlreadyMoved && from != to && (from == .home || from == .search)
+                               gestureAlreadyMoved: Bool, gestureOpenedSidebar: Bool) -> Bool {
+        guard headingUp, let from, from != to else { return false }
+        return gestureOpenedSidebar || (gestureAlreadyMoved && (from == .home || from == .search))
     }
 
     /// The first word of a display name; a one-word name or handle is whole.

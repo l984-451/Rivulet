@@ -298,13 +298,27 @@ final class ShellSidebarModelTests: XCTestCase {
 
     func test_upwardRun_stopsAtHomeAndSearch_onlyWhenTheGestureAlreadyMoved() {
         func stops(_ from: SidebarTab, _ to: SidebarTab, moved: Bool, up: Bool = true) -> Bool {
-            ShellSidebarModel.stopsUpwardRun(from: from, to: to, headingUp: up, gestureAlreadyMoved: moved)
+            ShellSidebarModel.stopsUpwardRun(from: from, to: to, headingUp: up, gestureAlreadyMoved: moved,
+                                             gestureOpenedSidebar: false)
         }
         XCTAssertTrue(stops(.home, .search, moved: true))
         XCTAssertTrue(stops(.search, .account, moved: true))
         XCTAssertFalse(stops(.home, .search, moved: false), "a fresh press always moves")
         XCTAssertFalse(stops(.discover, .home, moved: true), "the run reaches Home")
         XCTAssertFalse(stops(.home, .discover, moved: true, up: false), "Down never stops")
+    }
+
+    func test_upwardRun_theOpeningGestureStaysOnItsRow() {
+        func stops(_ from: SidebarTab?, _ to: SidebarTab?, opened: Bool = true, up: Bool = true) -> Bool {
+            ShellSidebarModel.stopsUpwardRun(from: from, to: to, headingUp: up, gestureAlreadyMoved: true,
+                                             gestureOpenedSidebar: opened)
+        }
+        XCTAssertTrue(stops(.discover, .home))
+        XCTAssertTrue(stops(.settings, .discover))
+        XCTAssertTrue(stops(.home, .search))
+        XCTAssertFalse(stops(.discover, .home, opened: false), "a fresh gesture moves up the list")
+        XCTAssertFalse(stops(.discover, .settings, up: false), "Down never stops")
+        XCTAssertFalse(stops(nil, .discover), "focus can always enter the list")
     }
 
     func test_gestureCounter_heldArrowIsOneGesture() {

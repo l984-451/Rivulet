@@ -639,6 +639,8 @@ final class ShellSidebarViewController: UIViewController {
     private var pillHidden = false
     /// The remote gesture that last moved focus between rows (see `stopsUpwardRun`).
     private var lastFocusMoveGesture = -1
+    /// The remote gesture that opened the sidebar; the rest of it never moves focus up a row.
+    private var openingGesture = -1
     /// While the profile panel is up the pill reads "Switch Profile", not the tab.
     private var pillShowsProfile = false
     /// Move from a row's long-press menu: the held row's key, and the order to put back on Menu.
@@ -660,7 +662,10 @@ final class ShellSidebarViewController: UIViewController {
 
     /// `aimAt` opens on that row instead of the selected tab's.
     func setExpanded(_ expanded: Bool, animated: Bool, aimAt tab: SidebarTab? = nil) {
-        if expanded { aimInitialFocus(at: tab ?? selectedTab) }
+        if expanded {
+            openingGesture = MenuPressInterceptor.remoteGestures.count
+            aimInitialFocus(at: tab ?? selectedTab)
+        }
         setState(expanded ? .expanded : .collapsed)
         if !animated {
             transitionAnimator?.stopAnimation(false)
@@ -1208,11 +1213,13 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
             return context.focusHeading.isEmpty
                 && context.nextFocusedIndexPath.flatMap(item(at:))?.arrangeKey == heldKey
         }
+        let gesture = MenuPressInterceptor.remoteGestures.count
         if ShellSidebarModel.stopsUpwardRun(
             from: context.previouslyFocusedIndexPath.flatMap(tab(at:)),
             to: context.nextFocusedIndexPath.flatMap(tab(at:)),
             headingUp: context.focusHeading.contains(.up),
-            gestureAlreadyMoved: lastFocusMoveGesture == MenuPressInterceptor.remoteGestures.count) {
+            gestureAlreadyMoved: lastFocusMoveGesture == gesture,
+            gestureOpenedSidebar: openingGesture == gesture) {
             return false
         }
         // Containment: while expanded, focus stays inside the sidebar; the

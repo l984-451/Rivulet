@@ -223,26 +223,39 @@ struct SubtitleLanguageMenuTests {
     @Test
     func choosingLanguageReturnsToParentWithUpdatedSelection() throws {
         let tracks = [
-            MediaTrack(id: 1, name: "English", codec: "srt"),
-            MediaTrack(id: 2, name: "Finnish", codec: "srt"),
+            MediaTrack(id: 1, name: "English", languageCode: "en", codec: "srt"),
+            MediaTrack(id: 2, name: "Finnish", languageCode: "fi", codec: "srt"),
         ]
         var picked: Int?
-        let menu = CardTrackListView.subtitleMenu(tracks: tracks, selectedTrackId: nil, onTrackId: 1) { picked = $0 }
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 480, height: 506))
-        menu.frame = host.bounds
-        host.addSubview(menu)
-        host.layoutIfNeeded()
+        let menu = CardTrackListView.subtitleMenu(tracks: tracks, selectedTrackId: nil, onTrackId: 1,
+                                                 preferredLanguages: ["fi", "en"]) { picked = $0 }
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 800, height: 700))
+        let anchor = UIView(frame: CGRect(x: 580, y: 620, width: 60, height: 60))
+        host.addSubview(anchor)
+        let panel = PlayerRailPanelView.present(content: menu, width: CardTrackListView.menuWidth,
+                                                in: host, aboveRail: anchor, towards: anchor)
+        var dismissed = false
+        panel.onDismiss = { dismissed = true }
         let language = try #require(rows(in: menu).first { $0.showsChevron })
         language.onTap?()
+        #expect(rows(in: menu).compactMap { $0.row.trackId } == [2, 1])
         let finnish = try #require(rows(in: menu).first { $0.row.trackId == 2 })
         finnish.onTap?()
         #expect(picked == 2)
-        #expect(menu.returnToSubtitleMenu(afterSelecting: picked))
+        panel.completeSubtitleSelection(picked)
+        #expect(!dismissed)
         let parentLanguage = try #require(rows(in: menu).first { $0.showsChevron })
         #expect(parentLanguage.row.subtitle == "Finnish")
         #expect(menu.preferredFocusEnvironments.first as? UIView === parentLanguage)
         parentLanguage.onTap?()
         #expect(rows(in: menu).first { $0.row.trackId == 2 }?.isChecked == true)
+
+        try #require(menu.handleMenuPress())
+        let off = try #require(rows(in: menu).first { $0.row.trackId == nil && !$0.showsChevron })
+        off.onTap?()
+        #expect(picked == nil)
+        panel.completeSubtitleSelection(picked)
+        #expect(dismissed)
     }
 
     private func rows(in view: UIView) -> [CardTrackRowButton] {

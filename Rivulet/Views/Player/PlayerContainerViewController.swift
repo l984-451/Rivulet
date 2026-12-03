@@ -50,9 +50,7 @@ class PlayerContainerViewController: UIViewController {
     private var generatedSubtitleProgress: AnyCancellable?
     private var subtitleSearch: (generation: Int, task: Task<Void, Never>)?
     private weak var subtitleSearchRow: CardTrackRowButton?
-    private var settingsMenuSwipeBinding: DirectionalInputBinding?
     private var settingsMenuSwitchOffset: CGFloat?
-    private var lastSettingsMenuSwitchGesture: Int?
 
     /// Previous `railVisible`, so `applyChromeVisibility()` can spot the rail
     /// APPEARING and start every appearance on the scrubber.
@@ -527,8 +525,6 @@ class PlayerContainerViewController: UIViewController {
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         restartPaneIdleTimer()
-        if let horizontal = presses.first(where: { $0.type == .leftArrow || $0.type == .rightArrow }),
-           switchSettingsMenu(movingRight: horizontal.type == .rightArrow) { return }
         if remoteInput.pressesBegan(presses) { return }
         super.pressesBegan(presses, with: event)
     }
@@ -575,17 +571,6 @@ class PlayerContainerViewController: UIViewController {
 
     private func bindChrome(to vm: UniversalPlayerViewModel) {
         guard let rail, let bar = progressBar else { return }
-        settingsMenuSwipeBinding = DirectionalInputBinding(
-            gatedSwipesOn: view,
-            directions: [.left, .right],
-            shouldHandle: { [weak self] direction in
-                !RemoteInputHandler.isClickpadDown && self?.settingsMenuNeighbor(movingRight: direction == .right) != nil
-            },
-            onSwipe: { [weak self] direction in
-                self?.switchSettingsMenu(movingRight: direction == .right)
-            }
-        )
-
         // Static metadata (re-applied on episode advance via itemGeneration).
         applyRailMetadata(vm: vm)
 
@@ -1130,24 +1115,6 @@ class PlayerContainerViewController: UIViewController {
                                                 glassEffect: makeVODCardGlassEffect())
         panel.allowsSettingsMenuSwitch = allowsSettingsMenuSwitch
         adoptRailPanel(panel)
-        return true
-    }
-
-    private func settingsMenuNeighbor(movingRight: Bool) -> TransportControlButton? {
-        guard lastSettingsMenuSwitchGesture != MenuPressInterceptor.remoteGestures.count,
-              descriptionOverlay == nil, let panel = activeRailPanel,
-              let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView,
-              let source = panel.settingsMenuSource(for: focused) else { return nil }
-        return rail?.settingsMenuNeighbor(of: source, movingRight: movingRight)
-    }
-
-    @discardableResult
-    private func switchSettingsMenu(movingRight: Bool) -> Bool {
-        guard let neighbor = settingsMenuNeighbor(movingRight: movingRight) else { return false }
-        lastSettingsMenuSwitchGesture = MenuPressInterceptor.remoteGestures.count
-        settingsMenuSwitchOffset = movingRight ? -100 : 100
-        defer { settingsMenuSwitchOffset = nil }
-        neighbor.onPress?()
         return true
     }
 
@@ -2257,6 +2224,16 @@ extension PlayerContainerViewController: PlayerRemoteInputHost {
     var scrubberFocused: Bool { scrubberProxy?.isFocused == true }
     var scrubberOwnsFocus: Bool { viewModel?.scrubberOwnsFocus ?? false }
     var panelOwnsPresses: Bool { activeRailPanel?.window != nil }
+    var settingsMenuContext: (rail: PlayerRailView, panel: PlayerRailPanelView)? {
+        guard presentedViewController == nil, let rail, let activeRailPanel else { return nil }
+        return (rail, activeRailPanel)
+    }
+
+    func openSettingsMenu(for button: TransportControlButton, offset: CGFloat) {
+        settingsMenuSwitchOffset = offset
+        defer { settingsMenuSwitchOffset = nil }
+        button.onPress?()
+    }
     var pauseInsightsUp: Bool { pauseInsights != nil }
     var skipPillOwnsFocus: Bool { viewModel?.skipPillOwnsFocus ?? false }
 

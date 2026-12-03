@@ -452,6 +452,12 @@ final class PlayerRailPanelView: UIView {
         return sourceButton
     }
 
+    func completeSubtitleSelection(_ trackId: Int?) {
+        if (content as? CardTrackListView)?.returnToSubtitleMenu(afterSelecting: trackId) != true {
+            dismissPanel()
+        }
+    }
+
     func dismissPanel(hidingControls: Bool = false) {
         guard !didDismiss else { return }
         didDismiss = true

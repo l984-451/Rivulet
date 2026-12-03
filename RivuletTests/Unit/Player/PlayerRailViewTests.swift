@@ -26,6 +26,201 @@ struct PlayerRailViewTests {
         #expect(rail.settingsMenuNeighbor(of: rail.audioButton, movingRight: true) == nil)
     }
 
+    enum ToolboxInput: CaseIterable {
+        case click, swipe
+    }
+
+    @Test(ExclusiveKeyWindowTrait(), arguments: ToolboxInput.allCases)
+    func switchingToolboxMovesFocusToTheNewCard(_ input: ToolboxInput) async throws {
+        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
+                                          serverURL: "http://plex.local", authToken: "t")
+        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
+                                                       inputCoordinator: PlaybackInputCoordinator())
+        let window = try TestKeyWindow(rootViewController: controller)
+        window.makeKeyAndVisible()
+        defer {
+            controller.settingsMenuContext?.panel.dismissPanel()
+            window.restorePreviousWindow()
+            vm.updatePlaybackState(.idle)
+        }
+        vm.updatePlaybackState(.playing)
+        vm.showControlsTemporarily()
+        let rail = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailView }.first)
+        rail.semanticContentAttribute = .forceLeftToRight
+        let focus = try #require(UIFocusSystem.focusSystem(for: controller.view))
+        try await waitForPlayerCondition { rail.alpha == 1 }
+        rail.subtitlesButton.onPress?()
+        let outgoing = try #require(controller.settingsMenuContext?.panel)
+        try await waitForPlayerCondition { (focus.focusedItem as? UIView)?.isDescendant(of: outgoing) == true }
+
+        switch input {
+        case .click:
+            controller.pressesBegan([TestPress(.rightArrow)], with: nil)
+        case .swipe:
+            let gesture = try #require(controller.view.gestureRecognizers?.compactMap { $0 as? UISwipeGestureRecognizer }
+                .first { $0.direction == .right })
+            let binding = try #require(gesture.delegate as? DirectionalInputBinding)
+            try #require(binding.gestureRecognizerShouldBegin(gesture))
+            binding.handleSwipe(gesture)
+        }
+
+        let incoming = try #require(controller.settingsMenuContext?.panel)
+        #expect(incoming !== outgoing)
+        #expect(incoming.sourceButton === rail.audioButton)
+        try await waitForPlayerCondition { (focus.focusedItem as? UIView)?.isDescendant(of: incoming) == true }
+    }
+
+    enum LiveMenuLoad: CaseIterable {
+        case completes, backClosesCard, backClosesSubmenu, entersSubmenu, focusesStepper
+    }
+
+    @Test(ExclusiveKeyWindowTrait(), arguments: LiveMenuLoad.allCases)
+    func liveTrackMenuRespectsNavigationWhileLoading(_ outcome: LiveMenuLoad) async throws {
+        let channel = UnifiedChannel(id: "menu-test", sourceType: .genericM3U, sourceId: "fixture", name: "Test")
+        let player = AetherPlayer()
+        let session = LiveTVSessionHandoff(channel: channel, player: player,
+                                           keepalive: PlexLiveTimelineKeepalive(), isNativeHLSRoute: false)
+        let controller = LiveTVAetherPlayerViewController(channel: channel, adopting: session, beginWatching: { _ in nil })
+        controller.modalPresentationStyle = .fullScreen
+        let root = UIViewController()
+        let window = try TestKeyWindow(rootViewController: root)
+        window.makeKeyAndVisible()
+        defer {
+            root.dismiss(animated: false)
+            window.restorePreviousWindow()
+        }
+        try await waitForPlayerCondition { root.viewIfLoaded?.window != nil }
+        root.present(controller, animated: false)
+        try await waitForPlayerCondition { controller.viewIfLoaded?.window != nil }
+        if outcome == .entersSubmenu {
+            let bundle = Bundle(for: FixtureBundle.self)
+            let clip = try #require(bundle.url(forResource: "hero-theme", withExtension: "mp4")
+                ?? bundle.url(forResource: "hero-theme", withExtension: "mp4", subdirectory: "Fixtures"))
+            try await player.load(url: clip, headers: nil, startTime: nil)
+            try await waitForPlayerCondition { !player.audioTracks.isEmpty }
+        }
+        controller.showControlsTemporarily()
+        let rail = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailView }.first)
+        rail.semanticContentAttribute = .forceLeftToRight
+        let focus = try #require(UIFocusSystem.focusSystem(for: controller.view))
+        let startsInAudio = outcome == .completes
+        let source = startsInAudio ? rail.audioButton : rail.subtitlesButton
+        let target = startsInAudio ? rail.subtitlesButton : rail.audioButton
+        if outcome == .completes {
+            try await checkAutoHideDuringInitialLoad(in: controller, from: source)
+        }
+        let tracks = [MediaTrack(id: 1, name: "English", codec: "srt")]
+        await controller.loadTrackMenu(from: source, load: { tracks }) { tracks in
+            if startsInAudio {
+                return CardTrackListView.audioMenu(tracks: tracks, selectedTrackId: 1) { _ in }
+            }
+            if outcome == .focusesStepper {
+                let delay = CardStepperConfig(title: "Delay", value: { "0 ms" }, onStep: { _ in })
+                return CardTrackListView(header: "Subtitles", rows: [], steppers: [delay]) { _ in }
+            }
+            return CardTrackListView.subtitleMenu(tracks: tracks, selectedTrackId: 1, onTrackId: 1) { _ in }
+        }.value
+        let outgoing = try #require(controller.settingsMenuContext?.panel)
+        try await waitForPlayerCondition {
+            guard let focused = focus.focusedItem as? UIView else { return false }
+            if outcome == .focusesStepper { return focused is CardStepperRowView && focused.isDescendant(of: outgoing) }
+            return outgoing.settingsMenuSource(for: focused) === source
+        }
+
+        if outcome == .backClosesSubmenu {
+            try openLanguage(in: outgoing)
+        }
+
+        var finishLoad: CheckedContinuation<String?, Never>?
+        let pending = controller.loadTrackMenu(from: target, slide: (outgoing, startsInAudio ? 100 : -100), load: {
+            await withCheckedContinuation { finishLoad = $0 }
+        }, makeMenu: trackMenu)
+        defer {
+            pending.cancel()
+            finishLoad?.resume(returning: nil)
+        }
+        try await waitForPlayerCondition { finishLoad != nil }
+        #expect(controller.settingsMenuContext?.panel === outgoing)
+        switch outcome {
+        case .entersSubmenu:
+            try openLanguage(in: outgoing)
+        case .backClosesCard, .backClosesSubmenu:
+            outgoing.pressesBegan([TestPress(.menu)], with: nil)
+        case .completes, .focusesStepper:
+            break
+        }
+        try #require(finishLoad).resume(returning: "Next menu")
+        finishLoad = nil
+        await pending.value
+
+        switch outcome {
+        case .backClosesCard:
+            #expect(pending.isCancelled)
+            #expect(controller.settingsMenuContext == nil)
+        case .backClosesSubmenu:
+            #expect(pending.isCancelled)
+            #expect(controller.settingsMenuContext?.panel === outgoing)
+        case .focusesStepper:
+            #expect(controller.settingsMenuContext?.panel === outgoing)
+            #expect(focus.focusedItem is CardStepperRowView)
+        case .completes, .entersSubmenu:
+            if outcome == .entersSubmenu {
+                #expect(pending.isCancelled)
+                try #require(controller.settingsMenuContext?.panel === outgoing)
+                try await waitForPlayerCondition { (focus.focusedItem as? CardTrackRowButton)?.row.trackId == 1 }
+                controller.pressesBegan([TestPress(.rightArrow)], with: nil)
+            }
+            try await waitForPlayerCondition { controller.settingsMenuContext?.panel.sourceButton === target }
+            let incoming = try #require(controller.settingsMenuContext?.panel)
+            try await waitForPlayerCondition { (focus.focusedItem as? UIView)?.isDescendant(of: incoming) == true }
+        }
+    }
+
+    private func checkAutoHideDuringInitialLoad(in controller: LiveTVAetherPlayerViewController,
+                                                from button: TransportControlButton) async throws {
+        try #require(controller.debugIsAutoHideScheduled)
+        var finishLoad: CheckedContinuation<String?, Never>?
+        let pending = controller.loadTrackMenu(from: button, load: {
+            await withCheckedContinuation { finishLoad = $0 }
+        }, makeMenu: trackMenu)
+        defer {
+            pending.cancel()
+            finishLoad?.resume(returning: nil)
+        }
+        try await waitForPlayerCondition { finishLoad != nil }
+        #expect(controller.controlsVisible)
+        #expect(!controller.debugIsAutoHideScheduled)
+
+        try #require(finishLoad).resume(returning: nil)
+        finishLoad = nil
+        await pending.value
+        #expect(controller.settingsMenuContext == nil)
+        #expect(controller.debugIsAutoHideScheduled)
+    }
+
+    private func openLanguage(in panel: PlayerRailPanelView) throws {
+        let menu = try #require(panel.subviews.compactMap { $0 as? CardTrackListView }.first)
+        let scroll = try #require(menu.subviews.last?.subviews.compactMap { $0 as? UIScrollView }.first)
+        let rows = try #require(scroll.subviews.compactMap { $0 as? UIStackView }.first)
+        let language = try #require(rows.arrangedSubviews.compactMap { $0 as? CardTrackRowButton }.first { $0.showsChevron })
+        let open = try #require(language.onTap)
+        open()
+    }
+
+    private func trackMenu(_ title: String) -> CardTrackListView {
+        CardTrackListView(header: title, rows: [.init(title: "Track", subtitle: nil, trackId: 1, isSelected: true)]) { _ in }
+    }
+
+    private final class TestPress: UIPress {
+        private let pressType: UIPress.PressType
+        override var type: UIPress.PressType { pressType }
+
+        init(_ type: UIPress.PressType) {
+            pressType = type
+            super.init()
+        }
+    }
+
     @Test
     func returningToThePillsUsesTheRememberedTabWhileItIsAvailable() {
         let rail = PlayerRailView()

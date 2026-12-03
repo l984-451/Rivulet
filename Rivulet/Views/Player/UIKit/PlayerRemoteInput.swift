@@ -100,6 +100,8 @@ protocol PlayerRemoteInputHost: AnyObject {
     func openPauseInsightsIfOffered() -> Bool
     /// A focused view other than the content anchor that still wants this press (VOD: the skip pill).
     func claimsContentPress(focusedView: UIView, type: UIPress.PressType) -> Bool
+    var settingsMenuContext: (rail: PlayerRailView, panel: PlayerRailPanelView)? { get }
+    func openSettingsMenu(for button: TransportControlButton, offset: CGFloat)
 
     // MARK: Menu
 
@@ -170,6 +172,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
     private var isHandlingPlayPausePress = false
     /// Touch twin for the content state's Up/Down (see `install`).
     private var contentSwipeBinding: DirectionalInputBinding?
+    private var settingsMenuSwipeBinding: DirectionalInputBinding?
+    private var lastSettingsMenuSwitchGesture: Int?
     /// Tap-vs-hold for a content-state Left/Right press, the same detector the
     /// scrubber proxy uses, so both focus regimes behave identically.
     private let contentPressDetector = DirectionalPressDetector()
@@ -266,6 +270,17 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
                 } else {
                     self.handleContentVertical(up: direction == .up)
                 }
+            }
+        )
+
+        settingsMenuSwipeBinding = DirectionalInputBinding(
+            gatedSwipesOn: view,
+            directions: [.left, .right],
+            shouldHandle: { [weak self] direction in
+                !RemoteInputHandler.isClickpadDown && self?.settingsMenuNeighbor(movingRight: direction == .right) != nil
+            },
+            onSwipe: { [weak self] direction in
+                self?.switchSettingsMenu(movingRight: direction == .right)
             }
         )
 
@@ -368,6 +383,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
 
     func pressesBegan(_ presses: Set<UIPress>) -> Bool {
         guard let host else { return false }
+        if let horizontal = presses.first(where: { $0.type == .leftArrow || $0.type == .rightArrow }),
+           switchSettingsMenu(movingRight: horizontal.type == .rightArrow) { return true }
         for press in presses {
             if press.type == .menu {
                 isHandlingMenuPress = true
@@ -408,6 +425,23 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
             }
         }
         return false
+    }
+
+    private func settingsMenuNeighbor(movingRight: Bool) -> TransportControlButton? {
+        guard lastSettingsMenuSwitchGesture != MenuPressInterceptor.remoteGestures.count,
+              let host, !host.descriptionUp, !host.isScrubbing, !host.playbackFailed, !host.postVideoUp,
+              let context = host.settingsMenuContext, let view,
+              let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView,
+              let source = context.panel.settingsMenuSource(for: focused) else { return nil }
+        return context.rail.settingsMenuNeighbor(of: source, movingRight: movingRight)
+    }
+
+    @discardableResult
+    private func switchSettingsMenu(movingRight: Bool) -> Bool {
+        guard let button = settingsMenuNeighbor(movingRight: movingRight) else { return false }
+        lastSettingsMenuSwitchGesture = MenuPressInterceptor.remoteGestures.count
+        host?.openSettingsMenu(for: button, offset: movingRight ? -100 : 100)
+        return true
     }
 
     func pressesEnded(_ presses: Set<UIPress>) -> Bool {

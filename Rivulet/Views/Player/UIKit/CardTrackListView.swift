@@ -54,6 +54,7 @@ final class CardTrackListView: UIView, RailPanelMenuHandling {
     private let toggles: [CardToggleConfig]
     private let steppers: [CardStepperConfig]
     private let onSelect: (Int?) -> Void
+    var onPageWillChange: (() -> Void)?
     private let header: String
     private struct MenuPage {
         let view = UIView()
@@ -422,6 +423,7 @@ final class CardTrackListView: UIView, RailPanelMenuHandling {
     }
 
     private func transitionMenuPage(forward: Bool, update: () -> Void, preferredRow: () -> UIView?) {
+        onPageWillChange?()
         setNeedsFocusUpdate()
         scrollView.stopScrollingAndZooming()
         outgoingPage?.removeFromSuperview()

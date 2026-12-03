@@ -27,6 +27,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// channels IN PLACE (`switchChannel`) rather than by presenting a new
     /// player — see that method for why.
     private var channel: UnifiedChannel
+    private let beginWatching: @MainActor (UnifiedChannel) -> Task<Void, Never>?
 
     private var aetherPlayer: AetherPlayer?
 
@@ -197,6 +198,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     private var descriptionOverlay: PlayerDescriptionOverlayView?
     private var railVisible = false
     private var activePanel: PlayerRailPanelView?
+    private var trackMenuTask: Task<Void, Never>?
     private weak var lastPanelSource: UIView?
     /// The pill whose tab the open pane shows.
     private weak var openPanePill: PlayerInfoPillButton?
@@ -281,9 +283,13 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// Built once and reused: a board is up to ~60 cards, too slow to rebuild on every visit.
     private var scoresPane: LiveScoresPaneView?
 
-    init(channel: UnifiedChannel, adopting session: LiveTVSessionHandoff? = nil) {
+    init(channel: UnifiedChannel, adopting session: LiveTVSessionHandoff? = nil,
+         beginWatching: @escaping @MainActor (UnifiedChannel) -> Task<Void, Never>? = {
+             LiveTVDataStore.shared.beganWatching($0)
+         }) {
         self.channel = session?.channel ?? channel
         self.pendingAdoption = session
+        self.beginWatching = beginWatching
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -296,6 +302,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     #if DEBUG
     /// The live player on screen, for DEBUG launch hooks.
     static weak var debugCurrent: LiveTVAetherPlayerViewController?
+    var debugIsAutoHideScheduled: Bool { autoHideTimer?.isValid == true }
     func debugHiddenDirection(up: Bool) { remoteInput.handleContentVertical(up: up) }
     func debugHideRail() { hideRail() }
     func debugPresent(_ name: String) { name == "info" ? presentInfoPanel() : openChannelsFromRail() }
@@ -600,6 +607,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         remoteInput.stop()
+        cancelTrackMenuLoad()
         guard isBeingDismissed || isMovingFromParent else { return }
         cancelRetune()
         teardownPlaybackSession()
@@ -736,10 +744,12 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// an in-place channel switch, so the two can never drift apart.
     private func didStartPlaying() {
         watchCreditTask?.cancel()
-        watchCreditTask = LiveTVDataStore.shared.beganWatching(channel)
+        watchCreditTask = beginWatching(channel)
     }
 
     private func teardownPlaybackSession(keepingPlayer: Bool = false) {
+        cancelTrackMenuLoad()
+        if activePanel?.allowsSettingsMenuSwitch == true { activePanel?.dismissPanel() }
         liveLag = 0
         recordingStart = nil
         endScrub()
@@ -1054,6 +1064,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     private func hideRail() {
         guard railVisible else { return }
+        cancelTrackMenuLoad()
         railVisible = false
         controlsFocusMode = false
         updateScrubberFocus()
@@ -1091,13 +1102,16 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     private func restartAutoHide() {
         autoHideTimer?.invalidate()
         autoHideTimer = nil
+        guard trackMenuTask == nil else { return }
         // No timer while focus is inside a pane's content; the pills close it after 8s.
         let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView
         let inPane = activePanel.map { $0.isPane && focused?.isDescendant(of: $0) == true } ?? false
         if inPane { return }
-        autoHideTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+        autoHideTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] timer in
+            let timerID = ObjectIdentifier(timer)
             Task { @MainActor [weak self] in
-                guard let self, self.descriptionOverlay == nil, !self.scrub.isScrubbing else { return }
+                guard let self, let currentTimer = self.autoHideTimer, ObjectIdentifier(currentTimer) == timerID,
+                      self.descriptionOverlay == nil, !self.scrub.isScrubbing else { return }
                 if let pane = self.activePanel, pane.isPane {
                     pane.dismissPanel()
                 } else if self.activePanel != nil {
@@ -1203,19 +1217,32 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     // MARK: - Panels
 
-    private func presentPanel(content: UIView, width: CGFloat) {
-        guard activePanel == nil else { return }
+    private func presentPanel(content: UIView, width: CGFloat, from button: TransportControlButton? = nil,
+                              slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil) {
+        guard activePanel === slide?.outgoing else { return }
+        cancelTrackMenuLoad()
         autoHideTimer?.invalidate()
         autoHideTimer = nil
+        if let button {
+            lastPanelSource = button
+            if slide != nil { railView.setFocusLanding(button) }
+        }
         let panel = PlayerRailPanelView.present(
             content: content,
             width: width,
             in: view,
             aboveRail: railView,
-            towards: panelSourceButton()
+            towards: button ?? panelSourceButton(),
+            slide: slide
         )
-        panel.onDismiss = { [weak self] in
-            guard let self else { return }
+        panel.allowsSettingsMenuSwitch = button != nil
+        (content as? CardTrackListView)?.onPageWillChange = { [weak self, weak panel] in
+            guard let self, self.activePanel === panel else { return }
+            self.cancelTrackMenuLoad()
+        }
+        panel.onDismiss = { [weak self, weak panel] in
+            guard let self, self.activePanel === panel else { return }
+            self.cancelTrackMenuLoad()
             self.activePanel = nil
             self.updateScrubberFocus()
             self.setNeedsFocusUpdate()
@@ -1223,7 +1250,10 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             self.restartAutoHide()
         }
         // Focus inside the panel: it owns Menu itself, so block the system's echo dismiss.
-        panel.onMenuHandled = { [weak self] in self?.remoteInput.blockDismissTemporarily() }
+        panel.onMenuHandled = { [weak self] in
+            self?.cancelTrackMenuLoad()
+            self?.remoteInput.blockDismissTemporarily()
+        }
         activePanel = panel
         updateScrubberFocus()
         setNeedsFocusUpdate()
@@ -1235,6 +1265,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     private func presentPane(content: UIView, pill: PlayerInfoPillButton) {
         let openPane = activePanel?.isPane == true ? activePanel : nil
         guard openPane != nil || activePanel == nil else { return }
+        cancelTrackMenuLoad()
         restartAutoHide()
         let panel = PlayerRailPanelView.presentPane(
             content: content, cardWidth: nil, in: view, rail: railView, pill: pill,
@@ -1282,8 +1313,76 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         return lastPanelSource ?? railView
     }
 
-    private func presentSubtitlePanel() {
+    private func cancelTrackMenuLoad() {
+        guard let trackMenuTask else { return }
+        trackMenuTask.cancel()
+        self.trackMenuTask = nil
+        if railVisible, activePanel == nil { restartAutoHide() }
+    }
+
+    private func loadNativeTrackMenu(
+        for item: AVPlayerItem, characteristic: AVMediaCharacteristic, from button: TransportControlButton,
+        slide: (outgoing: PlayerRailPanelView, offset: CGFloat)?,
+        makeMenu: @escaping (AVMediaSelectionGroup, [MediaTrack], Int?) -> CardTrackListView?
+    ) {
+        loadTrackMenu(from: button, slide: slide) {
+            try? await item.asset.loadMediaSelectionGroup(for: characteristic)
+        } makeMenu: { [weak self] group in
+            guard self?.aetherPlayer?.currentAVPlayer?.currentItem === item, !group.options.isEmpty else { return nil }
+            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
+            let selectedIndex = selected.flatMap { group.options.firstIndex(of: $0) }
+            let tracks = group.options.enumerated().map { index, option in
+                let languageCode = option.locale?.identifier
+                return MediaTrack(
+                    id: index,
+                    name: option.displayName,
+                    language: languageCode.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 },
+                    languageCode: languageCode,
+                    codec: characteristic == .legible ? "webvtt" : nil
+                )
+            }
+            return makeMenu(group, tracks, selectedIndex)
+        }
+    }
+
+    @discardableResult
+    func loadTrackMenu<TrackData>(
+        from button: TransportControlButton, slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil,
+        load: @escaping () async -> TrackData?, makeMenu: @escaping (TrackData) -> CardTrackListView?
+    ) -> Task<Void, Never> {
+        cancelTrackMenuLoad()
+        let offset = slide?.offset
+        let task = Task { [weak self, weak outgoing = slide?.outgoing] in
+            guard !Task.isCancelled else { return }
+            let tracks = await load()
+            guard let self, !Task.isCancelled else { return }
+            self.trackMenuTask = nil
+            defer {
+                if self.railVisible, self.activePanel == nil { self.restartAutoHide() }
+            }
+            guard self.railVisible, self.presentedViewController == nil, self.activePanel === outgoing,
+                  let tracks else { return }
+            let transition: (PlayerRailPanelView, CGFloat)?
+            if let offset {
+                guard let outgoing,
+                      let focused = UIFocusSystem.focusSystem(for: self.view)?.focusedItem as? UIView,
+                      outgoing.settingsMenuSource(for: focused) != nil else { return }
+                transition = (outgoing, offset)
+            } else {
+                transition = nil
+            }
+            guard let menu = makeMenu(tracks) else { return }
+            self.presentPanel(content: menu, width: CardTrackListView.menuWidth, from: button, slide: transition)
+        }
+        trackMenuTask = task
+        if slide == nil { restartAutoHide() }
+        return task
+    }
+
+    private func presentSubtitlePanel(slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil) {
         guard let aether = aetherPlayer else { return }
+        cancelTrackMenuLoad()
+        let button = railView.subtitlesButton
 
         // Engine demux path: tracks come from the engine, and so do cues.
         // Never taken on the bypass, where the engine's published tracks are
@@ -1299,47 +1398,35 @@ final class LiveTVAetherPlayerViewController: UIViewController {
                 tracks: tracks,
                 selectedTrackId: aether.currentSubtitleTrackId,
                 onTrackId: aether.currentSubtitleTrackId ?? (tracks.first { !$0.isForced } ?? tracks.first)?.id,
+                preferredLanguages: Locale.preferredLanguages,
                 steppers: steppers
             ) { [weak self] trackId in
                 guard let self else { return }
                 if self.systemCaptionsOnMute.isActive { self.captionsOnMute.userPicked() }
                 self.aetherPlayer?.selectSubtitleTrack(id: trackId)
-                self.activePanel?.dismissPanel()
+                self.activePanel?.completeSubtitleSelection(trackId)
             }
-            presentPanel(content: list, width: 520)
+            presentPanel(content: list, width: CardTrackListView.menuWidth, from: button, slide: slide)
             return
         }
 
         // nativeRemoteHLS path: the engine never demuxes, so list the REMOTE
         // playlist's WebVTT renditions out of AVPlayer's legible group.
         guard let item = aether.currentAVPlayer?.currentItem else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible),
-                  !group.options.isEmpty else { return }
+        loadNativeTrackMenu(for: item, characteristic: .legible, from: button, slide: slide) { [weak self] group, tracks, selectedIndex in
+            guard let self else { return nil }
             self.nativeLegibleGroup = group
 
-            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-            let selectedIndex = selected.flatMap { group.options.firstIndex(of: $0) }
-            let tracks = group.options.enumerated().map { index, option in
-                MediaTrack(
-                    id: index,
-                    name: option.displayName,
-                    language: option.locale.map { Locale.current.localizedString(forIdentifier: $0.identifier) ?? $0.identifier },
-                    languageCode: option.locale?.identifier,
-                    codec: "webvtt"
-                )
-            }
-            let list = CardTrackListView.subtitleMenu(
+            return CardTrackListView.subtitleMenu(
                 tracks: tracks,
                 selectedTrackId: selectedIndex,
                 onTrackId: selectedIndex ?? tracks.first?.id,
+                preferredLanguages: Locale.preferredLanguages,
                 steppers: self.subtitleAdjustmentSteppers()
             ) { [weak self] trackId in
                 self?.selectNativeLegible(trackId)
-                self?.activePanel?.dismissPanel()
+                self?.activePanel?.completeSubtitleSelection(trackId)
             }
-            self.presentPanel(content: list, width: 520)
         }
     }
 
@@ -1367,8 +1454,10 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         }
     }
 
-    private func presentAudioPanel() {
+    private func presentAudioPanel(slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil) {
         guard let aether = aetherPlayer else { return }
+        cancelTrackMenuLoad()
+        let button = railView.audioButton
 
         // Engine demux path: tracks come from the engine.
         if !aether.audioTracks.isEmpty {
@@ -1381,28 +1470,14 @@ final class LiveTVAetherPlayerViewController: UIViewController {
                 self?.activePanel?.dismissPanel()
                 self?.updateRailContent()
             }
-            presentPanel(content: list, width: 520)
+            presentPanel(content: list, width: CardTrackListView.menuWidth, from: button, slide: slide)
             return
         }
 
         // nativeRemoteHLS path: list AVPlayer's audible media selection.
         guard let item = aether.currentAVPlayer?.currentItem else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
-                  !group.options.isEmpty else { return }
-
-            let selected = item.currentMediaSelection.selectedMediaOption(in: group)
-            let selectedIndex = selected.flatMap { group.options.firstIndex(of: $0) }
-            let tracks = group.options.enumerated().map { index, option in
-                MediaTrack(
-                    id: index,
-                    name: option.displayName,
-                    language: option.locale.map { Locale.current.localizedString(forIdentifier: $0.identifier) ?? $0.identifier },
-                    languageCode: option.locale?.identifier
-                )
-            }
-            let list = CardTrackListView.audioMenu(
+        loadNativeTrackMenu(for: item, characteristic: .audible, from: button, slide: slide) { [weak self] group, tracks, selectedIndex in
+            return CardTrackListView.audioMenu(
                 tracks: tracks,
                 selectedTrackId: selectedIndex
             ) { [weak self] trackId in
@@ -1412,7 +1487,6 @@ final class LiveTVAetherPlayerViewController: UIViewController {
                 self?.activePanel?.dismissPanel()
                 self?.updateRailContent()
             }
-            self.presentPanel(content: list, width: 520)
         }
     }
 
@@ -2774,6 +2848,20 @@ extension LiveTVAetherPlayerViewController: PlayerRemoteInputHost {
     var scrubberFocused: Bool { scrubberProxy.isFocused }
     var scrubberOwnsFocus: Bool { scrubberProxy.isFocused }
     var panelOwnsPresses: Bool { activePanel?.window != nil }
+    var settingsMenuContext: (rail: PlayerRailView, panel: PlayerRailPanelView)? {
+        guard presentedViewController == nil, channelSidebar == nil, let activePanel else { return nil }
+        return (railView, activePanel)
+    }
+
+    func openSettingsMenu(for button: TransportControlButton, offset: CGFloat) {
+        guard let activePanel else { return }
+        let slide = (outgoing: activePanel, offset: offset)
+        if button === railView.audioButton {
+            presentAudioPanel(slide: slide)
+        } else if button === railView.subtitlesButton {
+            presentSubtitlePanel(slide: slide)
+        }
+    }
 
     func showControlsTemporarily() {
         guard channelSidebar == nil else { return }
@@ -2845,6 +2933,7 @@ extension LiveTVAetherPlayerViewController: PlayerRemoteInputHost {
 
     func closeOpenPanel(for source: PlayerBackSource) -> Bool {
         guard let panel = activePanel else { return false }
+        cancelTrackMenuLoad()
         switch source {
         case .menuPress:
             guard panel.window != nil else { return false }

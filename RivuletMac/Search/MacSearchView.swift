@@ -217,6 +217,7 @@ struct MacSearchPersonRow: View {
 struct MacSearchRow: View {
     let item: MediaItem
     @State private var hovering = false
+    @AppStorage(PosterProgress.key) private var showsProgress = PosterProgress.defaultValue
 
     private var isEpisode: Bool { item.kind == .episode }
     private var width: CGFloat { isEpisode ? 112 : 54 }
@@ -228,7 +229,8 @@ struct MacSearchRow: View {
                 .aspectRatio(isEpisode ? 16 / 9 : 2 / 3, contentMode: .fit)
                 .frame(width: width)
                 .clipShape(.rect(cornerRadius: 6))
-                .macWatchState(item)
+                // Progress on Posters covers the posters; an episode's still keeps its bar, as in episode lists.
+                .macWatchState(item, showsProgress: isEpisode || showsProgress)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.displayTitle)
                     .lineLimit(2)

@@ -178,10 +178,11 @@ struct MacProgressBar: View {
 
 extension View {
     /// Progress bar along the bottom, or the watched check when there is no bar. A show with
-    /// episodes left wears their count instead (#658).
-    func macWatchState(_ item: MediaItem) -> some View {
+    /// episodes left wears their count instead (#658). `showsProgress` false (Progress on
+    /// Posters off) leaves a started item with neither.
+    func macWatchState(_ item: MediaItem, showsProgress: Bool = true) -> some View {
         overlay(alignment: .bottom) {
-            if let fraction = item.progressBarFraction {
+            if showsProgress, let fraction = item.progressBarFraction {
                 MacProgressBar(fraction: fraction).padding(8)
             }
         }
@@ -260,6 +261,7 @@ struct MacPosterCard: View {
     /// Fixed tile width, or nil to fill what the parent offers.
     var width: CGFloat? = nil
     var showsCaption = true
+    @AppStorage(PosterProgress.key) private var showsProgress = PosterProgress.defaultValue
 
     private var ratio: CGFloat { item.isMusicItem ? 1 : 2 / 3 }
 
@@ -267,7 +269,7 @@ struct MacPosterCard: View {
         VStack(alignment: .leading, spacing: 6) {
             MacItemArtwork(item: item, kind: item.isMusicItem ? .thumb : .poster, width: width ?? 180, aspectRatio: ratio)
                 .aspectRatio(ratio, contentMode: .fit)
-                .macWatchState(item)
+                .macWatchState(item, showsProgress: showsProgress)
                 .overlay(alignment: .topTrailing) { editionBadge }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .macTileHover()

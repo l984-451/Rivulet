@@ -185,10 +185,11 @@ struct IOSPlexResolvedLogo: View {
 
 extension View {
     /// Progress bar along the bottom, or the watched check when there is no bar. A show with
-    /// episodes left wears their count instead (#658).
-    func plexWatchState(_ item: MediaItem) -> some View {
+    /// episodes left wears their count instead (#658). `showsProgress` false (Progress on
+    /// Posters off) leaves a started item with neither.
+    func plexWatchState(_ item: MediaItem, showsProgress: Bool = true) -> some View {
         overlay(alignment: .bottom) {
-            if let fraction = item.progressBarFraction {
+            if showsProgress, let fraction = item.progressBarFraction {
                 ProgressView(value: fraction)
                     .tint(.white)
                     .padding(.horizontal, 8)
@@ -251,6 +252,7 @@ struct IOSPlexPosterCard: View {
     /// The width the image is requested at when `width` is nil (a grid column).
     var imageWidth: CGFloat? = nil
     var showsCaption = true
+    @AppStorage(PosterProgress.key) private var showsProgress = PosterProgress.defaultValue
 
     private var ratio: CGFloat { item.isMusicItem ? 1 : 2 / 3 }
 
@@ -263,7 +265,7 @@ struct IOSPlexPosterCard: View {
                 aspectRatio: ratio
             )
             .modifier(TileSize(width: width, ratio: ratio))
-            .plexWatchState(item)
+            .plexWatchState(item, showsProgress: showsProgress)
             .overlay(alignment: .topTrailing) { editionBadge }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .tileHover(cornerRadius: 10)

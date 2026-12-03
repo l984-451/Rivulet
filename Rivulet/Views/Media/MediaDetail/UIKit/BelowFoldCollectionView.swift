@@ -576,6 +576,20 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             }
             return poster
         }
+        let identity: (Int) -> String? = { tiles[safe: $0].map { "\($0.ref.providerID)|\($0.ref.itemID)" } }
+        cell.tileIdentity = identity
+        cell.liveIdentity = identity
+        cell.onStale = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            if section == .collection {
+                let row = self.collectionRow
+                self.configurePosterShelf(cell, section: .collection, title: row?.title ?? "",
+                                          items: row?.members ?? [], trailing: row?.collection)
+            } else {
+                self.configurePosterShelf(cell, section: .related, title: String(localized: "Related"),
+                                          items: self.relatedItems, trailing: nil)
+            }
+        }
         cell.onSelect = { [weak self] idx in
             guard let self, idx < tiles.count else { return }
             self.onShowRelatedDetails?(tiles[idx])

@@ -1067,6 +1067,12 @@ final class LiveMultiviewViewController: UIViewController {
             if indexPath.item < cards.count { cell.configure(cards[indexPath.item]) }
             return cell
         }
+        row.tileIdentity = { cards[safe: $0]?.id }
+        row.liveIdentity = { cards[safe: $0]?.id }
+        row.onStale = { [weak self, weak row] in
+            guard let self, let row else { return }
+            self.configureAddMoreRow(row, id: id)
+        }
         row.onSelect = { [weak self] index in
             guard index < cards.count, let channel = cards[index].channel else { return }
             self?.addFromAddMore(channel)
@@ -1081,6 +1087,7 @@ final class LiveMultiviewViewController: UIViewController {
             guard let indexPath = inner.indexPath(for: cell), indexPath.item < cards.count else { continue }
             cell.configure(cards[indexPath.item])
         }
+        row.recordVisibleTileIdentities()
     }
 
     private func addFromAddMore(_ channel: UnifiedChannel) {

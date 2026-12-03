@@ -431,6 +431,13 @@ final class LiveBrowseViewController: UIViewController {
             if indexPath.item < cards.count { cell.configure(cards[indexPath.item]) }
             return cell
         }
+        row.tileIdentity = { cards[safe: $0]?.id }
+        // The shelf as it is now: `focusedItem` reads it, and a row left behind fails the check.
+        row.liveIdentity = { [weak self] in self?.shelves[shelfId]?.items[safe: $0]?.id }
+        row.onStale = { [weak self, weak row] in
+            guard let self, let row else { return }
+            self.configureRow(row, shelfId: shelfId)
+        }
         row.onSelect = { [weak self, weak row] index in
             guard index < cards.count else { return }
             self?.activate(cards[index], sourceFrame: row?.frameInWindow(forItem: index))
@@ -459,6 +466,7 @@ final class LiveBrowseViewController: UIViewController {
             guard let indexPath = inner.indexPath(for: cell), indexPath.item < cards.count else { continue }
             cell.configure(cards[indexPath.item])
         }
+        row.recordVisibleTileIdentities()
     }
 
     private func rebuildShelves() {

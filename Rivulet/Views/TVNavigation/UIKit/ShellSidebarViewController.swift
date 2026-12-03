@@ -51,14 +51,21 @@ private enum Metrics {
     static let avatarFocusGrowth: CGFloat = 4
     /// The profile header band: the first tab sits this far below the list top.
     static let profileBandHeight: CGFloat = 106.5
-    /// While music plays the profile slot is the avatar's column plus the Now
-    /// Playing pill, which is as tall as the avatar and centred on it.
-    static var avatarColumnWidth: CGFloat { iconCenterX * 2 }
-    static var nowPlayingHeight: CGFloat { avatarSize }
+    /// While music plays the Now Playing pill sits under the profile row, the
+    /// sidebar's full width and as tall as a row's focus capsule.
+    static var nowPlayingHeight: CGFloat { capsuleHeight }
+    /// From the avatar's bottom to the pill.
+    static let nowPlayingGap: CGFloat = 14
+    static var nowPlayingTop: CGFloat { headerCenterY + avatarSize / 2 + nowPlayingGap }
+    /// The profile band with the pill: the first row's capsule sits as far under it
+    /// as one row's capsule sits under the next (rowPitch - capsuleHeight).
+    static var nowPlayingBandHeight: CGFloat {
+        nowPlayingTop + nowPlayingHeight + (rowPitch - capsuleHeight) - capsuleVerticalInset
+    }
     static let nowPlayingInset: CGFloat = 18
     static let nowPlayingBarsGap: CGFloat = 12
     static let nowPlayingBarsPeak: CGFloat = 20
-    /// A long title scrolls at this speed, pauses at the start of each lap, and fades at the right edge.
+    /// A long title scrolls at this speed, pauses at the start of each lap, and fades at both edges while it moves.
     static let marqueeGap: CGFloat = 40
     static let marqueeSpeed: CGFloat = 30
     static let marqueePause: CFTimeInterval = 1.5
@@ -291,12 +298,21 @@ private final class SidebarMarqueeLabel: UIView {
     private let fadeMask = CAGradientLayer()
     private var scrollStart: CFTimeInterval = 0
     private var link: CADisplayLink?
+    /// What the last layout was built for. The sidebar lays its cells out every frame
+    /// while music plays, so a pass that changes nothing must leave the scroll alone.
+    private var laidOut: (size: CGSize, textWidth: CGFloat, scrolls: Bool)?
 
     var text: String? {
-        didSet { label.text = text; copy.text = text; setNeedsLayout() }
+        didSet {
+            guard text != oldValue else { return }
+            label.text = text; copy.text = text; laidOut = nil
+            // A new title starts its lap from the beginning, with the pause.
+            scrollStart = CACurrentMediaTime()
+            setNeedsLayout()
+        }
     }
     var font: UIFont? {
-        didSet { label.font = font; copy.font = font; setNeedsLayout() }
+        didSet { label.font = font; copy.font = font; laidOut = nil; setNeedsLayout() }
     }
     var textColor: UIColor? {
         didSet { label.textColor = textColor; copy.textColor = textColor }
@@ -311,10 +327,12 @@ private final class SidebarMarqueeLabel: UIView {
         isUserInteractionEnabled = false
         fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
         fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-        fadeMask.colors = [UIColor.black, .black, .clear].map(\.cgColor)
+        fadeMask.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
         track.addSubview(label)
         track.addSubview(copy)
         addSubview(track)
+        NotificationCenter.default.addObserver(self, selector: #selector(setNeedsLayout),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -322,7 +340,14 @@ private final class SidebarMarqueeLabel: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let textWidth = ceil(label.intrinsicContentSize.width)
-        let scrolls = isScrolling && bounds.width > 0 && textWidth > bounds.width
+        // Reduce Motion keeps the title still, truncated.
+        let scrolls = isScrolling && !UIAccessibility.isReduceMotionEnabled
+            && bounds.width > 0 && textWidth > bounds.width
+        if let laidOut, laidOut.size == bounds.size, laidOut.textWidth == textWidth, laidOut.scrolls == scrolls {
+            updateLink(running: scrolls && window != nil)
+            return
+        }
+        laidOut = (bounds.size, textWidth, scrolls)
         copy.isHidden = !scrolls
         track.transform = .identity
         if scrolls {
@@ -330,7 +355,7 @@ private final class SidebarMarqueeLabel: UIView {
             copy.frame = label.frame.offsetBy(dx: textWidth + Metrics.marqueeGap, dy: 0)
             track.frame = CGRect(x: 0, y: 0, width: textWidth * 2 + Metrics.marqueeGap, height: bounds.height)
             fadeMask.frame = bounds
-            fadeMask.locations = [0, NSNumber(value: 1 - Double(Metrics.marqueeFade / bounds.width)), 1]
+            setFade(left: 0)
             layer.mask = fadeMask
         } else {
             track.frame = bounds
@@ -338,11 +363,12 @@ private final class SidebarMarqueeLabel: UIView {
             layer.mask = nil
         }
         updateLink(running: scrolls && window != nil)
+        if link != nil { step() }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        setNeedsLayout()
+        updateLink(running: laidOut?.scrolls == true && window != nil)
     }
 
     private func updateLink(running: Bool) {
@@ -364,10 +390,22 @@ private final class SidebarMarqueeLabel: UIView {
         let into = (CACurrentMediaTime() - scrollStart).truncatingRemainder(dividingBy: lap)
         let offset = into < Metrics.marqueePause ? 0 : CGFloat(into - Metrics.marqueePause) * Metrics.marqueeSpeed
         track.transform = CGAffineTransform(translationX: -offset, y: 0)
+        // The left edge fades as the text leaves it, and is sharp again while it rests at the start.
+        setFade(left: min(offset, Metrics.marqueeFade))
+    }
+
+    private func setFade(left: CGFloat) {
+        guard bounds.width > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeMask.locations = [0, NSNumber(value: Double(left / bounds.width)),
+                              NSNumber(value: 1 - Double(Metrics.marqueeFade / bounds.width)), 1]
+        CATransaction.commit()
     }
 }
 
-/// The Now Playing pill beside the avatar: playing bars and "title · artist".
+/// The Now Playing pill under the profile row: playing bars and "title · artist",
+/// scrolling when it is wider than the pill.
 final class ShellSidebarNowPlayingCell: UICollectionViewCell {
     static let reuseIdentifier = "ShellSidebarNowPlayingCell"
 
@@ -386,7 +424,7 @@ final class ShellSidebarNowPlayingCell: UICollectionViewCell {
         NSLayoutConstraint.activate([
             capsule.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             capsule.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            capsule.centerYAnchor.constraint(equalTo: contentView.topAnchor, constant: Metrics.headerCenterY),
+            capsule.topAnchor.constraint(equalTo: contentView.topAnchor),
             capsule.heightAnchor.constraint(equalToConstant: Metrics.nowPlayingHeight),
             bars.leadingAnchor.constraint(equalTo: capsule.leadingAnchor, constant: Metrics.nowPlayingInset),
             bars.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
@@ -414,6 +452,12 @@ final class ShellSidebarNowPlayingCell: UICollectionViewCell {
         applyAppearance(focused: isFocused)
     }
 
+    /// A long title scrolls while the sidebar is open, focused or not; the
+    /// collapsed sidebar hides the list, so it stops there.
+    func setScrolling(_ scrolling: Bool) {
+        marquee.isScrolling = scrolling
+    }
+
     override func didUpdateFocus(in context: UIFocusUpdateContext,
                                  with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
@@ -431,7 +475,6 @@ final class ShellSidebarNowPlayingCell: UICollectionViewCell {
         capsule.backgroundColor = colors.background
         marquee.textColor = colors.content
         bars.barColor = colors.content
-        marquee.isScrolling = focused
     }
 }
 
@@ -455,8 +498,6 @@ final class ShellSidebarProfileCell: UICollectionViewCell {
     private var nameBeforeClock: NSLayoutConstraint!
     private var nameToEdge: NSLayoutConstraint!
     private var canSwitch = false
-    /// Just the avatar: the slot is shared with the Now Playing pill.
-    private var compact = false
     private var clockTimer: Timer?
 
     override init(frame: CGRect) {
@@ -534,8 +575,7 @@ final class ShellSidebarProfileCell: UICollectionViewCell {
         avatarView.setImageScale(scale)
     }
 
-    func configure(item: ShellSidebarItem, compact: Bool = false) {
-        self.compact = compact
+    func configure(item: ShellSidebarItem) {
         iconView.image = UIImage(systemName: item.icon)
         avatarView.url = item.avatarURL
         nameLabel.text = item.title
@@ -558,16 +598,14 @@ final class ShellSidebarProfileCell: UICollectionViewCell {
     private func applyAppearance(focused: Bool) {
         iconView.tintColor = .white
         nameLabel.textColor = focused ? .white : UIColor.white.withAlphaComponent(0.5)
-        let captioned = focused && canSwitch && !compact
+        let captioned = focused && canSwitch
         captionLabel.alpha = captioned ? 1 : 0
-        nameLabel.isHidden = compact
-        clockLabel.alpha = focused || compact ? 0 : 1
-        nameBeforeClock.isActive = !focused && !compact
-        nameToEdge.isActive = focused || compact
+        clockLabel.alpha = focused ? 0 : 1
+        nameBeforeClock.isActive = !focused
+        nameToEdge.isActive = focused
         // The name rises by half the caption so the pair stays centred on the avatar.
         nameCenterY.constant = Metrics.headerCenterY - (captioned ? captionLabel.font.lineHeight / 2 : 0)
-        nameLeading.constant = compact ? Metrics.iconCenterX
-            : Metrics.titleLeading + (focused ? Metrics.focusedNameShift : 0)
+        nameLeading.constant = Metrics.titleLeading + (focused ? Metrics.focusedNameShift : 0)
         let scale = focused ? (Metrics.avatarSize + Metrics.avatarFocusGrowth) / Metrics.avatarSize : 1
         avatarView.transform = CGAffineTransform(scaleX: scale, y: scale)
         iconView.transform = avatarView.transform
@@ -627,6 +665,14 @@ final class ShellSidebarViewController: UIViewController {
     private let pillLabel = UILabel()
     private let pillStack = UIStackView()
     private var collectionView: SidebarCollectionView!
+    /// While music plays, the profile and Now Playing stay at the top in a list of their
+    /// own, and the rows scroll under them. The main list keeps their section empty, so
+    /// both lists share the same index paths.
+    private var pinnedList: SidebarCollectionView!
+    /// Holds both lists, so the morph moves, fades and hides them as one.
+    private let listContainer = UIView()
+    /// The list the opening focus was aimed at.
+    private var aimedList: SidebarCollectionView?
     private var transitionAnimator: UIViewPropertyAnimator?
 
     // MARK: Shell integration
@@ -651,7 +697,19 @@ final class ShellSidebarViewController: UIViewController {
     private var closeSwipe: DirectionalInputBinding?
 
     var isExpanded: Bool { state == .expanded }
-    var focusTarget: UIView { collectionView }
+    var focusTarget: UIView { aimedList ?? collectionView }
+
+    private var isPinned: Bool { Self.hasPill(sections) }
+
+    /// The list that shows the row at `indexPath`.
+    private func list(holding indexPath: IndexPath) -> SidebarCollectionView {
+        isPinned && indexPath.section == 0 ? pinnedList : collectionView
+    }
+
+    private func reloadLists() {
+        collectionView.reloadData()
+        pinnedList.reloadData()
+    }
 
     func setPillShowsProfile(_ shows: Bool) {
         pillShowsProfile = shows
@@ -673,15 +731,16 @@ final class ShellSidebarViewController: UIViewController {
     /// realized before the focus engine reads `preferredFocusEnvironments`,
     /// so unhide + lay out + scroll it into view first.
     private func aimInitialFocus(at tab: SidebarTab) {
-        guard let indexPath = indexPath(for: tab) else {
-            collectionView.preferredFocusIndexPath = nil
-            return
-        }
-        collectionView.isHidden = false
-        collectionView.preferredFocusIndexPath = indexPath
-        collectionView.layoutIfNeeded()
-        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
-        collectionView.layoutIfNeeded()
+        collectionView.preferredFocusIndexPath = nil
+        pinnedList.preferredFocusIndexPath = nil
+        aimedList = nil
+        guard let indexPath = indexPath(for: tab) else { return }
+        let list = list(holding: indexPath)
+        listContainer.isHidden = false
+        aimedList = list
+        list.preferredFocusIndexPath = indexPath
+        list.layoutIfNeeded()
+        if list === collectionView { scrollRows(toShow: indexPath) }
     }
 
     private func indexPath(for tab: SidebarTab) -> IndexPath? {
@@ -698,7 +757,7 @@ final class ShellSidebarViewController: UIViewController {
         guard tab != selectedTab else { return }
         selectedTab = tab
         configurePill()
-        collectionView.reloadData()
+        reloadLists()
     }
 
     /// Live section updates pushed from SwiftUI, which observes every store
@@ -711,13 +770,14 @@ final class ShellSidebarViewController: UIViewController {
         guard isViewLoaded else { return }
         // A track change or a pause only redraws the pill; reloading would disturb its focus.
         if Self.hasPill(old), Self.hasPill(new), Self.withoutPill(old) == Self.withoutPill(new) {
-            let pill = collectionView.cellForItem(at: IndexPath(item: 1, section: 0)) as? ShellSidebarNowPlayingCell
+            let pill = pinnedList.cellForItem(at: IndexPath(item: 1, section: 0)) as? ShellSidebarNowPlayingCell
             pill?.configure(item: new[0].items[1])
             return
         }
-        let pillFocused = Self.hasPill(old) && TileLongPress.focusedCell(in: collectionView).flatMap { old[$0.section].items[safe: $0.item] }?.tab == .nowPlaying
-        collectionView.reloadData()
+        let pillFocused = Self.hasPill(old) && TileLongPress.focusedCell(in: pinnedList).flatMap { old[$0.section].items[safe: $0.item] }?.tab == .nowPlaying
+        reloadLists()
         configurePill()
+        if Self.hasPill(old) != isPinned, transitionAnimator == nil { layoutListInCard() }
         if pillFocused, !Self.hasPill(new) { focusProfileSlotFallback() }
         if let key = pendingFocusKey ?? heldKey { focusRow(key) }
     }
@@ -735,20 +795,6 @@ final class ShellSidebarViewController: UIViewController {
         let avatar = IndexPath(item: 0, section: 0)
         let target = item(at: avatar)?.canSwitchProfile == true ? avatar : IndexPath(item: 0, section: 1)
         if item(at: target) != nil { focus(at: target) }
-    }
-
-    /// Left and Right between the avatar and the pill are focus moves, not a request to close.
-    /// The engine usually moves focus before the press or swipe reaches us, so a gesture
-    /// that already moved focus counts too.
-    private func movesWithinProfileSlot(_ direction: DirectionalInputBinding.Direction) -> Bool {
-        if lastFocusMoveGesture == MenuPressInterceptor.remoteGestures.count { return true }
-        guard Self.hasPill(sections), let focused = TileLongPress.focusedCell(in: collectionView), focused.section == 0
-        else { return false }
-        switch direction {
-        case .right: return focused.item == 0
-        case .left: return focused.item == 1 && item(at: IndexPath(item: 0, section: 0))?.canSwitchProfile == true
-        default: return false
-        }
     }
 
     /// Collapsed-state pill visibility, driven by the below-top focus signal.
@@ -806,9 +852,9 @@ final class ShellSidebarViewController: UIViewController {
         applyState(expanded: true, animated: false)
         closeSwipe = DirectionalInputBinding(
             gatedSwipesOn: view, directions: [.left, .right],
-            shouldHandle: { [weak self] direction in
+            shouldHandle: { [weak self] _ in
                 guard let self else { return false }
-                return state == .expanded && rowMove?.isMoving != true && !movesWithinProfileSlot(direction)
+                return state == .expanded && rowMove?.isMoving != true
             },
             onSwipe: { [weak self] _ in self?.requestCollapse() })
     }
@@ -825,7 +871,15 @@ final class ShellSidebarViewController: UIViewController {
     }
 
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
-        state == .expanded ? [collectionView] : []
+        guard state == .expanded else { return [] }
+        // An aim not yet taken (opening, or a row to follow) leads to its list.
+        if let aimed = aimedList, aimed.preferredFocusIndexPath != nil { return [aimed] }
+        // A request while the pinned top holds focus (the open morph's end) leaves it there.
+        if let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView,
+           focused.isDescendant(of: pinnedList) {
+            return [pinnedList]
+        }
+        return [collectionView]
     }
 
     // MARK: Input
@@ -837,7 +891,6 @@ final class ShellSidebarViewController: UIViewController {
         for press in presses {
             switch (press.type, state) {
             case (.leftArrow, .expanded), (.rightArrow, .expanded):
-                if movesWithinProfileSlot(press.type == .leftArrow ? .left : .right) { continue }
                 requestCollapse()
                 return
             case (.leftArrow, .collapsed) where !embedded:
@@ -877,6 +930,7 @@ final class ShellSidebarViewController: UIViewController {
     }
 
     private func applyState(expanded: Bool, animated: Bool) {
+        for case let pill as ShellSidebarNowPlayingCell in pinnedList.visibleCells { pill.setScrolling(expanded) }
         cardView.layer.removeAnimation(forKey: "pillVisibility")
         pillChevron.layer.removeAnimation(forKey: "pillVisibility")
         let targetFrame = expanded ? panelFrame : pillFrame
@@ -884,9 +938,10 @@ final class ShellSidebarViewController: UIViewController {
         let pillTransform = expanded
             ? CGAffineTransform(translationX: profileToPillOffset.x, y: profileToPillOffset.y)
             : .identity
-        collectionView.isHidden = false
-        collectionView.layoutIfNeeded()
-        let profileCell = collectionView.visibleCells.compactMap { $0 as? ShellSidebarProfileCell }.first
+        listContainer.isHidden = false
+        listContainer.layoutIfNeeded()
+        let profileCell = (pinnedList.visibleCells + collectionView.visibleCells)
+            .compactMap { $0 as? ShellSidebarProfileCell }.first
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let chevronTransform = expanded && !reduceMotion
             ? CGAffineTransform(translationX: Metrics.chevronSlide, y: 0)
@@ -906,11 +961,11 @@ final class ShellSidebarViewController: UIViewController {
             cardView.layer.cornerRadius = targetRadius
             layoutListInCard()
             pillStack.transform = pillTransform
-            collectionView.alpha = expanded ? 1 : 0
+            listContainer.alpha = expanded ? 1 : 0
             pillStack.alpha = pillContentAlpha
             pillChevron.alpha = pillContentAlpha
             pillChevron.transform = chevronTransform
-            collectionView.isHidden = !expanded
+            listContainer.isHidden = !expanded
             if !expanded, pillHidden { cardView.alpha = 0 }
             view.setNeedsLayout()
             setNeedsFocusUpdate()
@@ -925,7 +980,7 @@ final class ShellSidebarViewController: UIViewController {
             self.layoutListInCard()
             self.pillStack.transform = pillTransform
             self.cardView.alpha = expanded || !self.pillHidden ? 1 : 0
-            self.collectionView.alpha = expanded ? 1 : 0
+            self.listContainer.alpha = expanded ? 1 : 0
             self.pillStack.alpha = pillContentAlpha
             applyArtworkState(expanded)
         }
@@ -939,7 +994,7 @@ final class ShellSidebarViewController: UIViewController {
             self.view.setNeedsLayout()
             if self.state == .collapsed {
                 // A hidden list is invisible to the focus engine; alpha 0 is not.
-                self.collectionView.isHidden = true
+                self.listContainer.isHidden = true
                 // pillHidden can flip mid-morph: a below-top focus change posts
                 // while this animator is in flight, and setPillHidden bails on a
                 // live transition. Reconcile the card, contents and chevron
@@ -967,26 +1022,12 @@ final class ShellSidebarViewController: UIViewController {
         glassView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cardView.addSubview(glassView)
 
-        collectionView = SidebarCollectionView(frame: .zero, collectionViewLayout: makeLayout())
-        collectionView.backgroundColor = .clear
-        // The card is the frame of reference; without this the scroll view
-        // adds the window safe-area top (6pt at this geometry) to the list.
-        collectionView.contentInsetAdjustmentBehavior = .never
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        // Off: initial focus is directed at the selected tab, not the last
-        // one the user happened to touch (see aimInitialFocus).
-        collectionView.remembersLastFocusedIndexPath = false
-        collectionView.register(ShellSidebarRowCell.self,
-                                forCellWithReuseIdentifier: ShellSidebarRowCell.reuseIdentifier)
-        collectionView.register(ShellSidebarProfileCell.self,
-                                forCellWithReuseIdentifier: ShellSidebarProfileCell.reuseIdentifier)
-        collectionView.register(ShellSidebarNowPlayingCell.self,
-                                forCellWithReuseIdentifier: ShellSidebarNowPlayingCell.reuseIdentifier)
-        collectionView.register(ShellSidebarHeaderView.self,
-                                forSupplementaryViewOfKind: ShellSidebarHeaderView.elementKind,
-                                withReuseIdentifier: ShellSidebarHeaderView.reuseIdentifier)
-        cardView.addSubview(collectionView)
+        cardView.addSubview(listContainer)
+        collectionView = makeList()
+        pinnedList = makeList()
+        pinnedList.isScrollEnabled = false
+        listContainer.addSubview(collectionView)
+        listContainer.addSubview(pinnedList)
         installRowMenu()
 
         // Back-chevron, as the system pill shows: OUTSIDE the capsule, to its
@@ -1038,14 +1079,117 @@ final class ShellSidebarViewController: UIViewController {
     /// The list keeps its full panel-state size and lets the shrinking card
     /// CLIP it (with a fade), matching the portal look of the system morph;
     /// resizing the list itself would squish rows mid-animation.
+    private func makeList() -> SidebarCollectionView {
+        let list = SidebarCollectionView(frame: .zero, collectionViewLayout: makeLayout())
+        list.backgroundColor = .clear
+        // The card is the frame of reference; without this the scroll view
+        // adds the window safe-area top (6pt at this geometry) to the list.
+        list.contentInsetAdjustmentBehavior = .never
+        list.dataSource = self
+        list.delegate = self
+        // Off: initial focus is directed at the selected tab, not the last
+        // one the user happened to touch (see aimInitialFocus).
+        list.remembersLastFocusedIndexPath = false
+        list.register(ShellSidebarRowCell.self,
+                      forCellWithReuseIdentifier: ShellSidebarRowCell.reuseIdentifier)
+        list.register(ShellSidebarProfileCell.self,
+                      forCellWithReuseIdentifier: ShellSidebarProfileCell.reuseIdentifier)
+        list.register(ShellSidebarNowPlayingCell.self,
+                      forCellWithReuseIdentifier: ShellSidebarNowPlayingCell.reuseIdentifier)
+        list.register(ShellSidebarHeaderView.self,
+                      forSupplementaryViewOfKind: ShellSidebarHeaderView.elementKind,
+                      withReuseIdentifier: ShellSidebarHeaderView.reuseIdentifier)
+        return list
+    }
+
     private func layoutListInCard() {
         // Keep the fading profile centred on the pill icon throughout the card morph.
         let offset = state == .expanded ? CGPoint.zero : profileToPillOffset
-        collectionView.frame = CGRect(
-            x: Metrics.contentLeading - offset.x,
-            y: Metrics.contentTop - offset.y,
-            width: Metrics.panelWidth - Metrics.contentLeading - Metrics.contentTrailing,
-            height: panelFrame.height - Metrics.contentTop - Metrics.contentBottom)
+        let width = Metrics.panelWidth - Metrics.contentLeading - Metrics.contentTrailing
+        let height = panelFrame.height - Metrics.contentTop - Metrics.contentBottom
+        listContainer.frame = CGRect(x: Metrics.contentLeading - offset.x, y: Metrics.contentTop - offset.y,
+                                     width: width, height: height)
+        // Pinned: the rows start right under Now Playing, Search as close to it as Home is to Search.
+        let top = isPinned ? Metrics.nowPlayingBandHeight : 0
+        pinnedList.isHidden = !isPinned
+        pinnedList.frame = CGRect(x: 0, y: 0, width: width, height: top)
+        rowsRoom = height - top
+        collectionView.frame = CGRect(x: 0, y: top, width: width, height: rowsRoom)
+        // Rows slide under Now Playing through the system's soft edge, as the TV app's lists do.
+        collectionView.topEdgeEffect.style = .soft
+        collectionView.topEdgeEffect.isHidden = !isPinned
+        if isPinned { rest(at: collectionView.contentOffset.y, goingDown: false, animated: false) }
+    }
+
+    /*
+     While Now Playing is pinned, the rows show only whole: none is ever cut by the list's
+     top edge or its bottom edge. Two rules give that, for every place the list can rest:
+     - It rests only where a row or header starts (`rowStarts`), so the top edge is a seam.
+     - It is exactly as tall as the whole rows that fit below that start (`rowsHeight`), so
+       the bottom edge is a seam too. The room under them stays empty.
+     The height is set for the place a scroll will come to rest, before it starts moving, so
+     nothing pops in or out on the way; and at the end of the list the last row ends exactly
+     at the bottom, so the list can't scroll past it.
+     */
+
+    /// The room under Now Playing for the rows, the list's height when nothing is pinned.
+    private var rowsRoom: CGFloat = 0
+
+    /// Where rows and headers start in the scrolling list.
+    private var rowStarts: [CGFloat] {
+        rowElements(in: CGRect(origin: .zero, size: collectionView.collectionViewLayout.collectionViewContentSize))
+            .map(\.minY).sorted()
+    }
+
+    private func rowElements(in rect: CGRect) -> [CGRect] {
+        (collectionView.collectionViewLayout.layoutAttributesForElements(in: rect) ?? []).map(\.frame)
+    }
+
+    /// How tall the list is when it rests at `offset`: down to the end of the last row or
+    /// header that fits whole in the room.
+    private func rowsHeight(at offset: CGFloat) -> CGFloat {
+        let room = CGRect(x: 0, y: offset, width: collectionView.bounds.width, height: rowsRoom)
+        let whole = rowElements(in: room).filter { $0.minY >= offset - 0.5 && $0.maxY <= room.maxY + 0.5 }
+        return whole.map(\.maxY).max().map { $0 - offset } ?? rowsRoom
+    }
+
+    /// The last place the list can rest: the first row start from which the rest of the list fits.
+    private var lastRest: CGFloat {
+        let content = collectionView.collectionViewLayout.collectionViewContentSize.height
+        return rowStarts.first { content - $0 <= rowsRoom + 0.5 } ?? 0
+    }
+
+    /// The row start the list rests at for a scroll aimed at `target`: going down it rounds
+    /// down the list, so the row going under goes all the way; going up it rounds up the list,
+    /// so the row focus moves to shows whole.
+    private func restingOffset(for target: CGFloat, goingDown: Bool) -> CGFloat {
+        let starts = rowStarts
+        let snapped = goingDown
+            ? (starts.first { $0 >= target - 0.5 } ?? target)
+            : (starts.last { $0 <= target + 0.5 } ?? 0)
+        return min(max(snapped, 0), lastRest)
+    }
+
+    /// Centres a row as the list opens or follows a move, then lets it rest whole.
+    private func scrollRows(toShow indexPath: IndexPath) {
+        if isPinned { collectionView.frame.size.height = rowsRoom }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        if isPinned { rest(at: collectionView.contentOffset.y, goingDown: false, animated: false) }
+        collectionView.layoutIfNeeded()
+    }
+
+    /// Fits the list to the whole rows below `offset` and puts it there.
+    private func rest(at target: CGFloat, goingDown: Bool, animated: Bool) {
+        let offset = restingOffset(for: target, goingDown: goingDown)
+        fitHeight(to: offset, animated: animated)
+        if abs(collectionView.contentOffset.y - offset) > 0.5 { collectionView.contentOffset.y = offset }
+    }
+
+    private func fitHeight(to offset: CGFloat, animated: Bool) {
+        let height = rowsHeight(at: offset)
+        guard abs(collectionView.frame.height - height) > 0.5 else { return }
+        let resize = { self.collectionView.frame.size.height = height }
+        if animated { UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState], animations: resize) } else { resize() }
     }
 
     private func configurePill() {
@@ -1066,22 +1210,22 @@ final class ShellSidebarViewController: UIViewController {
             // The profile header is section 0 and brings its own gap beneath.
             let isProfile = self?.sections[sectionIndex].items.first?.tab == .account
             let followsProfile = sectionIndex == 1 && self?.sections[0].items.first?.tab == .account
+            // With music the profile band also holds the Now Playing pill, under the avatar row.
+            let hasPill = isProfile && (self?.sections[sectionIndex].items.count ?? 1) > 1
+            let band = hasPill ? Metrics.nowPlayingBandHeight : Metrics.profileBandHeight
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
-                heightDimension: .absolute(isProfile ? Metrics.profileBandHeight : Metrics.rowPitch))
+                heightDimension: .absolute(isProfile ? band : Metrics.rowPitch))
             let group: NSCollectionLayoutGroup
             if isProfile {
-                // Alone the avatar row fills the width; with music, the avatar's column and the pill.
-                let count = self?.sections[sectionIndex].items.count ?? 1
                 group = .custom(layoutSize: itemSize) { environment in
                     let width = environment.container.effectiveContentSize.width
-                    let band = Metrics.profileBandHeight
-                    guard count > 1 else { return [NSCollectionLayoutGroupCustomItem(frame: CGRect(x: 0, y: 0, width: width, height: band))] }
-                    let column = Metrics.avatarColumnWidth
+                    guard hasPill else { return [NSCollectionLayoutGroupCustomItem(frame: CGRect(x: 0, y: 0, width: width, height: band))] }
+                    let top = Metrics.nowPlayingTop
                     return [
-                        NSCollectionLayoutGroupCustomItem(frame: CGRect(x: 0, y: 0, width: column, height: band)),
+                        NSCollectionLayoutGroupCustomItem(frame: CGRect(x: 0, y: 0, width: width, height: top)),
                         NSCollectionLayoutGroupCustomItem(frame: CGRect(
-                            x: column, y: 0, width: width - column - Metrics.headerTrailing, height: band)),
+                            x: 0, y: top, width: width, height: Metrics.nowPlayingHeight)),
                     ]
                 }
             } else {
@@ -1145,10 +1289,15 @@ final class ShellSidebarViewController: UIViewController {
 // MARK: - Collection view
 
 extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionViewDelegate {
-    func numberOfSections(in collectionView: UICollectionView) -> Int { sections.count }
+    func numberOfSections(in collectionView: UICollectionView) -> Int {
+        guard collectionView === pinnedList else { return sections.count }
+        return isPinned ? 1 : 0
+    }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        sections[section].items.count
+        // The pinned top's rows live in the pinned list only.
+        if collectionView === self.collectionView, isPinned, section == 0 { return 0 }
+        return sections[section].items.count
     }
 
     func collectionView(_ collectionView: UICollectionView,
@@ -1158,7 +1307,7 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
             let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: ShellSidebarProfileCell.reuseIdentifier,
                 for: indexPath) as! ShellSidebarProfileCell
-            cell.configure(item: item, compact: sections[indexPath.section].items.count > 1)
+            cell.configure(item: item)
             return cell
         }
         if item.tab == .nowPlaying {
@@ -1191,6 +1340,23 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
         let item = sections[indexPath.section].items[indexPath.item]
         return item.tab != .account || item.canSwitchProfile
+    }
+
+    /// While Now Playing is pinned, every scroll (focus moves report theirs here too) comes
+    /// to rest where a row starts, and the list takes the height of the whole rows from there.
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard scrollView === collectionView, isPinned else { return }
+        let target = targetContentOffset.pointee.y
+        let offset = restingOffset(for: target, goingDown: target > scrollView.contentOffset.y)
+        fitHeight(to: offset, animated: true)
+        targetContentOffset.pointee.y = offset
+    }
+
+    // Also when UIKit shows a prepared or recently hidden cell again without asking for it.
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
+                        forItemAt indexPath: IndexPath) {
+        (cell as? ShellSidebarNowPlayingCell)?.setScrolling(state == .expanded)
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -1244,7 +1410,7 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
     private func select(tab: SidebarTab) {
         selectedTab = tab
         configurePill()
-        collectionView.reloadData()
+        reloadLists()
     }
 }
 
@@ -1362,16 +1528,17 @@ extension ShellSidebarViewController {
     }
 
     fileprivate func focus(at indexPath: IndexPath) {
-        collectionView.preferredFocusIndexPath = indexPath
-        collectionView.layoutIfNeeded()
-        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
-        collectionView.layoutIfNeeded()
+        let list = list(holding: indexPath)
+        aimedList = list
+        list.preferredFocusIndexPath = indexPath
+        list.layoutIfNeeded()
+        if list === collectionView { scrollRows(toShow: indexPath) }
         // Only an environment holding focus may move it. After the menu closes
         // nothing holds it, so the request goes from the top, through the shell's
         // preferred environments down to this row.
-        let holdsFocus = (UIFocusSystem.focusSystem(for: collectionView)?.focusedItem as? UIView)?
-            .isDescendant(of: collectionView) == true
-        let requester: UIFocusEnvironment = holdsFocus ? collectionView : (view.window?.rootViewController ?? self)
+        let focused = UIFocusSystem.focusSystem(for: list)?.focusedItem as? UIView
+        let holdsFocus = focused?.isDescendant(of: listContainer) == true
+        let requester: UIFocusEnvironment = holdsFocus ? self : (view.window?.rootViewController ?? self)
         requester.setNeedsFocusUpdate()
         requester.updateFocusIfNeeded()
     }

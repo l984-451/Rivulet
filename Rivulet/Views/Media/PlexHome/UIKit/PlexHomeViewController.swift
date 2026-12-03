@@ -554,6 +554,10 @@ final class PlexHomeViewController: UIViewController {
     private var providerLibraryRows: CachedHomeRail = []
     /// MediaItem hero for a provider library, and for a Home of other servers only.
     private var providerHeroItems: [MediaItem] = []
+    /// Home only: the library it ends with as a grid (`HomeGridLibrary`).
+    private var homeGridLibrary: MediaLibrary?
+    /// The library the grid pages through: this page's, or the one Home ends with.
+    private var gridLibrary: MediaLibrary? { providerLibrary ?? homeGridLibrary }
 
     /// First page of each collection pinned to this library page, keyed by
     /// `Pin.id`. Missing means not fetched; a failed fetch keeps the last page.
@@ -1539,7 +1543,21 @@ final class PlexHomeViewController: UIViewController {
               gridItems.isEmpty || index < gridItems.count else { return }
         let pageSize = gridPageSize
         let fetchPage: (Int) async throws -> (items: [MediaItem], totalSize: Int?)
-        if let library = providerLibrary {
+        if case .home = mode, let library = homeGridLibrary, library.kind == .music,
+           library.providerID == MediaProviderRegistry.shared.plexProvider?.id,
+           let serverURL = authManager.selectedServerURL,
+           let token = authManager.selectedServerToken {
+            // A Plex music library lists its artists; Home's grid shows its albums (type 9).
+            let network = PlexNetworkManager.shared
+            let map = mediaItemMapper()
+            let sort = gridSort.apiParameter
+            fetchPage = { start in
+                let result = try await network.getLibraryItemsWithTotal(
+                    serverURL: serverURL, authToken: token, sectionId: library.id,
+                    start: start, size: pageSize, sort: sort, type: 9)
+                return (result.items.map(map), result.totalSize)
+            }
+        } else if let library = gridLibrary {
             guard let provider = MediaProviderRegistry.shared.provider(for: library.providerID) else { return }
             let sort = Self.providerSort(gridSort)
             let filter = libraryFilter
@@ -1874,6 +1892,7 @@ final class PlexHomeViewController: UIViewController {
 
     /// The library the header's Shuffle plays: this page's provider library or Plex section, when it is video.
     private var shuffleLibrary: MediaLibrary? {
+        if case .home = mode, let homeGridLibrary { return homeGridLibrary.canShuffle ? homeGridLibrary : nil }
         guard case .library(let key, _) = mode else { return nil }
         if let providerLibrary { return providerLibrary.canShuffle ? providerLibrary : nil }
         return ShufflePlayback.library(for: .library(key: key))
@@ -1881,7 +1900,7 @@ final class PlexHomeViewController: UIViewController {
 
     /// The sort menu: this library's options, the active one checked.
     private func sortMenu() -> UIMenu {
-        let options = favoritesPage ? FavoritesPage.sortOptions : providerLibrary.map { library in
+        let options = favoritesPage ? FavoritesPage.sortOptions : gridLibrary.map { library in
             MediaProviderRegistry.shared.provider(for: library.providerID)?.sortOptions(for: library.kind)
                 ?? LibrarySortOption.expressible(for: library.kind)
         } ?? LibrarySortOption.options(for: currentLibraryType)
@@ -1901,6 +1920,16 @@ final class PlexHomeViewController: UIViewController {
             gridSort = option
             LibrarySettingsManager.shared.setSortOption(option, for: FavoritesPage.libraryKey)
             reapplyFavorites(refreshHero: true)
+            return
+        }
+        if case .home = mode, let library = homeGridLibrary {
+            guard option != gridSort else { return }
+            gridSort = option
+            LibrarySettingsManager.shared.setSortOption(option, for: HomeGridLibrary.sortKey(library))
+            resetGrid()
+            applySnapshot(animated: false)
+            refreshSortHeaderCount()
+            loadGridPage(containing: 0)
             return
         }
         guard case .library(let key, _) = mode, option != gridSort else { return }
@@ -3456,7 +3485,8 @@ final class PlexHomeViewController: UIViewController {
                 sortName: gridSort.displayName,
                 sortMenu: sortMenu(),
                 view: gridShowsCollections ? .collections : .titles,
-                viewMenu: viewMenu,
+                // Home's grid has one view and no filters: no View button.
+                viewMenu: homeGridLibrary == nil ? viewMenu : nil,
                 filterSummary: offersFilters ? LibraryFilterMenu.summary(libraryFilter) : nil,
                 // Fewer tiles than a row holds never reach the buttons from beneath.
                 reachableFromEveryColumn: count < MediaRowMetrics.posterFullCount,
@@ -3644,6 +3674,15 @@ final class PlexHomeViewController: UIViewController {
                 .filter { FavoriteChannelsRow.isShown }
                 .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
                 .sink { [weak self] in self?.otherServersHomeRowsChanged() }
+                .store(in: &dataStoreObservers)
+
+            // The grid Home ends with: the choice, and the libraries it names arriving or leaving.
+            NotificationCenter.default.publisher(for: HomeGridLibrary.changedNotification).map { _ in () }
+                .merge(with: servers.$libraries.map { _ in () },
+                       dataStore.$libraries.map { _ in () },
+                       LibrarySettingsManager.shared.objectWillChange.map { _ in () })
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.reloadHomeGrid() }
                 .store(in: &dataStoreObservers)
         }
     }
@@ -5018,7 +5057,27 @@ final class PlexHomeViewController: UIViewController {
             // else: no section when recommendations come back empty.
         }
 
+        // The library Home ends with (`HomeGridLibrary`), as its library page shows it: header, then the grid.
+        if let library = homeGridLibrary {
+            sections.append(.sortHeader(title: library.title))
+            if !gridItems.isEmpty { sections.append(.grid(items: mapGridSlots(gridItems))) }
+        }
+
         return sections
+    }
+
+    /// Follows Settings > Appearance > Home > Grid, and the libraries arriving after
+    /// launch: rebuilds the grid when its library changes.
+    private func reloadHomeGrid() {
+        guard case .home = mode else { return }
+        let library = HomeGridLibrary.selected
+        guard library?.settingsKey != homeGridLibrary?.settingsKey else { return }
+        homeGridLibrary = library
+        gridSort = library.map { LibrarySettingsManager.shared.librarySortOptions[HomeGridLibrary.sortKey($0)] ?? .titleAsc }
+            ?? .addedAtDesc
+        resetGrid()
+        applySnapshot(animated: false)
+        if library != nil { loadGridPage(containing: 0) }
     }
 
     /// Home's rows with two servers, never merged: each server's Continue

@@ -27,7 +27,13 @@ struct MacHomeView: View {
                 placeholder
             }
         }
+        // No title strip, as in the Apple TV app: the sidebar already says where you are, and the hero
+        // runs up under the toolbar, where Refresh floats. With no hero the rows keep clear of it.
+        .ignoresSafeArea(.container, edges: hero.isEmpty || !browse.hasHomeContent ? [] : .top)
+        .scrollEdgeEffectHidden(!hero.isEmpty, for: .top)
         .navigationTitle("Home")
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // Home shown again: the row should already be the server's.
         .task { await browse.refreshContinueWatchingIfStale() }
         .task(id: [String(showHero), String(browse.hasHomeContent)] + HeroSources.sources.map(\.rawValue)

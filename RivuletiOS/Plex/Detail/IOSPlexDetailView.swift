@@ -22,7 +22,9 @@ struct IOSPlexDetailView: View {
     @State private var related: [MediaItem] = []
     @State private var error: String?
     @State private var loadedRevision: Int?
-    @State private var summaryExpanded = false
+    @State private var showingInfo = false
+    /// The synopsis at three lines and in full, to tell whether the three lines cut it off.
+    @State private var summaryHeight = (shown: CGFloat.zero, full: CGFloat.zero)
 
     private var shown: MediaItem { detail?.item ?? item }
 
@@ -99,18 +101,31 @@ struct IOSPlexDetailView: View {
     }
 
     private func summaryView(_ summary: String, prefix: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            (Text(verbatim: prefix.map { $0 + " " } ?? "").bold() + Text(verbatim: summary))
+        let text = Text("\(Text(verbatim: prefix.map { $0 + " " } ?? "").bold())\(summary)")
+        return VStack(alignment: .leading, spacing: 4) {
+            text
                 .font(.body)
-                .lineLimit(summaryExpanded ? nil : 3)
-            if summary.count > 160 {
-                Button(summaryExpanded ? "Less" : "More") {
-                    withAnimation(.easeInOut(duration: 0.2)) { summaryExpanded.toggle() }
+                .lineLimit(3)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { summaryHeight.shown = $0 }
+                // The whole text at the same width, never drawn: taller than the three lines means they cut it.
+                .background(alignment: .topLeading) {
+                    text
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { summaryHeight.full = $0 }
                 }
-                .font(.subheadline.bold())
+            // As in the Apple TV app: the whole text, with the title's information, in a sheet. Shown when
+            // the lines cut the text off, or for a tagline, which only the sheet shows.
+            if !(detail?.tagline ?? "").isEmpty || summaryHeight.full > summaryHeight.shown + 1 {
+                Button("More") { showingInfo = true }
+                    .font(.subheadline.bold())
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
+        .sheet(isPresented: $showingInfo) {
+            IOSDetailInfoSheet(item: shown, detail: detail, playTarget: playTarget, summary: summary, prefix: prefix)
+        }
     }
 
     // MARK: - Episodes
@@ -356,6 +371,9 @@ private struct IOSPlexDetailHeader: View {
             .filter { !$0.isEmpty }
     }
 
+    /// 4K, DV, Atmos, CC, SDH, AD, in the Apple TV app's order, from the file Play starts (a show's episode).
+    private var badges: [String] { versionSubject?.primarySource?.detailBadges ?? [] }
+
     private var titleBlock: some View {
         VStack(alignment: isWide ? .leading : .center, spacing: 10) {
             IOSPlexResolvedLogo(
@@ -382,6 +400,11 @@ private struct IOSPlexDetailHeader: View {
             .font(.subheadline)
             .foregroundStyle(.white.opacity(0.8))
             .lineLimit(1)
+            if !badges.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(badges, id: \.self) { IOSMediaBadge(text: $0) }
+                }
+            }
 
             actionRow.padding(.top, 6)
 
@@ -565,5 +588,41 @@ private struct IOSPlexDetailHeader: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .accessibilityLabel(label)
+    }
+}
+
+/// One of the hero's technical badges: filled for definition and HDR, outlined for the rest, as Apple
+/// draws them. Dolby's are text, not its logos.
+struct IOSMediaBadge: View {
+    let text: String
+
+    var body: some View {
+        let filled = MediaSource.filledBadges.contains(text)
+        Text(verbatim: text)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            // Primary-based: white on the dark hero, black on a light info sheet.
+            .foregroundStyle(filled ? AnyShapeStyle(.background) : AnyShapeStyle(.primary.opacity(0.85)))
+            .background {
+                if filled {
+                    RoundedRectangle(cornerRadius: 3).fill(.primary.opacity(0.85))
+                } else {
+                    RoundedRectangle(cornerRadius: 3).strokeBorder(.primary.opacity(0.7), lineWidth: 1)
+                }
+            }
+            .accessibilityLabel(Self.spokenName(text))
+    }
+
+    /// "DV" read aloud as "Dolby Vision", and so on.
+    static func spokenName(_ badge: String) -> String {
+        switch badge {
+        case "DV": String(localized: "Dolby Vision")
+        case "Atmos": String(localized: "Dolby Atmos")
+        case "CC": String(localized: "Closed Captions")
+        case "SDH": String(localized: "Subtitles for the Deaf and Hard of Hearing")
+        case "AD": String(localized: "Audio Description")
+        default: badge
+        }
     }
 }

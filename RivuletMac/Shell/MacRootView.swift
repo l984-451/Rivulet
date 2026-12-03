@@ -202,6 +202,9 @@ struct MacRootView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            MacAccountButton().padding(.horizontal, 10).padding(.bottom, 10)
+        }
     }
 
     /// One library's categories sit straight under "Music"; several get a disclosure group each, named for the server.
@@ -275,11 +278,12 @@ struct MacRootView: View {
                 }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
+            // Automatic is the trailing end on macOS; primaryAction is the leading one, which showed
+            // once Home and the detail page dropped their titles.
+            ToolbarItemGroup(placement: .automatic) {
                 Button { if let pageRefresh { pageRefresh() } else { Task { await browse.refresh() } } } label: { Image(systemName: "arrow.clockwise") }
                     .help("Refresh")
                     .disabled(browse.isLoadingContent)
-                MacAccountButton()
             }
         }
         .macActionHost()

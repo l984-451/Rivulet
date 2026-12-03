@@ -669,6 +669,80 @@ final class TrackPreferenceTests: XCTestCase {
         XCTAssertEqual(SubtitleIntent.afterPick(nil, replacing: always, audioLanguage: "jpn"), .off)
     }
 
+    private let foreignEng = SubtitleIntent.foreignAudio(language: "eng", hearingImpaired: false)
+
+    /// The forum report: Foreign Audio, a track on, then Off, must end on Foreign Audio.
+    func testOffAfterADisplacingPickReturnsToForeignAudio() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        XCTAssertEqual(SubtitleMode.current, .always)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+        XCTAssertEqual(SubtitleMode.current, .foreignAudio)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+    }
+
+    /// The pick and the Off can be in different titles, with another pick between.
+    func testOffTitlesLaterStillReturnsToForeignAudio() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.savePick(sub(2, lang: "fra"), audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleResume, foreignEng)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+    }
+
+    func testSettingsChoiceForgetsTheRememberedMode() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.setSubtitles(mode: .always)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .off)
+    }
+
+    func testResetForgetsTheRememberedMode() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.resetAll()
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+    }
+
+    func testOffWithNothingDisplacedSavesOff() {
+        TrackIntentStore.subtitleIntent = .track(language: "eng", forced: false, hearingImpaired: false, codec: nil)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .off)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+    }
+
+    /// A remembered mode left beside Off (another device's sync) never comes back.
+    func testOffModeDropsARememberedMode() {
+        TrackIntentStore.subtitleIntent = .off
+        TrackIntentStore.subtitleResume = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .off)
+    }
+
+    func testFittingPickKeepsModeAndRemembersNothing() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "jpn")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+        TrackIntentStore.savePick(nil, audioLanguage: "jpn")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+    }
+
+    func testStoredValueFromBeforeStillDecodes() {
+        let data = try! JSONEncoder().encode(foreignEng)
+        testDefaults.set(data, forKey: "trackIntent.subtitle")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+    }
+
     /// A forced pick turns subtitles on in its language; it never switches Always to Forced Only (#425).
     func testForcedPickNeverStoresForcedUnlessAlreadyForcedOnly() {
         let forcedTrack = sub(1, lang: "eng", forced: true)

@@ -78,6 +78,24 @@ extension SubtitleIntent {
                       hearingImpaired: track.isHearingImpaired, codec: track.codec)
     }
 
+    /// `afterPick` plus the Foreign Audio a pick displaced: remembered when a pick turns it into a
+    /// track, and returned to by a later Off.
+    static func afterPick(_ track: MediaTrack?, replacing current: SubtitleIntent, resuming resume: SubtitleIntent?,
+                          audioLanguage: String?) -> (intent: SubtitleIntent, resume: SubtitleIntent?) {
+        let next = afterPick(track, replacing: current, audioLanguage: audioLanguage)
+        switch current {
+        case .foreignAudio:
+            if case .foreignAudio = next { return (next, nil) }
+            return (next, current)
+        case .track:
+            if track == nil, let resume { return (resume, nil) }
+            return (next, resume)
+        case .off:
+            // Off was chosen outright, so nothing is waiting to come back.
+            return (next, nil)
+        }
+    }
+
     /// The subtitle language this intent asks for, if any.
     var language: String? {
         switch self {
@@ -456,6 +474,7 @@ enum TrackIntentStore {
     // Current keys
     private static let subtitleKey = "trackIntent.subtitle"
     private static let audioKey = "trackIntent.audio"
+    private static let resumeKey = "trackIntent.subtitleResume"
     private static let migratedKey = "trackIntent.migratedFromLegacy"
 
     // Legacy keys (the old SubtitlePreferenceManager / AudioPreferenceManager)
@@ -507,6 +526,20 @@ enum TrackIntentStore {
     static var subtitleIntent: SubtitleIntent? {
         get { storedData(subtitleKey).flatMap { try? JSONDecoder().decode(SubtitleIntent.self, from: $0) } }
         set { store(newValue, subtitleKey) }
+    }
+
+    /// The Foreign Audio a player pick displaced, which Off in the player returns to.
+    static var subtitleResume: SubtitleIntent? {
+        get { storedData(resumeKey).flatMap { try? JSONDecoder().decode(SubtitleIntent.self, from: $0) } }
+        set { store(newValue, resumeKey) }
+    }
+
+    /// Saves what a player pick leaves behind (the intent and any Foreign Audio it displaced).
+    static func savePick(_ track: MediaTrack?, audioLanguage: String?) {
+        let saved = SubtitleIntent.afterPick(track, replacing: effectiveSubtitleIntent, resuming: subtitleResume,
+                                             audioLanguage: audioLanguage)
+        subtitleIntent = saved.intent
+        subtitleResume = saved.resume
     }
 
     /// Whether the user has ever explicitly expressed a subtitle intent.
@@ -634,7 +667,7 @@ enum TrackIntentStore {
     /// Test seam: wipe all current + legacy keys.
     static func resetAll() {
         for key in [
-            subtitleKey, audioKey, migratedKey,
+            subtitleKey, audioKey, resumeKey, migratedKey,
             legacyAudioLanguageKey, legacyAudioJSONKey, legacyAudioMigratedKey,
             legacySubEnabledKey, legacySubLanguageKey, legacySubCodecKey,
             legacySubHIKey, legacySubJSONKey, legacySubMigratedKey
@@ -750,6 +783,7 @@ extension TrackIntentStore {
     static func setSubtitles(mode: SubtitleMode = .current, language: String? = nil, sdh: Bool? = nil) {
         let language = language ?? subtitleLanguage
         let sdh = sdh ?? subtitleSDH
+        subtitleResume = nil
         switch mode {
         case .off:
             subtitleIntent = .off

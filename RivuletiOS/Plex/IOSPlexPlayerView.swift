@@ -453,9 +453,8 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
     func selectSubtitle(_ id: Int?) {
         subtitlesPickedOff = id == nil
         let audio = mediaAudio.first { $0.id == selectedAudioID }
-        TrackIntentStore.subtitleIntent = .afterPick(
+        TrackIntentStore.savePick(
             id.flatMap { id in mediaSubtitles.first { $0.id == id } },
-            replacing: TrackIntentStore.effectiveSubtitleIntent,
             audioLanguage: audio?.languageCode ?? audio?.language)
         guard isTranscoding else { return player.selectSubtitleTrack(id: id) }
         chosenSubtitle = SubtitlePick(id)
@@ -522,8 +521,8 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
                 return false
             }
             if let stream = next.item.Media?.first?.Part?.first?.Stream?.first(where: { $0.id == id }) {
-                TrackIntentStore.subtitleIntent = .afterPick(
-                    MediaTrack(from: stream), replacing: TrackIntentStore.effectiveSubtitleIntent,
+                TrackIntentStore.savePick(
+                    MediaTrack(from: stream),
                     audioLanguage: mediaAudio.first { $0.id == selectedAudioID }.flatMap { $0.languageCode ?? $0.language })
             }
             reloadTask?.cancel()

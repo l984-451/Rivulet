@@ -60,7 +60,7 @@ nonisolated enum SyncCatalog {
         "hiddenHomeRowIdentifiers", "homeRowOrder", "homeCollectionPins", "homePlaylistPins", "heroPlaylistPins",
         "homeHeroSources", "showHomeFavoriteMovies", "showHomeFavoriteShows", "showHomeFavoriteAlbums", "showHomeFavoriteChannels", "libraryCollectionPins",
         "hiddenLibraryKeys", "hiddenSidebarLibraries", "libraryOrder", "libraryOrderAllServers", "librarySortOptions", "libraryViewMode", "libraryUnwatchedOnly",
-        "trackIntent.subtitle", "trackIntent.audio",
+        "trackIntent.subtitle", "trackIntent.subtitleResume", "trackIntent.audio",
     ]
 
     /// The words `DiagnosticsReport.settingsSnapshot` redacts by.

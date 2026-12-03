@@ -23,6 +23,8 @@ struct IOSPlexDetailView: View {
     @State private var error: String?
     @State private var loadedRevision: Int?
     @State private var showingInfo = false
+    /// The synopsis at three lines and in full, to tell whether the three lines cut it off.
+    @State private var summaryHeight = (shown: CGFloat.zero, full: CGFloat.zero)
 
     private var shown: MediaItem { detail?.item ?? item }
 
@@ -99,19 +101,30 @@ struct IOSPlexDetailView: View {
     }
 
     private func summaryView(_ summary: String, prefix: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(Text(verbatim: prefix.map { $0 + " " } ?? "").bold())\(summary)")
+        let text = Text("\(Text(verbatim: prefix.map { $0 + " " } ?? "").bold())\(summary)")
+        return VStack(alignment: .leading, spacing: 4) {
+            text
                 .font(.body)
                 .lineLimit(3)
-            // As in the Apple TV app: the whole text, with the title's information, in a sheet.
-            if summary.count > 160 {
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { summaryHeight.shown = $0 }
+                // The whole text at the same width, never drawn: taller than the three lines means they cut it.
+                .background(alignment: .topLeading) {
+                    text
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { summaryHeight.full = $0 }
+                }
+            // As in the Apple TV app: the whole text, with the title's information, in a sheet. Shown when
+            // the lines cut the text off, or for a tagline, which only the sheet shows.
+            if !(detail?.tagline ?? "").isEmpty || summaryHeight.full > summaryHeight.shown + 1 {
                 Button("More") { showingInfo = true }
                     .font(.subheadline.bold())
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
         .sheet(isPresented: $showingInfo) {
-            IOSDetailInfoSheet(item: shown, detail: detail, summary: summary, prefix: prefix)
+            IOSDetailInfoSheet(item: shown, detail: detail, playTarget: playTarget, summary: summary, prefix: prefix)
         }
     }
 

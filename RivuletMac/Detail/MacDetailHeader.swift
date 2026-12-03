@@ -29,6 +29,8 @@ struct MacDetailHeader: View {
     @State private var onScreen = false
     @State private var inView = true
     @State private var showingSummary = false
+    /// The synopsis at two lines and in full, to tell whether the two lines cut it off.
+    @State private var synopsisHeight = (shown: CGFloat.zero, full: CGFloat.zero)
     /// The page's own appearance: read outside the header's dark override, for the info sheet.
     @Environment(\.colorScheme) private var pageColorScheme
     /// What Versions plays (a show's Play episode) and the other copies of it.
@@ -155,13 +157,24 @@ struct MacDetailHeader: View {
         }
     }
 
-    /// Two lines, with MORE opening the whole text (and the tagline) when it runs longer.
+    /// Two lines, with MORE when they cut the text off or there is a tagline, which only the sheet shows.
     private func synopsis(_ summary: MacDetailSummary) -> some View {
         let lead = summary.prefix.map { "\($0) " } ?? ""
+        let text = Text("\(Text(verbatim: lead).bold())\(summary.body)")
+        let hasTagline = !(summary.tagline ?? "").isEmpty
         return HStack(alignment: .lastTextBaseline, spacing: 6) {
-            Text("\(Text(verbatim: lead).bold())\(summary.body)")
+            text
                 .lineLimit(2)
-            if summary.body.count > 120 {
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisHeight.shown = $0 }
+                // The whole text at the same width, never drawn: taller than the two lines means they cut it.
+                // Showing MORE only narrows the text, so this cannot flip back and forth.
+                .background(alignment: .topLeading) {
+                    text
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisHeight.full = $0 }
+                }
+            if hasTagline || synopsisHeight.full > synopsisHeight.shown + 1 {
                 Button("MORE") { showingSummary = true }
                     .buttonStyle(.plain)
                     .font(Self.textFont.weight(.semibold))

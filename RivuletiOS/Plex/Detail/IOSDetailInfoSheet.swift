@@ -8,12 +8,16 @@ import SwiftUI
 struct IOSDetailInfoSheet: View {
     let item: MediaItem
     let detail: MediaItemDetail?
+    /// What Play starts: a show's Play episode, whose file the sheet describes, as the hero's badges do.
+    let playTarget: MediaItem?
     let summary: String
     let prefix: String?
 
     @Environment(\.dismiss) private var dismiss
+    /// The detail of the file the sheet describes: the page's own for a movie, the Play episode's for a show.
+    @State private var subject: MediaItemDetail?
 
-    private var source: MediaSource? { detail?.primarySource }
+    private var source: MediaSource? { (subject ?? detail)?.primarySource }
 
     private var meta: String {
         [item.year.map(String.init), item.runtimeText].compactMap { $0 }.joined(separator: " · ")
@@ -77,6 +81,11 @@ struct IOSDetailInfoSheet: View {
             .navigationTitle(item.showTitle)
             .navigationSubtitle(subtitle)
             .navigationBarTitleDisplayMode(.inline)
+            // A show has no file of its own; one request for its Play episode, made when the sheet opens.
+            .task(id: playTarget?.ref) {
+                guard let detail else { return }
+                subject = await TitleCopies.subject(of: detail, playTarget: playTarget)
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

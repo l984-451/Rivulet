@@ -27,7 +27,9 @@ struct MacHomeHero: View {
     @Environment(\.heroCopies) private var copies
     @Environment(\.scenePhase) private var scenePhase
 
-    private var height: CGFloat { min(max(width * 0.42, 300), 520) }
+    /// From the artwork's own width, which runs under the sidebar too: measured from the page alone,
+    /// a 16:9 still filled the wider page and lost about 40% of its height to the crop.
+    private var height: CGFloat { min(max(pageWidth * 0.45, 320), 640) }
     private var pageWidth: CGFloat { Self.pageWidth(width, bleed: bleed) }
 
     /// One artwork page: the page width plus the side insets it bleeds under, as on iOS.
@@ -51,11 +53,7 @@ struct MacHomeHero: View {
                 // Full bleed under the sidebar, as on iOS: inset by it, the pager's position and
                 // its paging step disagreed and a swipe stuttered from page to page.
                 .ignoresSafeArea(edges: .horizontal)
-                // Fades out at the bottom into the page's ambient wash.
-                .mask {
-                    LinearGradient(stops: [.init(color: .white, location: 0.8), .init(color: .clear, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+                // A hard edge into the page below, as in the Apple TV app: no fade.
                 MacHeroControls(item: current)
                 if items.count > 1 {
                     arrows

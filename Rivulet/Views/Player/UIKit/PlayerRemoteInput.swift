@@ -12,6 +12,32 @@
 //
 
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+final class PlayerTouchTapGestureRecognizer: UITapGestureRecognizer {
+    private var touchBeganAt: TimeInterval?
+    private(set) var wasClick = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        touchBeganAt = touches.first?.timestamp
+        wasClick = false
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let start = touchBeganAt, let end = touches.first?.timestamp, start <= end {
+            wasClick = Self.hasClick(during: start...end,
+                                     clickpadDownAt: RemoteInputHandler.lastClickpadDownAt,
+                                     selectBeganAt: MenuPressInterceptor.lastSelectPressBeganAt)
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
+    static func hasClick(during contact: ClosedRange<TimeInterval>,
+                         clickpadDownAt: TimeInterval, selectBeganAt: TimeInterval) -> Bool {
+        contact.contains(clickpadDownAt) || contact.contains(selectBeganAt)
+    }
+}
 
 /// Where a press that brings the controls up puts focus.
 enum PlayerControlsLanding {
@@ -56,7 +82,7 @@ protocol PlayerRemoteInputHost: AnyObject {
     func showControlsTemporarily()
     func focusControls(on landing: PlayerControlsLanding)
     func hideControls()
-    func toggleClockTimes()
+    func advanceTouchClock() -> Bool
     func toggleFill()
     func cancelScrub()
     /// A shuttle step from the scrubber's own Left/Right hold.
@@ -74,6 +100,8 @@ protocol PlayerRemoteInputHost: AnyObject {
     func openPauseInsightsIfOffered() -> Bool
     /// A focused view other than the content anchor that still wants this press (VOD: the skip pill).
     func claimsContentPress(focusedView: UIView, type: UIPress.PressType) -> Bool
+    var settingsMenuContext: (rail: PlayerRailView, panel: PlayerRailPanelView)? { get }
+    func openSettingsMenu(for button: TransportControlButton, offset: CGFloat)
 
     // MARK: Menu
 
@@ -94,6 +122,7 @@ protocol PlayerRemoteInputHost: AnyObject {
 extension PlayerRemoteInputHost {
     var pauseInsightsUp: Bool { false }
     var skipPillOwnsFocus: Bool { false }
+    func advanceTouchClock() -> Bool { false }
     var swipeOpensSideList: Bool { false }
     func openSideList() {}
     func chapterSnap() {}
@@ -143,6 +172,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
     private var isHandlingPlayPausePress = false
     /// Touch twin for the content state's Up/Down (see `install`).
     private var contentSwipeBinding: DirectionalInputBinding?
+    private var settingsMenuSwipeBinding: DirectionalInputBinding?
+    private var lastSettingsMenuSwitchGesture: Int?
     /// Tap-vs-hold for a content-state Left/Right press, the same detector the
     /// scrubber proxy uses, so both focus regimes behave identically.
     private let contentPressDetector = DirectionalPressDetector()
@@ -205,7 +236,7 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
     // MARK: - Setup
 
     /// Mounts the content anchor (above `sibling`, the video) and every recognizer on `view`.
-    func install(in view: UIView, above sibling: UIView?) {
+    func install(in view: UIView, above sibling: UIView?, catchSwipesOutsideAnchor: Bool = false) {
         self.view = view
 
         // The player opens in the content state; enabled before the first focus
@@ -223,8 +254,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
         // Not while the clickpad is down: a click jolts the touch into a fake swipe.
         // Nor in a ring jog or a swipe-scrub; a swipe that acts here spends the touch.
         contentSwipeBinding = DirectionalInputBinding(
-            gatedSwipesOn: contentAnchor,
-            directions: [.up, .down, .right],
+            gatedSwipesOn: catchSwipesOutsideAnchor ? view : contentAnchor,
+            directions: catchSwipesOutsideAnchor ? [.up, .down] : [.up, .down, .right],
             shouldHandle: { [weak self] direction in
                 guard let self, !RemoteInputHandler.isClickpadDown,
                       !RemoteInputHandler.isRingJogging, !self.swipeScrubEntered else { return false }
@@ -242,6 +273,17 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
             }
         )
 
+        settingsMenuSwipeBinding = DirectionalInputBinding(
+            gatedSwipesOn: view,
+            directions: [.left, .right],
+            shouldHandle: { [weak self] direction in
+                !RemoteInputHandler.isClickpadDown && self?.settingsMenuNeighbor(movingRight: direction == .right) != nil
+            },
+            onSwipe: { [weak self] direction in
+                self?.switchSettingsMenu(movingRight: direction == .right)
+            }
+        )
+
         // Pan gesture for swipe-to-scrub on the Siri Remote touchpad.
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         // Indirect touches only (the touchpad, not the screen).
@@ -254,7 +296,7 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
         panRecognizer = pan
 
         // Bare tap on the touch surface (no click): shows the timeline.
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTouchSurfaceTap))
+        let tap = PlayerTouchTapGestureRecognizer(target: self, action: #selector(handleTouchSurfaceTap(_:)))
         tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
         // tvOS defaults allowedPressTypes to [.select], which would wait for a click.
         tap.allowedPressTypes = []
@@ -262,10 +304,7 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
 
         // Double tap zooms, as AVKit's tap-to-zoom does (#589). The single tap
         // waits it out, which is the same short delay AVKit pays.
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleTouchSurfaceDoubleTap))
-        doubleTap.numberOfTapsRequired = 2
-        doubleTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
-        doubleTap.allowedPressTypes = []
+        let doubleTap = SystemVideoZoomGestureRecognizer(target: self, action: #selector(handleTouchSurfaceDoubleTap))
         view.addGestureRecognizer(doubleTap)
         tap.require(toFail: doubleTap)
     }
@@ -344,6 +383,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
 
     func pressesBegan(_ presses: Set<UIPress>) -> Bool {
         guard let host else { return false }
+        if let horizontal = presses.first(where: { $0.type == .leftArrow || $0.type == .rightArrow }),
+           switchSettingsMenu(movingRight: horizontal.type == .rightArrow) { return true }
         for press in presses {
             if press.type == .menu {
                 isHandlingMenuPress = true
@@ -384,6 +425,23 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
             }
         }
         return false
+    }
+
+    private func settingsMenuNeighbor(movingRight: Bool) -> TransportControlButton? {
+        guard lastSettingsMenuSwitchGesture != MenuPressInterceptor.remoteGestures.count,
+              let host, !host.descriptionUp, !host.isScrubbing, !host.playbackFailed, !host.postVideoUp,
+              let context = host.settingsMenuContext, let view,
+              let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView,
+              let source = context.panel.settingsMenuSource(for: focused) else { return nil }
+        return context.rail.settingsMenuNeighbor(of: source, movingRight: movingRight)
+    }
+
+    @discardableResult
+    private func switchSettingsMenu(movingRight: Bool) -> Bool {
+        guard let button = settingsMenuNeighbor(movingRight: movingRight) else { return false }
+        lastSettingsMenuSwitchGesture = MenuPressInterceptor.remoteGestures.count
+        host?.openSettingsMenu(for: button, offset: movingRight ? -100 : 100)
+        return true
     }
 
     func pressesEnded(_ presses: Set<UIPress>) -> Bool {
@@ -456,7 +514,7 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
 
     /// Whether a directional or Select press that reached the host belongs to the content-state grammar.
     func contentOwnsPress(_ type: UIPress.PressType) -> Bool {
-        guard let host, !host.postVideoUp, !host.playbackFailed else { return false }
+        guard let host, !host.postVideoUp, !host.playbackFailed, !host.descriptionUp else { return false }
         // A presented rail panel owns its own content's presses.
         if host.panelOwnsPresses { return false }
         guard let view, let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem else { return true }
@@ -564,14 +622,13 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Select with nothing else focused toggles playback and brings the controls up
-    /// on the scrubber, as AVKit's click does (#410); a touch-surface tap only shows them.
+    /// Select with nothing else focused toggles playback and lands on the scrubber if the controls are visible.
     private func selectFromContent() {
         guard let host, !host.playbackFailed else { return }
         host.animatePlaybackToggle {
             coordinator.handle(action: .playPause, source: .irPress)
         }
-        host.focusControls(on: .scrubber)
+        if host.controlsVisible { host.focusControls(on: .scrubber) }
     }
 
     // MARK: - Menu
@@ -621,6 +678,10 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
     /// The layer peel for a system dismiss that no press handled. True if it closed something.
     func peelForSystemDismiss() -> Bool {
         guard let host else { return false }
+        if host.descriptionUp {
+            host.closeDescription()
+            return true
+        }
         if host.closeHostLayer(for: .systemDismiss) { return true }
         if host.isScrubbing {
             host.cancelScrub()
@@ -678,14 +739,13 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
             && !host.descriptionUp
     }
 
-    @objc private func handleTouchSurfaceTap() {
+    @objc private func handleTouchSurfaceTap(_ tap: PlayerTouchTapGestureRecognizer) {
         guard let host, touchSurfaceTapAllowed else { return }
+        guard host.controlsVisible || !tap.wasClick else { return }
 
         // With the controls up, a bare tap (not a click) cycles the bar
         // between play time and the clock.
-        if host.controlsVisible, !tapWasClick {
-            host.toggleClockTimes()
-        }
+        if host.controlsVisible, !tapWasClick, host.advanceTouchClock() { return }
         host.showControlsTemporarily()
     }
 

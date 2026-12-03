@@ -110,6 +110,7 @@ enum MenuPressInterceptor {
     /// When the last press of any kind began. A clickpad click also lands as a touch-surface
     /// tap, so tap handlers check this to tell a click from a bare tap.
     private(set) static var lastPressBeganAt: CFTimeInterval = 0
+    private(set) static var lastSelectPressBeganAt: TimeInterval = -.infinity
 
     private struct WeakHandler {
         weak var value: (any MenuBackHandling)?
@@ -183,6 +184,9 @@ enum MenuPressInterceptor {
                 // input probe needs. No-ops unless Input Diagnostics is on.
                 InputProbe.record(presses: pressesEvent.allPresses)
                 if ExtrasStage.hold(pressesEvent.allPresses) { return true }
+                if let select = pressesEvent.allPresses.first(where: { $0.phase == .began && $0.type == .select }) {
+                    lastSelectPressBeganAt = select.timestamp
+                }
                 if pressesEvent.allPresses.contains(where: { $0.phase == .began }) {
                     lastPressBeganAt = CACurrentMediaTime()
                     NotificationCenter.default.post(name: .remoteInputBegan, object: nil)

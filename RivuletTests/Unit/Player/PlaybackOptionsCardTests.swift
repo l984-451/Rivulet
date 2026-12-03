@@ -29,4 +29,17 @@ final class PlaybackOptionsCardTests: XCTestCase {
         XCTAssertEqual(pane.lists[0].bounds.width, PlayerCardRowView.cardSize.width)
         XCTAssertEqual(pane.lists[1].bounds.width, PlayerCardRowView.cardSize.width)
     }
+
+    func testRoomRateRefreshKeepsTheRememberedCard() {
+        let speed = list("Speed", checked: 0)
+        let quality = list("Quality", checked: 1)
+        let pane = PlaybackOptionsPaneView(lists: [speed, quality], current: 1) { _ in
+            self.list("Speed", checked: 2)
+        }
+
+        pane.reload(0, rememberingColumn: false)
+
+        XCTAssertNotIdentical(pane.lists[0], speed)
+        XCTAssertIdentical(pane.preferredFocusEnvironments.first, quality)
+    }
 }

@@ -78,6 +78,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     @Published var showControls = true {
         didSet {
+            if showControls { autoHideBackDeadline = nil }
             // Focus mode cannot outlive visible controls.
             if !showControls { controlsFocusActive = false }
         }
@@ -163,6 +164,88 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         )
     }
 
+    var infoArtworkURLs: [URL] {
+        let urls: [URL?]
+        switch source {
+        case .plex:
+            let paths = metadata.type == "episode"
+                ? [metadata.thumb, metadata.parentThumb, metadata.grandparentThumb]
+                : [metadata.thumb, metadata.art]
+            urls = paths.map { PlexMediaMapper.artworkURL($0, serverURL: serverURL, authToken: authToken) }
+        case .provider(let playback):
+            let item = playback.item
+            let detail = playback.detail.item
+            if item.kind == .episode {
+                urls = [detail.artwork.thumbnail, item.artwork.thumbnail,
+                        detail.artwork.poster, item.artwork.poster,
+                        detail.parentArtwork?.poster, item.parentArtwork?.poster,
+                        detail.grandparentArtwork?.poster, item.grandparentArtwork?.poster]
+            } else {
+                urls = [detail.artwork.poster, item.artwork.poster,
+                        detail.artwork.thumbnail, item.artwork.thumbnail,
+                        detail.artwork.backdrop, item.artwork.backdrop]
+            }
+        }
+        var seen = Set<URL>()
+        return urls.compactMap { $0 }.filter { seen.insert($0).inserted }
+    }
+
+    var infoTitle: String {
+        guard metadata.type == "episode" else { return title }
+        return [metadata.title, metadata.grandparentTitle].lazy
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? String(localized: "Unknown")
+    }
+
+    var infoHasAtmos: Bool {
+        switch source {
+        case .plex:
+            guard let media = metadata.Media?.first, let part = media.Part?.first else { return false }
+            return PlexMediaMapper.mediaSource(media, part, serverURL: serverURL, authToken: authToken)
+                .detailBadges.contains("Atmos")
+        case .provider(let playback):
+            return playback.stream.source.detailBadges.contains("Atmos")
+        }
+    }
+
+    var infoReviewRatings: [MediaRating] {
+        switch source {
+        case .plex: mergedPlexReviewRatings ?? PlexMediaMapper.ratings(metadata)
+        case .provider(let playback): playback.detail.ratings
+        }
+    }
+
+    private var mergedPlexReviewRatings: [MediaRating]?
+
+    var infoGenre: String? {
+        switch source {
+        case .plex:
+            return MediaGenre.firstNonempty(in: metadata.Genre?.compactMap(\.tag) ?? [])
+        case .provider(let playback):
+            return MediaGenre.firstNonempty(in: playback.detail.genres)
+                ?? MediaGenre.firstNonempty(in: playback.detail.item.genres ?? [])
+                ?? MediaGenre.firstNonempty(in: playback.item.genres ?? [])
+        }
+    }
+
+    func resolvedInfoGenre(for generation: Int) async -> String? {
+        guard generation == itemGeneration, !Task.isCancelled else { return nil }
+        if let infoGenre { return infoGenre }
+        guard metadata.type == "episode" else { return nil }
+        let stops = stopCount
+        let seriesGenre: String?
+        switch source {
+        case .plex:
+            seriesGenre = MediaGenre.firstNonempty(in: await plexShowMetadata()?.Genre?.compactMap(\.tag) ?? [])
+        case .provider(let playback):
+            let detail = await providerShowDetail(playback)
+            seriesGenre = MediaGenre.firstNonempty(in: detail?.genres ?? [])
+                ?? MediaGenre.firstNonempty(in: detail?.item.genres ?? [])
+        }
+        guard generation == itemGeneration, stops == stopCount, !Task.isCancelled else { return nil }
+        return infoGenre ?? seriesGenre
+    }
+
     /// Title logo (clearArt) for the pause screen, resolved once per item:
     /// prefer the Plex-provided clearLogo image, falling back to TMDB's
     /// images API via the shared cache (same precedence the home hero and
@@ -196,9 +279,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// The engine decode loop. One decode runs at a time (each one seeks the
     /// file, a range request when it is remote); a scrub that moves meanwhile
-    /// parks its time in `pendingEngineThumbnailTime`, the next decode.
+    /// leaves its most recent request pending for the next decode.
     private var engineThumbnailTask: Task<Void, Never>?
-    private var pendingEngineThumbnailTime: TimeInterval?
+    private var pendingEngineThumbnail: (time: TimeInterval, request: Int)?
+    private var scrubThumbnailRequest = 0
+    private var appliedScrubThumbnailRequest = 0
 
     // MARK: - Skip Marker State
     @Published private(set) var activeMarker: PlexMarker? {
@@ -231,7 +316,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     @Published private(set) var scrubTime: TimeInterval = 0
 
     // MARK: - Post-Video State
-    @Published var postVideoState: PostVideoState = .hidden
+    @Published var postVideoState: PostVideoState = .hidden {
+        didSet {
+            if oldValue != .hidden, postVideoState == .hidden, controlsAllowAutoHide {
+                startControlsHideTimer()
+            }
+        }
+    }
     @Published private(set) var nextEpisode: PlexMetadata?
     /// Set once the next episode has been RESOLVED EARLY for the current episode
     /// (driven by Aether's first non-nil currentAVPlayer). Guards the fetch so
@@ -273,6 +364,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var requestedInsightKeys: Set<String> = []
     /// Cancels the mid-playback trivia re-check on item swaps or player teardown.
     private var insightsRecheckTask: Task<Void, Never>?
+    private var insightsStopCount = 0
+    private var insightsRetryGeneration: Int?
     @Published var countdownSeconds: Int = 0
 
     /// What `countdownSeconds` started at. The one resolved copy of the
@@ -659,7 +752,14 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Bumped when `metadata` swaps to a different item (not on in-place field
     /// fills). UI caching per-item state observes this, since `metadata` is not published.
     @Published private(set) var itemGeneration = 0 {
-        didSet { timeline.begin(); serverEndedPlayback = false; resetLetterbox() }
+        didSet {
+            timeline.begin()
+            serverEndedPlayback = false
+            resetLetterbox()
+            cancelScrubThumbnailRequests()
+            mergedPlexReviewRatings = nil
+            autoHideBackDeadline = nil
+        }
     }
     var title: String { metadata.title ?? String(localized: "Unknown") }
     var subtitle: String? {
@@ -692,7 +792,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var currentItemHasStarted = false
     private var controlsTimer: Timer?
     /// AVKit hides its controls 8s after the last press or focus move.
-    private let controlsHideDelay: TimeInterval = 8
+    static let controlsHideDelay: TimeInterval = 8
+    private var autoHideBackDeadline: CFTimeInterval?
     /// Holds the rail at a seek's target until the picture lands there. Fed by
     /// Aether's `seekEvents`; inert on the hls route, whose AVPlayer seek
     /// completion already means landed.
@@ -836,9 +937,12 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// AVKit's tvOS speed set. A model lives for one item, so it starts at 1x.
     static let playbackSpeeds: [Float] = [0.5, 1, 1.25, 1.5, 2]
-    private(set) var playbackSpeed: Float = 1
+    @Published private(set) var playbackSpeed: Float = 1
+    @Published var roomPlaybackRate: Float?
+    var endTimePlaybackSpeed: Float { roomPlaybackRate ?? playbackSpeed }
 
     func setPlaybackSpeed(_ speed: Float) {
+        guard roomPlaybackRate == nil else { return }
         playbackSpeed = speed
         aetherPlayer?.playbackRate = speed
         guard let player else { return }
@@ -872,7 +976,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// The playlist being played, by position; nil plays one title with series Up Next.
     private(set) var playQueue: PlayQueue<PlaylistEntry>?
-    /// Full Plex metadata for the next item, by ratingKey. Tests stub the server here.
+    /// Full Plex metadata by rating key. Tests stub the server here.
     var plexMetadataFetch: (_ serverURL: String, _ authToken: String, _ ratingKey: String) async throws -> PlexMetadata = {
         try await PlexNetworkManager.shared.getFullMetadata(serverURL: $0, authToken: $1, ratingKey: $2)
     }
@@ -2063,6 +2167,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             cancelPausedPosterTimer()
         } else {
             controlsTimer?.invalidate()
+            controlsTimer = nil
+            autoHideBackDeadline = nil
             if state == .paused || state == .ended || state == .idle {
                 UIApplication.shared.isIdleTimerDisabled = false
             }
@@ -2161,11 +2267,23 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         isAttemptingRivuletHLSFallback = false
 
         // Stop existing player before retrying
-        stopPlayback()
+        stopPlayback(preservingInsights: true)
         resetPreparedStreamContext()
         plexStopDelivery = nil
 
+        let generation = itemGeneration, stops = stopCount
         await startPlayback()
+        func canRestoreInsights() -> Bool {
+            generation == itemGeneration && stops == stopCount && !playbackState.isFailed && !Task.isCancelled
+        }
+        guard insightsRetryGeneration == generation, canRestoreInsights() else { return }
+        insightsRetryGeneration = nil
+        if insightsCast.isEmpty {
+            Task { if canRestoreInsights(), insightsCast.isEmpty { await loadInsightsCast() } }
+        }
+        if insightsTrivia == nil {
+            Task { if canRestoreInsights(), insightsTrivia == nil { await loadInsightsTrivia() } }
+        }
     }
 
     func startPlayback() async {
@@ -2174,7 +2292,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         guard stops == stopCount, !Task.isCancelled else { return }
         // Overlaps the metadata fetch; it reads only artwork paths that fetch never writes.
         let seasonPoster = Task { await fetchSeasonPosterIfNeeded() }
-        // Fetch detailed metadata if markers or chapters are missing
         let hasMarkers = !(metadata.Marker ?? []).isEmpty
         let hasChapters = !(metadata.Chapter ?? []).isEmpty
         let hasStreamDetails = metadata.Media?.first?.Part?.first?.Stream?.isEmpty == false
@@ -2555,7 +2672,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             do {
                 let ap = aetherPlayer ?? AetherPlayer()
                 aetherPlayer = ap
-                ap.playbackRate = playbackSpeed
+                ap.playbackRate = endTimePlaybackSpeed
                 // A load drops the engine's selection; the unseen read is chosen again from its tracks.
                 aetherSubtitleModel.update(cues: [])
                 silentSubtitleTrackId = nil
@@ -3112,7 +3229,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             existing.replaceCurrentItem(with: item)
         } else {
             let newPlayer = AVPlayer(playerItem: item)
-            newPlayer.defaultRate = playbackSpeed
+            newPlayer.defaultRate = endTimePlaybackSpeed
             player = newPlayer
             _playerForCleanup = newPlayer
         }
@@ -4404,7 +4521,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
     }
 
-    func stopPlayback() {
+    func stopPlayback(preservingInsights: Bool = false) {
         if case .plex = source, !isPlayingCinemaExtra {
             sendTimeline(time: currentTime, state: "stopped", force: true)
         }
@@ -4433,13 +4550,26 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         cancelAetherStallWatchdog()
         titleLogoResolveTask?.cancel()
         titleLogoResolveTask = nil
+        if !preservingInsights {
+            insightsStopCount += 1
+            insightsRetryGeneration = nil
+            providerShow?.task.cancel()
+            providerShow = nil
+            plexShow?.task.cancel()
+            plexShow = nil
+            insightsFullMetadataTask?.task.cancel()
+            insightsFullMetadataTask = nil
+            insightsRecheckTask?.cancel()
+            insightsRecheckTask = nil
+        }
         clearReplayWindow(reason: "playback stopped")
         contentFilter.reset()
         muteEdgeWork?.cancel()
         muteEdgeWork = nil
         subtitleImageReader.read([])
         releaseThumbnailCache()
-        cancelEngineThumbnail()
+        scrub.cancel()
+        cancelScrubThumbnailRequests()
 
         // Clear the active playback route and content from the App Hang scope
         // (RIVULET-41) so a later hang off the player isn't tagged with a stale
@@ -4471,7 +4601,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         stopOutgoingTranscode()
 
         controlsTimer?.invalidate()
-        scrub.stopWheel()
+        controlsTimer = nil
+        autoHideBackDeadline = nil
         // The pause screen comes down through its one path (`pausePresentation`
         // back to `.frame`), so the container restores the picture and stops the
         // screen's timers however the player is left.
@@ -4497,13 +4628,14 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// Resume playback (used by remote commands)
     func resume() {
+        let revealsControls = playbackState != .paused || showControls
         pausedDueToAppInactive = false
         hidePausedPoster()
         if plexStopDelivery?.allowsReplay == true {
             reopenPlexTimeline(at: currentTime)
         }
         requestPlay()
-        showControlsTemporarily()
+        if revealsControls { showControlsTemporarily() }
     }
 
     /// Pause playback (used by remote commands)
@@ -4937,15 +5069,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             endReplayWindow(reason: "scrub")
             await seek(to: target)
             scrub.finish()
-            scrubThumbnail = nil
-            cancelEngineThumbnail()
+            cancelScrubThumbnailRequests()
         }
     }
 
     func cancelScrub() {
         scrub.cancel()
-        scrubThumbnail = nil
-        cancelEngineThumbnail()
+        cancelScrubThumbnailRequests()
         startControlsHideTimer()
     }
 
@@ -4962,66 +5092,86 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             hasServerThumbnails: !PlexThumbnailService.shared.isUnavailable(partId: partId))
     }
 
-    private func loadThumbnail(for time: TimeInterval) {
+    @discardableResult
+    func loadThumbnail(for time: TimeInterval) -> Task<Void, Never>? {
+        scrubThumbnailRequest += 1
+        let request = scrubThumbnailRequest
+        let generation = itemGeneration
         if case .provider(let playback) = source {
-            Task {
-                if let still = await providerScrubPreviews.image(at: time, for: playback) {
-                    self.scrubThumbnail = UIImage(cgImage: still)
+            return Task { [weak self, providerScrubPreviews] in
+                let still = await providerScrubPreviews.image(at: time, for: playback)
+                guard let self else { return }
+                if let still {
+                    self.publishScrubThumbnail(still, request: request, generation: generation)
                 } else {
-                    self.loadEngineThumbnail(for: time)
+                    self.loadEngineThumbnail(for: time, request: request, generation: generation)
                 }
             }
-            return
         }
         guard currentScrubThumbnailSource == .server else {
-            loadEngineThumbnail(for: time)
-            return
+            loadEngineThumbnail(for: time, request: request, generation: generation)
+            return engineThumbnailTask
         }
         guard let partId = metadata.Media?.first?.Part?.first?.id else {
             print("⚠️ No part ID available for thumbnails")
-            return
+            return nil
         }
 
-        Task {
+        return Task { [weak self, serverURL, authToken] in
             let thumbnail = await PlexThumbnailService.shared.getThumbnail(
                 partId: partId,
                 time: time,
                 serverURL: serverURL,
                 authToken: authToken
             )
+            guard let self else { return }
             // The BIF index just 404'd: this scrub, and every later one, decodes.
             if thumbnail == nil, self.currentScrubThumbnailSource == .engine {
-                self.loadEngineThumbnail(for: time)
+                self.loadEngineThumbnail(for: time, request: request, generation: generation)
                 return
             }
-            self.scrubThumbnail = thumbnail.map(UIImage.init(cgImage:))
+            if let thumbnail { self.publishScrubThumbnail(thumbnail, request: request, generation: generation) }
         }
     }
 
     /// Latest wins: while a decode runs, only the newest scrub time is kept,
     /// and the frame that comes back shows even if the scrub has moved on,
     /// since it is the nearest still there is.
-    private func loadEngineThumbnail(for time: TimeInterval) {
-        pendingEngineThumbnailTime = time
-        guard engineThumbnailTask == nil, let player = aetherPlayer else { return }
+    private func loadEngineThumbnail(for time: TimeInterval, request: Int, generation: Int) {
+        guard generation == itemGeneration, !isSwappingItem, aetherLoadReturned, let player = aetherPlayer,
+              isScrubbing, request > appliedScrubThumbnailRequest,
+              request > (pendingEngineThumbnail?.request ?? 0) else { return }
+        pendingEngineThumbnail = (time, request)
+        guard engineThumbnailTask == nil else { return }
         engineThumbnailTask = Task { [weak self] in
             while !Task.isCancelled, let self, self.isScrubbing,
-                  let wanted = self.pendingEngineThumbnailTime {
-                self.pendingEngineThumbnailTime = nil
-                let frame = await player.scrubFrame(atSeconds: wanted)
-                if !Task.isCancelled, self.isScrubbing, let frame {
-                    self.scrubThumbnail = UIImage(cgImage: frame)
+                  let wanted = self.pendingEngineThumbnail {
+                self.pendingEngineThumbnail = nil
+                guard generation == self.itemGeneration, !self.isSwappingItem,
+                      self.aetherLoadReturned, self.aetherPlayer === player else { break }
+                guard wanted.request > self.appliedScrubThumbnailRequest else { continue }
+                let frame = await player.scrubFrame(atSeconds: wanted.time)
+                if !Task.isCancelled, self.aetherLoadReturned, self.aetherPlayer === player, let frame {
+                    self.publishScrubThumbnail(frame, request: wanted.request, generation: generation)
                 }
             }
-            // A cancelled loop was already replaced by cancelEngineThumbnail.
+            // A cancelled loop was already replaced by cancelScrubThumbnailRequests.
             if !Task.isCancelled { self?.engineThumbnailTask = nil }
         }
     }
 
-    private func cancelEngineThumbnail() {
+    private func publishScrubThumbnail(_ image: CGImage, request: Int, generation: Int) {
+        guard generation == itemGeneration, isScrubbing, request > appliedScrubThumbnailRequest else { return }
+        appliedScrubThumbnailRequest = request
+        scrubThumbnail = UIImage(cgImage: image)
+    }
+
+    private func cancelScrubThumbnailRequests() {
+        appliedScrubThumbnailRequest = scrubThumbnailRequest
         engineThumbnailTask?.cancel()
         engineThumbnailTask = nil
-        pendingEngineThumbnailTime = nil
+        pendingEngineThumbnail = nil
+        scrubThumbnail = nil
     }
 
     /// Chapter start times in seconds, derived from Plex chapter metadata.
@@ -5215,6 +5365,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             guard let added = media.first?.Part?.first?.Stream?.first(where: {
                 $0.isSubtitle && $0.key != nil && !known.contains($0.id)
             }) else { continue }
+            network.forgetRecentReads()
             metadata.Media = media
             return MediaTrack(from: added)
         }
@@ -5480,24 +5631,57 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         startControlsHideTimer()
     }
 
-    private func startControlsHideTimer() {
-        // Only an open rail panel suspends auto-hide. Do not gate on
-        // `controlsFocusActive`: it is true whenever the rail is up (#277).
-        guard !isRailPanelOpen else { return }
+    func consumeAutoHideBackGrace(now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+        guard let deadline = autoHideBackDeadline else { return false }
+        autoHideBackDeadline = nil
+        return now < deadline && !showControls && playbackState == .playing && !isScrubbing
+            && postVideoState == .hidden && pausePresentation == .frame
+            && !skipPillOwnsFocus && skipCountdownSeconds == 0
+    }
+
+    func autoHideControls(now: CFTimeInterval = CACurrentMediaTime()) {
         controlsTimer?.invalidate()
-        controlsTimer = Timer.scheduledTimer(withTimeInterval: controlsHideDelay, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            let isPlaying = self.playbackState == .playing
-            Task { @MainActor [weak self] in
-                guard let self, isPlaying else { return }
-                // Re-check at FIRE time: a panel can open after the timer was
-                // already armed. The arm-time guard alone leaves that timer running.
-                guard !self.isRailPanelOpen else { return }
-                withAnimation(.easeOut(duration: 0.3)) {
-                    self.showControls = false
-                }
+        controlsTimer = nil
+        autoHideBackDeadline = now + 0.5
+        withAnimation(.easeOut(duration: 0.3)) { showControls = false }
+    }
+
+    private var controlsAllowAutoHide: Bool {
+        showControls && !isScrubbing && postVideoState == .hidden && pausePresentation == .frame
+    }
+
+    enum PaneIdleAction {
+        case keepOpen, postpone, closePane, hideControls
+    }
+
+    func paneIdleAction(isDetails: Bool) -> PaneIdleAction {
+        guard !isDetails, controlsAllowAutoHide else { return .keepOpen }
+        switch playbackState {
+        case .idle, .loading, .ready, .buffering:
+            return .postpone
+        case .playing:
+            return .hideControls
+        case .paused, .ended:
+            return .closePane
+        default:
+            return .keepOpen
+        }
+    }
+
+    private func startControlsHideTimer() {
+        controlsTimer?.invalidate()
+        controlsTimer = nil
+        guard playbackState == .playing, !isRailPanelOpen else { return }
+        let timer = Timer(timeInterval: Self.controlsHideDelay, repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.controlsTimer === timer else { return }
+                self.controlsTimer = nil
+                guard self.playbackState == .playing, !self.isRailPanelOpen, self.controlsAllowAutoHide else { return }
+                self.autoHideControls()
             }
         }
+        controlsTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     // MARK: - Compatibility Notice
@@ -6021,8 +6205,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             return
         }
 
+        let generation = itemGeneration
+        let stops = stopCount
         do {
             let detailedMetadata = try await plexMetadataFetch(serverURL, authToken, ratingKey)
+            guard generation == itemGeneration, stops == stopCount, !Task.isCancelled else { return }
+            mergedPlexReviewRatings = MediaRating.ordered(
+                PlexMediaMapper.ratings(detailedMetadata) + PlexMediaMapper.ratings(metadata))
 
             // Update metadata with markers from detailed fetch
             if let markers = detailedMetadata.Marker, !markers.isEmpty {
@@ -6083,13 +6272,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// The show's IMDB id (e.g. "tt0903747"), resolved from the show-level
     /// metadata's external guids.
     private func showIMDBID() async -> String? {
-        guard let showKey = metadata.grandparentRatingKey else { return nil }
-        guard let show = try? await PlexNetworkManager.shared.getMetadata(
-            serverURL: serverURL,
-            authToken: authToken,
-            ratingKey: showKey,
-            includeGuids: true
-        ) else { return nil }
+        guard let show = await plexShowMetadata() else { return nil }
         return show.Guid?
             .compactMap(\.id)
             .first { $0.hasPrefix("imdb://") }?
@@ -6366,6 +6549,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         upNextEpisodes = episodes
     }
 
+    private func canApplyInsightsLoad(generation: Int, stops: Int) -> Bool {
+        generation == itemGeneration && stops == insightsStopCount && !Task.isCancelled
+    }
+
     /// Load cast for the Insights rail panel. TMDB credits are primary
     /// (headshots + character names) when the item resolves to a TMDB id;
     /// falls back to Plex `Role` data (own metadata, then the show's, for
@@ -6373,9 +6560,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// has cast.
     func loadInsightsCast() async {
         let generation = itemGeneration
+        let stops = insightsStopCount
         let isMovie = metadata.type == "movie"
         let tmdbId = await insightsTmdbID()
-        guard generation == itemGeneration else { return }
+        guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
 
         var people: [MediaPerson] = []
 
@@ -6393,12 +6581,12 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         // Plex Role fallback: item's own roles, then (episodes) the show's roles.
         if people.isEmpty, case .plex = source {
+            guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
             // Hub items carry a truncated Role list (3 on Continue Watching).
             var roles = await insightsFullMetadata()?.Role ?? metadata.Role ?? []
-            if roles.isEmpty, metadata.type == "episode", let showKey = metadata.grandparentRatingKey,
-               let show = try? await PlexNetworkManager.shared.getFullMetadata(
-                   serverURL: serverURL, authToken: authToken, ratingKey: showKey) {
-                roles = show.Role ?? []
+            guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
+            if roles.isEmpty, metadata.type == "episode" {
+                roles = await plexShowMetadata()?.Role ?? []
             }
             people = InsightsCastMapper.mediaPeople(
                 fromPlexRoles: roles, serverURL: serverURL, authToken: authToken,
@@ -6410,23 +6598,25 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if people.isEmpty, case .provider(let playback) = source {
             people = playback.detail.cast
             if people.isEmpty, metadata.type == "episode" {
+                guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
                 people = await providerShowDetail(playback)?.cast ?? []
             }
         }
 
-        guard generation == itemGeneration else { return }
+        guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
         insightsCast = people
     }
 
     /// Load trivia for the Insights panel, with the same tmdb id resolution as
     /// `loadInsightsCast()`. Every failure reads as no trivia.
     func loadInsightsTrivia() async {
+        guard !Task.isCancelled else { return }
         let generation = itemGeneration
+        let stops = insightsStopCount
         let tmdbId = await insightsTmdbID()
-        guard generation == itemGeneration else { return }
+        guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
 
         guard let tmdbId else {
-            guard generation == itemGeneration else { return }
             insightsTrivia = nil
             suppressedTriviaIDs = []
             return
@@ -6452,6 +6642,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         default:
             primary = await InsightsTriviaClient.shared.movieTriviaResult(tmdbId: tmdbId)
         }
+        guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
 
         var trivia: TitleTrivia?
         if case .found(let t) = primary, !t.isTombstone {
@@ -6466,6 +6657,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                !showTrivia.isTombstone {
                 trivia = showTrivia
             }
+            guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
             // Only a genuine 404 warrants asking the pipeline to generate —
             // a tombstone is a definitive "nothing to share" (never
             // re-request it) and a network failure should retry naturally
@@ -6477,7 +6669,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
         let suppressed = await InsightsTriviaClient.shared.suppressedFactIDs()
 
-        guard generation == itemGeneration else { return }
+        guard canApplyInsightsLoad(generation: generation, stops: stops) else { return }
         insightsTrivia = trivia
         suppressedTriviaIDs = suppressed
     }
@@ -6499,16 +6691,18 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var insightsFullMetadataTask: (generation: Int, task: Task<PlexMetadata?, Never>)?
 
     private func insightsFullMetadata() async -> PlexMetadata? {
-        guard case .plex = source, let key = metadata.ratingKey else { return nil }
-        if let cached = insightsFullMetadataTask, cached.generation == itemGeneration {
+        guard !Task.isCancelled, case .plex = source, let key = metadata.ratingKey else { return nil }
+        let generation = itemGeneration
+        if let cached = insightsFullMetadataTask, cached.generation == generation {
             return await cached.task.value
         }
         let (url, token) = (serverURL, authToken)
-        let task = Task {
-            try? await PlexNetworkManager.shared.getFullMetadata(serverURL: url, authToken: token, ratingKey: key)
-        }
-        insightsFullMetadataTask = (itemGeneration, task)
-        return await task.value
+        let fetch = plexMetadataFetch
+        let task = Task { try? await fetch(url, token, key) }
+        insightsFullMetadataTask = (generation, task)
+        let result = await task.value
+        if result == nil, insightsFullMetadataTask?.task == task { insightsFullMetadataTask = nil }
+        return result
     }
 
     /// `.provider` episodes only: the playback, since an episode's own ids are
@@ -6518,24 +6712,46 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         return playback
     }
 
-    /// `.provider` only: the series detail (ids and cast), fetched once per show.
     private var providerShow: (show: MediaItemRef, task: Task<MediaItemDetail?, Never>)?
+    private var plexShow: (key: String, task: Task<PlexMetadata?, Never>)?
+
+    private func plexShowMetadata() async -> PlexMetadata? {
+        guard !Task.isCancelled, case .plex = source, let key = metadata.grandparentRatingKey else { return nil }
+        if let cached = plexShow, cached.key == key { return await cached.task.value }
+        plexShow?.task.cancel()
+        let (url, token) = (serverURL, authToken)
+        let fetch = plexMetadataFetch
+        let task = Task<PlexMetadata?, Never> {
+            guard !Task.isCancelled else { return nil }
+            let result = try? await fetch(url, token, key)
+            return Task.isCancelled ? nil : result
+        }
+        plexShow = (key, task)
+        let result = await task.value
+        if result == nil, plexShow?.task == task { plexShow = nil }
+        return result
+    }
 
     /// A provider episode's series detail; nil when the episode has no show or the fetch fails.
     private func providerShowDetail(_ playback: ProviderPlayback) async -> MediaItemDetail? {
-        guard let show = playback.item.grandparentRef else { return nil }
+        guard let show = playback.detail.item.grandparentRef ?? playback.item.grandparentRef else { return nil }
         if let cached = providerShow, cached.show == show { return await cached.task.value }
+        providerShow?.task.cancel()
         let provider = playback.provider
-        let task = Task { try? await provider.fullDetail(for: show) }
+        let task = Task {
+            let result = try? await provider.fullDetail(for: show)
+            return Task.isCancelled ? nil : result
+        }
         providerShow = (show, task)
-        return await task.value
+        let result = await task.value
+        if result == nil, providerShow?.task == task { providerShow = nil }
+        return result
     }
 
     /// A provider episode's show TMDB id: the series' own, else resolved from
     /// its tvdb or imdb id. nil when the episode has no show.
     func providerShowTmdbID(_ playback: ProviderPlayback) async -> Int? {
-        guard playback.item.grandparentRef != nil else { return nil }
-        let ids = await providerShowDetail(playback)?.externalIDs ?? [:]
+        guard let ids = await providerShowDetail(playback)?.externalIDs else { return nil }
         return await InsightsShowIDResolver.shared.resolve(ShowExternalIDs(
             tmdb: ids["tmdb"].flatMap { Int($0) },
             tvdb: ids["tvdb"].flatMap { Int($0) },
@@ -6553,10 +6769,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if inHand.tmdb != nil || inHand.tvdb != nil || inHand.imdb != nil {
             return inHand
         }
-        guard let showKey = metadata.grandparentRatingKey else { return inHand }
-        guard let showMeta = try? await PlexNetworkManager.shared.getMetadata(
-            serverURL: serverURL, authToken: authToken, ratingKey: showKey, includeGuids: true
-        ) else { return inHand }
+        guard let showMeta = await plexShowMetadata() else { return inHand }
         // The show payload's own guid/Guid array carries the show's external ids.
         var tmdb = showMeta.guid.flatMap(PlexMetadata.extractTmdbId)
         var tvdb = showMeta.guid.flatMap(PlexMetadata.extractTvdbId)
@@ -6614,7 +6827,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 }
                 if case .found(let t) = result {
                     await MainActor.run {
-                        guard self.itemGeneration == generation else { return }
+                        guard !Task.isCancelled, self.itemGeneration == generation else { return }
                         if !t.isTombstone { self.insightsTrivia = t }
                     }
                     return // covered or tombstone: done either way
@@ -7474,6 +7687,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         timeline.close()
         DiagLog.notice(.playback, "Plex server terminated the session")
         stopPlayback()
+        insightsRetryGeneration = itemGeneration
         errorMessage = reason
         updatePlaybackState(.failed(.serverTerminated(reason)))
     }
@@ -7616,6 +7830,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         skipCountdownTimer?.invalidate()
         aetherStallWatchdogTask?.cancel()
         insightsRecheckTask?.cancel()
+        providerShow?.task.cancel()
+        plexShow?.task.cancel()
+        insightsFullMetadataTask?.task.cancel()
         if let observer = appBackgroundObserver {
             NotificationCenter.default.removeObserver(observer)
         }

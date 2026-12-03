@@ -900,7 +900,7 @@ final class PlayerProgressBarView: UIView {
     private func updateClockTick() {
         clockTick?.invalidate()
         clockTick = nil
-        guard showsClockTimes, window != nil else { return }
+        guard showsClockTimes, window != nil, alpha > 0 else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshClockLabels() }
         }

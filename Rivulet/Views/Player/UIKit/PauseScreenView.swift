@@ -56,8 +56,7 @@ final class PauseScreenView: UIView {
     /// Playback progress and speed, read on show and on each minute tick.
     var progress: () -> (position: TimeInterval, duration: TimeInterval, speed: Float) = { (0, 0, 1) }
 
-    /// The picture treatment's fade in, spanning the info lines' staggered entrance;
-    /// the container fades its paused dim out on the same clock.
+    /// The picture treatment's fade in, spanning the info lines' staggered entrance.
     static let fadeDuration: TimeInterval = 1.5
 
     private(set) var isShowing = false

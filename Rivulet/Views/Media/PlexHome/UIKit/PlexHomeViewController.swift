@@ -7152,6 +7152,9 @@ extension PlexHomeViewController: UICollectionViewDelegate {
                         forItemAt indexPath: IndexPath) {
         guard indexPath.section < sectionsSnapshot.count else { return }
         let section = sectionsSnapshot[indexPath.section]
+        // UIKit prepares a row ahead of the scroll and shows it later without asking again, and an
+        // apply in between only reaches visible rows: bind it to the data as it is now.
+        if let row = cell as? ShelfRowCell, isShelfKind(section.kind) { configureShelfRow(row, sectionID: section.id) }
         // A row coming back on screen follows the carousel's current state.
         (cell as? ShelfRowCell)?.previewHiddenItem = previewHiddenItem
         (cell as? ShelfRowCell)?.tilesHiddenForPreview =

@@ -51,4 +51,52 @@ final class ShelfTileIdentityTests: XCTestCase {
         row.collectionView(row.rowCollectionView, didSelectItemAt: IndexPath(item: 0, section: 0))
         XCTAssertEqual(selected, [0])
     }
+
+    /// A reload asked for while two batches overlap waits for both. Build 134 released it when the
+    /// first ended, UIKit dropped it, and the row kept the old tiles over the new data.
+    func test_reloadWaitsForEveryRunningBatch() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let row = ShelfRowCell(frame: CGRect(x: 0, y: 100, width: 1920, height: 400))
+        host.view.addSubview(row)
+
+        var items = ["a", "b", "c", "d", "e", "f", "g"]
+        func bind() {
+            let shown = items
+            row.cellProvider = { cv, ip in
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: PosterCell.reuseID, for: ip)
+                cell.accessibilityIdentifier = shown[safe: ip.item]
+                return cell
+            }
+        }
+        func apply(skeleton: Bool) {
+            bind()
+            row.configure(kind: .continueWatching, realCount: items.count, hasSkeleton: skeleton,
+                          contentToken: items.hashValue, initialOffset: 0, identities: items)
+        }
+        apply(skeleton: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        // One turn: a removal and a skeleton (two batches), then a refresh (a reload).
+        items.remove(at: 2)
+        bind()
+        row.animateRemoval(at: 2, newRealCount: items.count, newSkeleton: false,
+                           contentToken: items.hashValue, identities: items)
+        apply(skeleton: true)
+        items.removeFirst()
+        apply(skeleton: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+
+        row.rowCollectionView.layoutIfNeeded()
+        let tiles = items.indices.compactMap { row.rowCollectionView.cellForItem(at: IndexPath(item: $0, section: 0)) }
+        XCTAssertFalse(tiles.isEmpty)
+        for tile in tiles {
+            let index = row.rowCollectionView.indexPath(for: tile)?.item ?? -1
+            XCTAssertEqual(tile.accessibilityIdentifier, items[safe: index], "tile \(index)")
+        }
+    }
 }

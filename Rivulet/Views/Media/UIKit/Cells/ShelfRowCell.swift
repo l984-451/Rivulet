@@ -102,12 +102,13 @@ final class ShelfRowCell: UICollectionViewCell {
         let shown = rowCollectionView.cellForItem(at: IndexPath(item: index, section: 0))
             .flatMap { vendedIdentity.object(forKey: $0) as String? }
         guard let shown, let live = liveIdentity(index), shown != live else { return true }
-        // No cause is known yet: the row's state at the moment it disagreed is the evidence.
+        // The known cause is fixed (`batchUpdatesInFlight`); this is the evidence for any other.
         if SentryBridge.admit("shelfTileStale", limit: 5) {
             SentryBridge.log(.warn, "Shelf tile disagreed with its row", attributes: [
                 "kind": "\(tileKind)", "index": index, "realCount": realCount,
                 "cells": rowCollectionView.numberOfItems(inSection: 0),
                 "batches": batchUpdatesInFlight, "deferred": deferredApply != nil,
+                "tracked": (superview as? UICollectionView)?.indexPath(for: self) != nil,
             ])
         }
         forceReload = true
@@ -224,9 +225,9 @@ final class ShelfRowCell: UICollectionViewCell {
     /// Set when the tiles are known to be wrong: the next configure reloads whatever its token says.
     private var forceReload = false
 
-    /// True while a `performBatchUpdates` animation runs. `reloadData()` inside that window
-    /// strands the cells the batch inserted (they are never re-vended), which froze the
-    /// pagination skeleton mid-row.
+    /// Batch animations running. UIKit drops a `reloadData()` that lands inside one: the row keeps
+    /// its old tiles while its count and token say the new content is up. A count, because two
+    /// overlap, and the first one ending must not release a reload into the second.
     private var batchUpdatesInFlight = 0
     private var batchUpdateInFlight: Bool { batchUpdatesInFlight > 0 }
     /// A reload that arrived mid-batch, run once the batch completes.
@@ -452,9 +453,13 @@ final class ShelfRowCell: UICollectionViewCell {
             // the new range.
             realCount = newReal
             hasSkeleton = newSkeleton
-            rowCollectionView.reloadData()
-            rowCollectionView.layoutIfNeeded()
-            setOffset(clampedTo: rowCollectionView.contentOffset.x)
+            let reload = { [weak self] in
+                guard let self else { return }
+                self.rowCollectionView.reloadData()
+                self.rowCollectionView.layoutIfNeeded()
+                self.setOffset(clampedTo: self.rowCollectionView.contentOffset.x)
+            }
+            if batchUpdateInFlight { deferredApply = reload } else { reload() }
             return
         }
 

@@ -221,6 +221,7 @@ enum SettingsContent {
         case .about:       return about
         case .appIconPicker:          return appIconPicker
         case .homeHeroPicker:         return homeHeroPicker
+        case .homeGridPicker:         return homeGridPicker
         case .detailRatingPicker:     return detailRatingPicker
         case .autoplayCountdownPicker: return autoplayCountdownPicker
         case .profilePickerPicker:    return profilePickerPicker
@@ -300,6 +301,23 @@ enum SettingsContent {
                 })))
         }
         return rows
+    }
+
+    /// The library Home ends with as a grid (`HomeGridLibrary`), or Off.
+    private static var homeGridPicker: [SettingsRowItem] {
+        let off = SettingsRowItem(id: "hg_off", title: "Off", kind: .option(
+            isSelected: { HomeGridLibrary.selectedKey == nil },
+            select: { HomeGridLibrary.select(nil) }))
+        // A choice whose server is offline stays chosen, and checked, until another is picked.
+        let unavailable = HomeGridLibrary.isUnavailable ? [SettingsRowItem(id: "hg_unavailable", title: "Unavailable", kind: .option(
+            isSelected: { HomeGridLibrary.isUnavailable },
+            select: {}))] : []
+        return [off] + unavailable + HomeGridLibrary.candidates.map { library in
+            SettingsRowItem(id: "hg_\(library.settingsKey)", verbatim: serverLabeled(library.title, providerID: library.providerID),
+                            kind: .option(
+                isSelected: { HomeGridLibrary.selectedKey == library.settingsKey },
+                select: { HomeGridLibrary.select(library) }))
+        }
     }
 
     /// The Home section's value: Off, the one source, or Mixed.
@@ -518,6 +536,13 @@ enum SettingsContent {
             SettingsRowItem(id: "homeRows", title: "Rows", kind: .navigation(.homeRows)),
             SettingsRowItem(id: "homeHero", title: "Hero",
                             kind: .navigationValue(.homeHeroPicker, value: { homeHeroTitle })),
+            SettingsRowItem(id: "homeGrid", title: "Grid",
+                            kind: .navigationValue(.homeGridPicker, value: {
+                                if let library = HomeGridLibrary.selected {
+                                    return serverLabeled(library.title, providerID: library.providerID)
+                                }
+                                return HomeGridLibrary.isUnavailable ? String(localized: "Unavailable") : String(localized: "Off")
+                            })),
             toggle("personalizedRecs", "Personalized Recommendations", key: "enablePersonalizedRecommendations", default: false)
         ]
         rows += [

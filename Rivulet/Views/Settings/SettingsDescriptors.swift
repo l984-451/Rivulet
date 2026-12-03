@@ -49,6 +49,7 @@ enum SettingsDescriptorStore {
         if id.hasPrefix("sm_") { return descriptors["subtitleMode"] }
         if id.hasPrefix("ai_") { return descriptors["appIcon"] }
         if id.hasPrefix("hh_") { return descriptors["homeHero"] }
+        if id.hasPrefix("hg_") { return descriptors["homeGrid"] }
         if id.hasPrefix("dr_") { return descriptors["detailRating"] }
         if id.hasPrefix("alim_") { return descriptors["autoplayLimit"] }
         if id.hasPrefix("plexServer_") { return descriptors["plexServerOption"] }
@@ -170,6 +171,10 @@ enum SettingsDescriptorStore {
         "resetHomeHero": SettingDescriptor(
             icon: "arrow.counterclockwise",
             description: "Put the hero back to Trending only, with no playlists."
+        ),
+        "homeGrid": SettingDescriptor(
+            icon: "square.grid.3x3",
+            description: "Show all of one library at the bottom of Home as a grid, with its own sort. More titles load as you scroll down."
         ),
         "homeHero": SettingDescriptor(
             icon: "sparkles.rectangle.stack",
@@ -739,6 +744,7 @@ enum SettingsDescriptorStore {
         case .cache: return ("internaldrive", .systemGray)
         case .appIconPicker: return ("app.badge", .systemPurple)
         case .homeHeroPicker: return ("sparkles.rectangle.stack", .systemPurple)
+        case .homeGridPicker: return ("square.grid.3x3", .systemPurple)
         case .detailRatingPicker: return ("star.leadinghalf.filled", .systemYellow)
         case .autoplayCountdownPicker: return ("forward.end.alt", .systemPurple)
         case .profilePickerPicker: return ("person.2.circle", .systemBlue)

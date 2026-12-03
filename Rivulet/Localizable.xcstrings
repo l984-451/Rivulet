@@ -10465,6 +10465,9 @@
         }
       }
     },
+    "Grid" : {
+
+    },
     "Grid Layout" : {
       "localizations" : {
         "de" : {
@@ -20024,6 +20027,9 @@
         }
       }
     },
+    "Show all of one library at the bottom of Home as a grid, with its own sort. More titles load as you scroll down." : {
+
+    },
     "Show in Live TV" : {
       "localizations" : {
         "de" : {
@@ -24607,6 +24613,9 @@
           }
         }
       }
+    },
+    "Unavailable" : {
+
     },
     "Undo Favorite" : {
       "localizations" : {

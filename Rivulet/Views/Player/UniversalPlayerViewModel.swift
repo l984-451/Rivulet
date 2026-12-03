@@ -196,9 +196,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// The engine decode loop. One decode runs at a time (each one seeks the
     /// file, a range request when it is remote); a scrub that moves meanwhile
-    /// parks its time in `pendingEngineThumbnailTime`, the next decode.
+    /// leaves its most recent request pending for the next decode.
     private var engineThumbnailTask: Task<Void, Never>?
-    private var pendingEngineThumbnailTime: TimeInterval?
+    private var pendingEngineThumbnail: (time: TimeInterval, request: Int)?
+    private var scrubThumbnailRequest = 0
+    private var appliedScrubThumbnailRequest = 0
 
     // MARK: - Skip Marker State
     @Published private(set) var activeMarker: PlexMarker? {
@@ -659,7 +661,12 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Bumped when `metadata` swaps to a different item (not on in-place field
     /// fills). UI caching per-item state observes this, since `metadata` is not published.
     @Published private(set) var itemGeneration = 0 {
-        didSet { timeline.begin(); serverEndedPlayback = false; resetLetterbox() }
+        didSet {
+            timeline.begin()
+            serverEndedPlayback = false
+            resetLetterbox()
+            cancelScrubThumbnailRequests()
+        }
     }
     var title: String { metadata.title ?? String(localized: "Unknown") }
     var subtitle: String? {
@@ -4442,7 +4449,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         muteEdgeWork = nil
         subtitleImageReader.read([])
         releaseThumbnailCache()
-        cancelEngineThumbnail()
+        scrub.cancel()
+        cancelScrubThumbnailRequests()
 
         // Clear the active playback route and content from the App Hang scope
         // (RIVULET-41) so a later hang off the player isn't tagged with a stale
@@ -4940,15 +4948,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             endReplayWindow(reason: "scrub")
             await seek(to: target)
             scrub.finish()
-            scrubThumbnail = nil
-            cancelEngineThumbnail()
+            cancelScrubThumbnailRequests()
         }
     }
 
     func cancelScrub() {
         scrub.cancel()
-        scrubThumbnail = nil
-        cancelEngineThumbnail()
+        cancelScrubThumbnailRequests()
         startControlsHideTimer()
     }
 
@@ -4965,66 +4971,86 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             hasServerThumbnails: !PlexThumbnailService.shared.isUnavailable(partId: partId))
     }
 
-    private func loadThumbnail(for time: TimeInterval) {
+    @discardableResult
+    func loadThumbnail(for time: TimeInterval) -> Task<Void, Never>? {
+        scrubThumbnailRequest += 1
+        let request = scrubThumbnailRequest
+        let generation = itemGeneration
         if case .provider(let playback) = source {
-            Task {
-                if let still = await providerScrubPreviews.image(at: time, for: playback) {
-                    self.scrubThumbnail = UIImage(cgImage: still)
+            return Task { [weak self, providerScrubPreviews] in
+                let still = await providerScrubPreviews.image(at: time, for: playback)
+                guard let self else { return }
+                if let still {
+                    self.publishScrubThumbnail(still, request: request, generation: generation)
                 } else {
-                    self.loadEngineThumbnail(for: time)
+                    self.loadEngineThumbnail(for: time, request: request, generation: generation)
                 }
             }
-            return
         }
         guard currentScrubThumbnailSource == .server else {
-            loadEngineThumbnail(for: time)
-            return
+            loadEngineThumbnail(for: time, request: request, generation: generation)
+            return engineThumbnailTask
         }
         guard let partId = metadata.Media?.first?.Part?.first?.id else {
             print("⚠️ No part ID available for thumbnails")
-            return
+            return nil
         }
 
-        Task {
+        return Task { [weak self, serverURL, authToken] in
             let thumbnail = await PlexThumbnailService.shared.getThumbnail(
                 partId: partId,
                 time: time,
                 serverURL: serverURL,
                 authToken: authToken
             )
+            guard let self else { return }
             // The BIF index just 404'd: this scrub, and every later one, decodes.
             if thumbnail == nil, self.currentScrubThumbnailSource == .engine {
-                self.loadEngineThumbnail(for: time)
+                self.loadEngineThumbnail(for: time, request: request, generation: generation)
                 return
             }
-            self.scrubThumbnail = thumbnail.map(UIImage.init(cgImage:))
+            if let thumbnail { self.publishScrubThumbnail(thumbnail, request: request, generation: generation) }
         }
     }
 
     /// Latest wins: while a decode runs, only the newest scrub time is kept,
     /// and the frame that comes back shows even if the scrub has moved on,
     /// since it is the nearest still there is.
-    private func loadEngineThumbnail(for time: TimeInterval) {
-        pendingEngineThumbnailTime = time
-        guard engineThumbnailTask == nil, let player = aetherPlayer else { return }
+    private func loadEngineThumbnail(for time: TimeInterval, request: Int, generation: Int) {
+        guard generation == itemGeneration, !isSwappingItem, aetherLoadReturned, let player = aetherPlayer,
+              isScrubbing, request > appliedScrubThumbnailRequest,
+              request > (pendingEngineThumbnail?.request ?? 0) else { return }
+        pendingEngineThumbnail = (time, request)
+        guard engineThumbnailTask == nil else { return }
         engineThumbnailTask = Task { [weak self] in
             while !Task.isCancelled, let self, self.isScrubbing,
-                  let wanted = self.pendingEngineThumbnailTime {
-                self.pendingEngineThumbnailTime = nil
-                let frame = await player.scrubFrame(atSeconds: wanted)
-                if !Task.isCancelled, self.isScrubbing, let frame {
-                    self.scrubThumbnail = UIImage(cgImage: frame)
+                  let wanted = self.pendingEngineThumbnail {
+                self.pendingEngineThumbnail = nil
+                guard generation == self.itemGeneration, !self.isSwappingItem,
+                      self.aetherLoadReturned, self.aetherPlayer === player else { break }
+                guard wanted.request > self.appliedScrubThumbnailRequest else { continue }
+                let frame = await player.scrubFrame(atSeconds: wanted.time)
+                if !Task.isCancelled, self.aetherLoadReturned, self.aetherPlayer === player, let frame {
+                    self.publishScrubThumbnail(frame, request: wanted.request, generation: generation)
                 }
             }
-            // A cancelled loop was already replaced by cancelEngineThumbnail.
+            // A cancelled loop was already replaced by cancelScrubThumbnailRequests.
             if !Task.isCancelled { self?.engineThumbnailTask = nil }
         }
     }
 
-    private func cancelEngineThumbnail() {
+    private func publishScrubThumbnail(_ image: CGImage, request: Int, generation: Int) {
+        guard generation == itemGeneration, isScrubbing, request > appliedScrubThumbnailRequest else { return }
+        appliedScrubThumbnailRequest = request
+        scrubThumbnail = UIImage(cgImage: image)
+    }
+
+    private func cancelScrubThumbnailRequests() {
+        appliedScrubThumbnailRequest = scrubThumbnailRequest
         engineThumbnailTask?.cancel()
         engineThumbnailTask = nil
-        pendingEngineThumbnailTime = nil
+        pendingEngineThumbnail = nil
+        scrubThumbnail = nil
     }
 
     /// Chapter start times in seconds, derived from Plex chapter metadata.

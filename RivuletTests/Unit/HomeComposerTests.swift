@@ -154,6 +154,10 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         recordCall("extras(\(itemRef.itemID),\(sourceID ?? "nil"))")
         return extrasResult
     }
+    var scrubPreviewSource: (any ScrubPreviewSource)?
+    func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)? {
+        scrubPreviewSource
+    }
     /// Awaited after the answer is read, so a test can hold an older answer open.
     var continueWatchingGate: (@Sendable () async -> Void)?
     private var recordedContinueWatchingAsks = 0

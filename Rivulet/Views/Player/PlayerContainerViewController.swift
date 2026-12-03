@@ -190,6 +190,7 @@ class PlayerContainerViewController: UIViewController {
 
             let railView = PlayerRailView()
             let bar = PlayerProgressBarView()
+            bar.animatesScrubPreviewExit = true
             let proxy = ScrubberFocusProxyView()
             let pill = SkipPillButton()
             // Alpha-driven visibility (see applyChromeVisibility): alpha 0 also
@@ -496,6 +497,7 @@ class PlayerContainerViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        progressBar?.stopScrubPreviewExit()
         // Safety net for an exit that never stops the view model (`stopPlayback`
         // otherwise brings the pause screen down through `applyPauseScreen`).
         pauseScreen?.hide()
@@ -572,7 +574,7 @@ class PlayerContainerViewController: UIViewController {
     // MARK: - Chrome Bindings
 
     private func bindChrome(to vm: UniversalPlayerViewModel) {
-        guard let rail, progressBar != nil else { return }
+        guard let rail, let bar = progressBar else { return }
 
         // Static metadata (re-applied on episode advance via itemGeneration).
         applyRailMetadata(vm: vm)
@@ -613,6 +615,15 @@ class PlayerContainerViewController: UIViewController {
                 // scrim stay (design mock state 2). The bar itself keeps
                 // its rest geometry — no inset swap.
                 self.applyChromeVisibility()
+            }
+            .store(in: &cancellables)
+
+        vm.$scrubThumbnail
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak vm, weak bar] image in
+                guard let vm, vm.isScrubbing, vm.scrubThumbnail === image else { return }
+                bar?.setScrubThumbnail(image)
             }
             .store(in: &cancellables)
 
@@ -1275,11 +1286,10 @@ class PlayerContainerViewController: UIViewController {
         case .chapters:
             let chapters = vm.metadata.Chapter ?? []
             guard !chapters.isEmpty else { return nil }
-            let now = vm.currentTime
+            let active = ChapterNavigator.activeIndex(at: vm.currentTime, duration: vm.duration, chapters: chapters)
             let cards = chapters.enumerated().map { index, chapter -> PlayerCardRowView.Card in
                 let start = TimeInterval(chapter.startTimeOffset ?? 0) / 1000
-                let end = chapter.endTimeOffset.map { TimeInterval($0) / 1000 } ?? .infinity
-                let watching = now >= start && now < end
+                let watching = active == index
                 return PlayerCardRowView.Card(
                     imageURL: vm.chapterThumbnailURL(chapter),
                     stillLoader: { [weak vm] in await vm?.chapterStill(at: start) },

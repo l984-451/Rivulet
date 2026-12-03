@@ -6,6 +6,9 @@
 //  RivuletTests
 //
 
+import SwiftUI
+import Testing
+import UIKit
 import XCTest
 @testable import Rivulet
 
@@ -690,5 +693,110 @@ final class ProviderPlaybackSourceTests: XCTestCase {
         XCTAssertEqual(vm.currentScrubThumbnailSource, .engine)
         vm.preloadThumbnails()
         XCTAssertNil(vm.preloadedThumbnailPartId)
+    }
+}
+
+@MainActor
+struct ProviderPlayerDeliveryTests {
+    @Test
+    func stoppingPlaybackClearsActiveShuttleScrubbing() {
+        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
+        let vm = makePlayer(provider)
+        vm.scrubInDirection(forward: true)
+        #expect(vm.isScrubbing)
+        #expect(vm.scrubSpeed == 1)
+
+        vm.stopPlayback()
+
+        #expect(!vm.isScrubbing)
+        #expect(vm.scrubSpeed == 0)
+    }
+
+    @Test
+    func lateFramesCannotReplaceNewerFramesOrSurviveCancellation() async throws {
+        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
+        let older = PlayerResultGate<CGImage?>()
+        let cancelled = PlayerResultGate<CGImage?>()
+        defer {
+            older.resolve(nil)
+            cancelled.resolve(nil)
+        }
+        let oldImage = try #require(still(width: 6))
+        let newImage = try #require(still(width: 10))
+        provider.scrubPreviewSource = ControlledSeekPreview {
+            switch $0 {
+            case 1: await older.wait()
+            case 2: newImage
+            case 3: await cancelled.wait()
+            default: nil
+            }
+        }
+        let vm = makePlayer(provider)
+        vm.startScrubbing()
+        let early = try #require(vm.loadThumbnail(for: 1))
+        try await older.waitUntilRequested()
+        let latest = try #require(vm.loadThumbnail(for: 2))
+        await latest.value
+        #expect(vm.scrubThumbnail?.cgImage?.width == newImage.width)
+        older.resolve(oldImage)
+        await early.value
+        #expect(vm.scrubThumbnail?.cgImage?.width == newImage.width)
+
+        let pending = try #require(vm.loadThumbnail(for: 3))
+        try await cancelled.waitUntilRequested()
+        vm.cancelScrub()
+        vm.startScrubbing()
+        cancelled.resolve(oldImage)
+        await pending.value
+        #expect(vm.scrubThumbnail == nil)
+    }
+
+    private let source = MediaSource(id: "version", container: "mkv", duration: 100, bitrate: nil, fileSize: nil,
+                                     fileName: nil, videoResolution: nil, videoTracks: [], audioTracks: [],
+                                     subtitleTracks: [], streamKind: .directPlay, streamURL: nil)
+
+    private func makePlayer(_ provider: StubMediaProvider, item: MediaItem = JellyfinFixtures.mediaItem("m1"),
+                            detailItem: MediaItem? = nil) -> UniversalPlayerViewModel {
+        let stream = StreamInfo(source: source, playSessionID: nil, trackInfoAvailable: true)
+        let playback = ProviderPlayback(provider: provider, item: item, detail: detail(detailItem ?? item), stream: stream,
+                                        extras: PlaybackExtras())
+        return UniversalPlayerViewModel(providerPlayback: playback, startOffset: nil)
+    }
+
+    private func detail(_ item: MediaItem, genres: [String] = [], cast: [MediaPerson] = []) -> MediaItemDetail {
+        MediaItemDetail(
+            item: item, tagline: nil, genres: genres, studios: [], cast: cast, directors: [], writers: [],
+            chapters: [], mediaSources: [source], trailerURL: nil, contentRating: nil, nextEpisode: nil, collections: [])
+    }
+
+    private func still(width: Int) -> CGImage? {
+        UIGraphicsImageRenderer(size: CGSize(width: width, height: 4)).image { _ in }.cgImage
+    }
+}
+
+private nonisolated struct ControlledSeekPreview: ScrubPreviewSource {
+    let load: @Sendable (TimeInterval) async -> CGImage?
+    func image(at seconds: Double) async -> CGImage? { await load(seconds) }
+}
+
+@MainActor
+private final class PlayerResultGate<Value: Sendable> {
+    private var result: Value?
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    func wait() async -> Value {
+        if let result { return result }
+        return await withCheckedContinuation { continuation = $0 }
+    }
+
+    func waitUntilRequested(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await waitForPlayerCondition(sourceLocation: sourceLocation) { continuation != nil }
+    }
+
+    func resolve(_ value: Value) {
+        guard result == nil else { return }
+        result = .some(value)
+        continuation?.resume(returning: value)
+        continuation = nil
     }
 }

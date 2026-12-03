@@ -763,6 +763,13 @@ final class PlayerProgressBarView: UIView {
     /// from the playhead. The toggle is the touch-surface tap; a scrub shows play time.
     private(set) var showsClockTimes = false
     private var clockTick: Timer?
+    private var playbackSpeed: Float = 1
+
+    func setPlaybackSpeed(_ speed: Float) {
+        guard speed != playbackSpeed else { return }
+        playbackSpeed = speed
+        if showsClockTimes { refreshClockLabels() }
+    }
 
     func setShowsClockTimes(_ on: Bool) {
         guard on != showsClockTimes else { return }
@@ -777,8 +784,9 @@ final class PlayerProgressBarView: UIView {
             return Labels(elapsed: formatTime(displayTime), remaining: "-\(formatTime(remaining))")
         }
         let now = Date()
+        let end = PlaybackEndTime.estimate(from: now, remaining: remaining, speed: playbackSpeed)
         return Labels(elapsed: Self.clockFormatter.string(from: now),
-                      remaining: Self.clockFormatter.string(from: now.addingTimeInterval(remaining)))
+                      remaining: Self.clockFormatter.string(from: end))
     }
 
     /// Paused, no time ticks arrive, so the clock and the end time go stale

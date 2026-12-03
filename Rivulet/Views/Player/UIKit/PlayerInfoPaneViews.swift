@@ -481,14 +481,14 @@ final class PlaybackOptionsPaneView: UIView {
     }
 
     /// Rebuilds a card's list after a pick; focus moves to its checked row when it was in the card.
-    func reload(_ column: Int) {
+    func reload(_ column: Int, rememberingColumn: Bool = true) {
         guard lists.indices.contains(column), let card = stack.arrangedSubviews[column] as? UIVisualEffectView,
               let list = rebuild(column) else { return }
         let old = lists[column]
         let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView
         install(list, in: card)
         lists[column] = list
-        current = column
+        if rememberingColumn { current = column }
         card.contentView.layoutIfNeeded()
         if focused?.isDescendant(of: old) == true {
             pendingFocus = list

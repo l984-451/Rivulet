@@ -312,7 +312,9 @@ class PlayerContainerViewController: UIViewController {
             // anchor: full-screen, so above it the anchor could not take focus.
             let pause = PauseScreenView(frame: view.bounds)
             pause.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            pause.progress = { [weak vm] in (vm?.currentTime ?? 0, vm?.duration ?? 0) }
+            pause.progress = { [weak vm] in
+                (vm?.currentTime ?? 0, vm?.duration ?? 0, vm?.endTimePlaybackSpeed ?? 1)
+            }
             view.insertSubview(pause, belowSubview: contentAnchor)
             pauseScreen = pause
 
@@ -617,6 +619,23 @@ class PlayerContainerViewController: UIViewController {
         vm.$showControls
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.applyChromeVisibility() }
+            .store(in: &cancellables)
+
+        vm.$playbackSpeed
+            .combineLatest(vm.$roomPlaybackRate)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak vm] _ in
+                guard let self, let vm else { return }
+                self.progressBar?.setPlaybackSpeed(vm.endTimePlaybackSpeed)
+                if let pauseScreen = self.pauseScreen, pauseScreen.isShowing { pauseScreen.refreshTime() }
+            }
+            .store(in: &cancellables)
+
+        vm.$roomPlaybackRate
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.playbackOptionsPane?.reload(0, rememberingColumn: false) }
             .store(in: &cancellables)
 
         // Every skip shows AVKit's glyph beside the time, on the full chrome or the bar alone.
@@ -1379,6 +1398,11 @@ class PlayerContainerViewController: UIViewController {
 
     /// Speed: AVKit's set, the current pick checked.
     private func speedMenu(_ vm: UniversalPlayerViewModel) -> CardTrackListView {
+        if let roomRate = vm.roomPlaybackRate {
+            let room = CardTrackListView.Row(title: Self.speedLabel(roomRate), subtitle: String(localized: "Watch Together"),
+                                            trackId: nil, isSelected: true)
+            return CardTrackListView(header: String(localized: "Speed"), rows: [room], onSelect: { _ in })
+        }
         let rows = UniversalPlayerViewModel.playbackSpeeds.enumerated().map { index, speed in
             CardTrackListView.Row(title: Self.speedLabel(speed), subtitle: nil, trackId: index,
                                   isSelected: speed == vm.playbackSpeed)

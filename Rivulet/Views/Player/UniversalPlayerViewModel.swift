@@ -836,9 +836,12 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// AVKit's tvOS speed set. A model lives for one item, so it starts at 1x.
     static let playbackSpeeds: [Float] = [0.5, 1, 1.25, 1.5, 2]
-    private(set) var playbackSpeed: Float = 1
+    @Published private(set) var playbackSpeed: Float = 1
+    @Published var roomPlaybackRate: Float?
+    var endTimePlaybackSpeed: Float { roomPlaybackRate ?? playbackSpeed }
 
     func setPlaybackSpeed(_ speed: Float) {
+        guard roomPlaybackRate == nil else { return }
         playbackSpeed = speed
         aetherPlayer?.playbackRate = speed
         guard let player else { return }
@@ -2555,7 +2558,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             do {
                 let ap = aetherPlayer ?? AetherPlayer()
                 aetherPlayer = ap
-                ap.playbackRate = playbackSpeed
+                ap.playbackRate = endTimePlaybackSpeed
                 // A load drops the engine's selection; the unseen read is chosen again from its tracks.
                 aetherSubtitleModel.update(cues: [])
                 silentSubtitleTrackId = nil
@@ -3112,7 +3115,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             existing.replaceCurrentItem(with: item)
         } else {
             let newPlayer = AVPlayer(playerItem: item)
-            newPlayer.defaultRate = playbackSpeed
+            newPlayer.defaultRate = endTimePlaybackSpeed
             player = newPlayer
             _playerForCleanup = newPlayer
         }

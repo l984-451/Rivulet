@@ -1449,6 +1449,50 @@
         }
       }
     },
+    "Progress on Posters" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortschritt auf Postern"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Πρόοδος στις αφίσες"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Progression sur les affiches"
+          }
+        }
+      }
+    },
+    "Shows how far you've watched at the bottom of posters you've started. Continue Watching always shows it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt unten auf angefangenen Postern, wie weit du geschaut hast. „Weiter ansehen“ zeigt es immer."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εμφανίζει στο κάτω μέρος των αφισών που έχετε ξεκινήσει πόσο έχετε παρακολουθήσει. Η Συνέχεια παρακολούθησης το εμφανίζει πάντα."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Montre en bas des affiches commencées où vous en êtes. Continuer à regarder le montre toujours."
+          }
+        }
+      }
+    },
     "hours of movies" : {
       "localizations" : {
         "de" : {

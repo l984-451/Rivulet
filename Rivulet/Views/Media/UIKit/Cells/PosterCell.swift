@@ -344,6 +344,7 @@ final class PosterCell: UICollectionViewCell {
 
     /// The edition badge's text while it shows (tests).
     var editionBadgeText: String? { editionBadge.isHidden ? nil : editionBadge.text }
+    var showsProgressBar: Bool { !progressInfoBar.isHidden }
 
     /// Music tiles are 1:1 square; everything else keeps the 2:3 poster ratio.
     private func setSquare(_ square: Bool) {

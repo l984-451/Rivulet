@@ -8,6 +8,7 @@ struct IOSHomeSettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
     @State private var confirmingReset = false
     @AppStorage(EasterEggs.key) private var easterEggs = true
+    @AppStorage(PosterProgress.key) private var posterProgress = PosterProgress.defaultValue
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -52,6 +53,12 @@ struct IOSHomeSettingsView: View {
 
             Section {
                 NavigationLink("Rows") { IOSHomeRowsSettingsView() }
+            }
+
+            Section {
+                Toggle("Progress on Posters", isOn: $posterProgress)
+            } footer: {
+                Text("Shows how far you've watched at the bottom of posters you've started. Continue Watching always shows it.")
             }
 
             Section {

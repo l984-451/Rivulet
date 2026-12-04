@@ -57,7 +57,7 @@ struct RivuletMacApp: App {
 
     var body: some Scene {
         Window("Rivulet", id: "main") {
-            MacRootView(splashGone: splashGone)
+            MacSetupGate(splashGone: splashGone) { [splashGate] in splashGate.landingIsUp() }
                 .environmentObject(plex)
                 .environmentObject(plex.browse)
                 .environmentObject(playback)

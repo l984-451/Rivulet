@@ -4,13 +4,13 @@
 import AppKit
 import SwiftUI
 
-/// PIN sign-in, then server choice, then the profile picker when the Plex Home has several users.
-/// Parity source: IOSPlexConnectionSheet in RivuletiOS/Shell/IOSAccountViews.swift.
+/// Sign-in on Plex's own page, then server choice, then the profile picker when the Plex Home
+/// has several users. Parity source: IOSPlexConnectionSheet in RivuletiOS/Shell/IOSAccountViews.swift.
 struct MacPlexSignInSheet: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @StateObject private var webSignIn = MacPlexWebSignIn()
     @State private var choosingProfile = false
     @State private var lastError: String?
     @State private var connectingID: String?
@@ -35,6 +35,17 @@ struct MacPlexSignInSheet: View {
         .task {
             if plex.state == .signedOut { await plex.retrySignIn() }
         }
+        // Plex's page opens as soon as there is a PIN for it, and closes once the PIN is
+        // used, given up on or replaced.
+        .onChange(of: plex.authenticationURL) { _, url in
+            webSignIn.close()
+            if let url { webSignIn.open(url) }
+        }
+        // A swipe down is a Close: no poll left running behind a sheet that is gone.
+        .onDisappear {
+            webSignIn.close()
+            if !plex.isSignedIn { plex.cancelSignIn() }
+        }
         .onChange(of: plex.state) { _, state in
             switch state {
             case .failed(let message):
@@ -51,14 +62,12 @@ struct MacPlexSignInSheet: View {
     }
 
     private var title: String {
-        plex.state == .selectingServer ? String(localized: "Choose a Server") : String(localized: "Sign In to Plex")
+        plex.state == .selectingServer ? String(localized: "Choose a Server") : String(localized: "Sign In")
     }
 
     @ViewBuilder
     private var content: some View {
         switch plex.state {
-        case .waitingForPIN:
-            pinStep
         case .selectingServer:
             List(plex.availableServers) { server in
                 Button {
@@ -77,46 +86,35 @@ struct MacPlexSignInSheet: View {
             failure(message)
         case .signedOut where lastError != nil:
             failure(lastError ?? "")
+        case .signedOut, .requestingPIN, .waitingForPIN:
+            signInStep
         case .connected:
             ContentUnavailableView("Signed In", systemImage: "checkmark.circle.fill")
-        default:
+        case .findingServers:
             ProgressView()
         }
     }
 
-    private var pinStep: some View {
-        VStack(spacing: 20) {
-            Text("Open plex.tv/link and sign in. If it asks for a code, enter this one.")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
-            if let code = plex.pinCode {
-                Text(code)
-                    .font(.system(size: 48, weight: .bold, design: .monospaced))
-                    .tracking(6)
-                    .textSelection(.enabled)
-                    .accessibilityLabel(code.map(String.init).joined(separator: " "))
-
-                HStack(spacing: 12) {
-                    if let url = plex.authenticationURL {
-                        Button { openURL(url) } label: { Label("Open plex.tv/link", systemImage: "safari") }
-                            .buttonStyle(.borderedProminent)
-                    }
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(code, forType: .string)
-                    } label: { Label("Copy Code", systemImage: "doc.on.doc") }
+    /// Behind Plex's page while it is open, and the way back to it after closing it.
+    private var signInStep: some View {
+        ContentUnavailableView {
+            Label("Sign In to Plex", systemImage: "person.crop.circle")
+        } description: {
+            Text("Sign in on Plex’s own page. Rivulet never sees your password.")
+        } actions: {
+            Button {
+                if let url = plex.authenticationURL { webSignIn.open(url) }
+            } label: {
+                if plex.authenticationURL == nil {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("Continue with Plex")
                 }
-                .controlSize(.large)
             }
-
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Waiting for you to sign in").foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(plex.authenticationURL == nil || webSignIn.isOpen)
         }
-        .padding(24)
     }
 
     private func failure(_ message: String) -> some View {

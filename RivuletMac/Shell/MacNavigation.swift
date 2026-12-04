@@ -126,6 +126,10 @@ extension EnvironmentValues {
     @Entry var macSelect: (MacSidebarItem) -> Void = { _ in }
     /// Presents the account sheet.
     @Entry var macOpenAccount: () -> Void = {}
+    /// Presents Plex sign-in. The root presents the sheet, because the landing that asks goes
+    /// away the moment a server connects and would take the sheet, with its profile picker,
+    /// along with it.
+    @Entry var macOpenPlexSignIn: () -> Void = {}
 }
 
 /// The selection the Go menu commands drive, published by the window.

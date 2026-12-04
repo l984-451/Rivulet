@@ -927,6 +927,9 @@
         }
       }
     },
+    "Continue with Plex" : {
+
+    },
     "Copy" : {
       "localizations" : {
         "de" : {
@@ -2213,6 +2216,12 @@
           }
         }
       }
+    },
+    "Sign in on Plex’s own page. Rivulet never sees your password." : {
+
+    },
+    "Sign-in timed out. Please try again." : {
+
     },
     "Sit This One Out" : {
       "localizations" : {

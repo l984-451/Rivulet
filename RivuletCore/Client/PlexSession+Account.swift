@@ -41,9 +41,10 @@ extension PlexSession {
         }
     }
 
-    /// Resumes sign-in where it stopped: server choice when a token exists, otherwise a new PIN.
+    /// Resumes sign-in where it stopped: server choice when a token exists, otherwise a new
+    /// strong PIN for Plex's sign-in page (`authenticationURL`).
     func retrySignIn() async {
-        await PlexAuthManager.shared.retryAfterError()
+        await PlexAuthManager.shared.retryAfterError(strong: true)
     }
 
     /// Every server on the account, for the Account sheet's server picker.

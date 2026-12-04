@@ -20024,6 +20024,50 @@
         }
       }
     },
+    "Show Clock" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uhr anzeigen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εμφάνιση ώρας"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher l'heure"
+          }
+        }
+      }
+    },
+    "Shows the time in the top right corner of Home and of the paused player." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt die Uhrzeit oben rechts auf der Startseite und im pausierten Player."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Δείχνει την ώρα πάνω δεξιά στην Αρχική και στην αναπαραγωγή σε παύση."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche l'heure en haut à droite de l'Accueil et du lecteur en pause."
+          }
+        }
+      }
+    },
     "Show in Live TV" : {
       "localizations" : {
         "de" : {

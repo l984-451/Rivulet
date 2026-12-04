@@ -838,6 +838,8 @@ final class PlexHomeViewController: UIViewController {
         configureBackdrop()
         configureCollectionView()
         configureStateOverlays()
+        // Home only: the time of day in the top right corner, as Plex shows it (Show Clock).
+        if case .home = mode, !isDrillInPage { ClockLabel().pin(in: view) }
         configureDataSource()
         observeDataStore()
         observeWatchlist()

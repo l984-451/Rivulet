@@ -222,8 +222,12 @@ nonisolated struct MediaTrack: Identifiable, Equatable, Sendable {
         return tracks.contains { $0.id != id && $0.language == language && described($0) != own } ? own : nil
     }
 
-    /// Subtitle menu row: the language over "Forced • Signs & Songs • ASS" (#447).
-    var subtitleMenuTitle: String { language ?? name }
+    /// Subtitle menu row: the language over "Forced • Signs & Songs • ASS" (#447). A track without a
+    /// language is "Undefined Language", not the server's whole description of it.
+    var subtitleMenuTitle: String {
+        guard TrackLanguage.isKnown(languageCode ?? language) else { return String(localized: "Undefined Language") }
+        return language ?? name
+    }
     var subtitleMenuSubtitle: String {
         var flags: [String] = []
         if isForced { flags.append(String(localized: "Forced")) }

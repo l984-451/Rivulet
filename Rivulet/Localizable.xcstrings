@@ -24608,6 +24608,28 @@
         }
       }
     },
+    "Undefined Language" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sprache nicht festgelegt"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μη καθορισμένη γλώσσα"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langue non définie"
+          }
+        }
+      }
+    },
     "Undo Favorite" : {
       "localizations" : {
         "de" : {

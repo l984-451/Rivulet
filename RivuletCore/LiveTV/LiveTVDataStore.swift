@@ -153,6 +153,7 @@ class LiveTVDataStore: ObservableObject {
     private let recentsKey = "liveTVRecentChannelIds"
     private let eventSlotsKey = "liveTVEventSlotChannelIds"
     private let viewingsKey = "liveTVViewings"
+    private let eventSlotsFile = URL.cachesDirectory.appending(path: "liveTVEventSlots.json")
     let sourcesKey = "liveTVSourceConfigurations"
 
     // MARK: - Source Configuration (Persistable)
@@ -234,7 +235,7 @@ class LiveTVDataStore: ObservableObject {
         secureSavedM3USources()
         loadFavorites()
         recentChannelIds = userDefaults.stringArray(forKey: recentsKey) ?? []
-        eventSlotIds = Set(userDefaults.stringArray(forKey: eventSlotsKey) ?? [])
+        eventSlotIds = Self.loadEventSlots(from: eventSlotsFile, migrating: userDefaults, key: eventSlotsKey)
         viewings = userDefaults.data(forKey: viewingsKey)
             .flatMap { try? JSONDecoder().decode([LiveViewing].self, from: $0) } ?? []
         loadSavedSources()
@@ -1643,8 +1644,24 @@ class LiveTVDataStore: ObservableObject {
             let seen = await Task.detached(priority: .utility) { Self.eventSlotChannels(in: epg, excluding: known) }.value
             guard let self, !seen.isEmpty else { return }
             eventSlotIds.formUnion(seen)
-            userDefaults.set(Array(eventSlotIds), forKey: eventSlotsKey)
+            Self.saveEventSlots(eventSlotIds, to: eventSlotsFile)
         }
+    }
+
+    /// A file, because a big lineup's ids pass the size at which tvOS kills the app
+    /// for writing UserDefaults. Older builds' list moves over once.
+    nonisolated static func loadEventSlots(from file: URL, migrating defaults: UserDefaults, key: String) -> Set<String> {
+        var ids = (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: file))) ?? []
+        if let old = defaults.stringArray(forKey: key) {
+            ids.formUnion(old)
+            defaults.removeObject(forKey: key)
+            saveEventSlots(ids, to: file)
+        }
+        return ids
+    }
+
+    nonisolated static func saveEventSlots(_ ids: Set<String>, to file: URL) {
+        try? JSONEncoder().encode(ids).write(to: file, options: .atomic)
     }
 
     nonisolated static func eventSlotChannels(in epg: [String: [UnifiedProgram]], excluding known: Set<String>) -> [String] {

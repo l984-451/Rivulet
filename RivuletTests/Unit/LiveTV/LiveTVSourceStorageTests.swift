@@ -120,6 +120,23 @@ final class LiveTVSourceStorageTests: XCTestCase {
         XCTAssertNil(LiveTVDataStore.apiKey(fromAuthorization: nil))
     }
 
+    // MARK: Event slots
+
+    func test_eventSlotsMoveOutOfUserDefaultsIntoAFile() throws {
+        let suite = "LiveTVSourceStorageTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let file = URL.temporaryDirectory.appending(path: "\(suite).json")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: file)
+        }
+        defaults.set(["a", "b"], forKey: "slots")
+
+        XCTAssertEqual(LiveTVDataStore.loadEventSlots(from: file, migrating: defaults, key: "slots"), ["a", "b"])
+        XCTAssertNil(defaults.object(forKey: "slots"))
+        XCTAssertEqual(LiveTVDataStore.loadEventSlots(from: file, migrating: defaults, key: "slots"), ["a", "b"])
+    }
+
     // MARK: Favorites
 
     func test_moveFavorites_reordersShownIds_andLeavesHiddenOnesInPlace() {

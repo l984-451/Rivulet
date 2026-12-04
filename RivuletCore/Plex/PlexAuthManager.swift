@@ -1109,10 +1109,13 @@ class PlexAuthManager: ObservableObject {
 
                     attempts += 1
                 } catch {
-                    if !Task.isCancelled {
-                        state = .error(message: String(localized: "Authentication check failed: \(error.localizedDescription)"))
-                        scheduleErrorDismissal()
+                    if Task.isCancelled { return }
+                    guard Self.pollErrorEndsSignIn(error, strong: strong) else {
+                        attempts += 1
+                        continue
                     }
+                    state = .error(message: String(localized: "Authentication check failed: \(error.localizedDescription)"))
+                    scheduleErrorDismissal()
                     return
                 }
             }
@@ -1260,6 +1263,17 @@ extension PlexAuthManager {
         // The page reads its parameters from the fragment, after a "?".
         components.percentEncodedFragment = "?" + (query.percentEncodedQuery ?? "")
         return components.url!
+    }
+
+    /// Whether a failed PIN check ends the sign-in. A strong PIN is polled while the user is
+    /// on Plex's page, often away in Mail or an authenticator app, where a request can drop or
+    /// time out; ending there would close the page halfway through. So only a PIN Plex no
+    /// longer has (its 400) ends it, and any other failure is a missed check. The short code's
+    /// poll keeps its rule: any failure ends it, and a new code is one press away.
+    nonisolated static func pollErrorEndsSignIn(_ error: Error, strong: Bool) -> Bool {
+        guard strong else { return true }
+        if case PlexAPIError.authenticationFailed = error { return true }
+        return false
     }
 }
 

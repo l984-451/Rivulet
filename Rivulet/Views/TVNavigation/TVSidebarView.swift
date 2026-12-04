@@ -181,7 +181,8 @@ struct TVSidebarView: View {
             profilePanelOpen: showProfileSwitcher,
             profileRowRequest: sidebarProfileRowRequest,
             sections: shellSections,
-            content: { tab in contentViewController(for: tab) })
+            content: { tab in contentViewController(for: tab) },
+            hostedRoot: { tab in hostedRoot(for: tab) })
         .ignoresSafeArea()
         .onChange(of: selectedTab) { _, newTab in
             nestedNavState.isNested = false
@@ -700,7 +701,11 @@ struct TVSidebarView: View {
         default:
             break
         }
-        return RootShellHostingController(rootView: AnyView(tabContent(for: tab)))
+        return RootShellHostingController(rootView: hostedRoot(for: tab))
+    }
+
+    private func hostedRoot(for tab: SidebarTab) -> AnyView {
+        AnyView(tabContent(for: tab))
     }
 
     /// Settings tab content (`SettingsContainerViewController`).

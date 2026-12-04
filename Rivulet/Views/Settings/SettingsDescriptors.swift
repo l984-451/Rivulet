@@ -50,6 +50,7 @@ enum SettingsDescriptorStore {
         if id.hasPrefix("ai_") { return descriptors["appIcon"] }
         if id.hasPrefix("hh_") { return descriptors["homeHero"] }
         if id.hasPrefix("dr_") { return descriptors["detailRating"] }
+        if id.hasPrefix("lds_") { return descriptors["libraryDefaultSort"] }
         if id.hasPrefix("alim_") { return descriptors["autoplayLimit"] }
         if id.hasPrefix("plexServer_") { return descriptors["plexServerOption"] }
         if id.hasPrefix("lib_") { return descriptors["libraryRow"] }
@@ -190,6 +191,10 @@ enum SettingsDescriptorStore {
         "detailRating": SettingDescriptor(
             icon: "star.leadinghalf.filled",
             description: "Choose the one rating shown at the top of a movie or show's details. If a title doesn't have the rating you choose, Rotten Tomatoes is shown instead."
+        ),
+        "libraryDefaultSort": SettingDescriptor(
+            icon: "arrow.up.arrow.down",
+            description: "The order a library opens in until you sort it yourself. A library that can't sort this way keeps Recently Added."
         ),
         "libraryHero": SettingDescriptor(
             icon: "rectangle.stack",
@@ -740,6 +745,7 @@ enum SettingsDescriptorStore {
         case .appIconPicker: return ("app.badge", .systemPurple)
         case .homeHeroPicker: return ("sparkles.rectangle.stack", .systemPurple)
         case .detailRatingPicker: return ("star.leadinghalf.filled", .systemYellow)
+        case .libraryDefaultSortPicker: return ("arrow.up.arrow.down", .systemPurple)
         case .autoplayCountdownPicker: return ("forward.end.alt", .systemPurple)
         case .profilePickerPicker: return ("person.2.circle", .systemBlue)
         case .skipModePicker: return ("forward.end", .systemBlue)

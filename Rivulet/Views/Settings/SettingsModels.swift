@@ -52,7 +52,7 @@ enum SettingsPage: Hashable, CaseIterable {
     case homeRows
     case liveTVSourceDetail, liveTVFavorites
     case addLiveTVSource, addXtream, addDispatcharr, addTvheadend, addThreadfin, addPlaylistURL
-    case appIconPicker, homeHeroPicker, detailRatingPicker, autoplayCountdownPicker, skipIntervalPicker, skipBackIntervalPicker
+    case appIconPicker, homeHeroPicker, detailRatingPicker, libraryDefaultSortPicker, autoplayCountdownPicker, skipIntervalPicker, skipBackIntervalPicker
     case heightSpeakersPicker, dolbyVisionPicker, subtitleModePicker, autoplayLimitPicker, profilePickerPicker
     case skipModePicker, creditsPicker, cinemaTrailersPicker
     case homeQualityPicker, awayQualityPicker
@@ -90,6 +90,7 @@ enum SettingsPage: Hashable, CaseIterable {
         case .appIconPicker: return String(localized: "App Icon")
         case .homeHeroPicker: return String(localized: "Hero")
         case .detailRatingPicker: return String(localized: "Rating")
+        case .libraryDefaultSortPicker: return String(localized: "Default Sort")
         case .autoplayCountdownPicker: return String(localized: "Autoplay Countdown")
         case .profilePickerPicker: return String(localized: "Profile Picker")
         case .skipModePicker: return SettingsContent.skipModeTarget.title

@@ -405,6 +405,8 @@ private struct IOSPlexLibraryBrowseView: View {
     @EnvironmentObject private var browse: BrowseStore
     @Environment(\.plexActions) private var actions
     @AppStorage private var sortRaw: String
+    /// Default Sort (#736), observed so a page open while it changes follows it.
+    @AppStorage(LibraryDefaultSort.key) private var defaultSortRaw = ""
     @State private var filter = LibraryFilter.none
     @State private var filterOptions = LibraryFilterOptions()
     /// Every item's place, filled page by page as the grid scrolls, so the
@@ -421,7 +423,8 @@ private struct IOSPlexLibraryBrowseView: View {
 
     init(library: MediaLibrary) {
         self.library = library
-        _sortRaw = AppStorage(wrappedValue: LibrarySortOption.titleAsc.rawValue, LibrarySortOption.iosKey(library.settingKey))
+        // Empty until sorted by hand: Default Sort (#736) decides.
+        _sortRaw = AppStorage(wrappedValue: "", LibrarySortOption.iosKey(library.settingKey))
         _filter = State(initialValue: .remembered(library.settingKey))
     }
 
@@ -433,8 +436,12 @@ private struct IOSPlexLibraryBrowseView: View {
             isPlex: provider?.kind == .plex)
     }
 
-    private var sort: LibrarySortOption { LibrarySortOption(rawValue: sortRaw) ?? .titleAsc }
-    private var queryKey: String { "\(sortRaw)|\(filter)" }
+    private var sort: LibrarySortOption {
+        LibrarySortOption(rawValue: sortRaw)
+            ?? LibraryDefaultSort.initial(offered: sorts, fallback: .titleAsc, chosen: LibrarySortOption(rawValue: defaultSortRaw))
+    }
+    private var sortSelection: Binding<String> { Binding(get: { sort.rawValue }, set: { sortRaw = $0 }) }
+    private var queryKey: String { "\(sort.rawValue)|\(filter)" }
     private var unwatchedOnly: Bool { filter.unwatchedOnly }
     /// Genre and Decade apply to movie and TV libraries only.
     private var offersGenreAndDecade: Bool { library.kind == .movies || library.kind == .shows }
@@ -481,7 +488,7 @@ private struct IOSPlexLibraryBrowseView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Picker("Sort By", selection: $sortRaw) {
+                    Picker("Sort By", selection: sortSelection) {
                         ForEach(sorts, id: \.self) { Text($0.displayName).tag($0.rawValue) }
                     }
                 } label: {

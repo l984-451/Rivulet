@@ -440,6 +440,11 @@ class LibrarySettingsManager: ObservableObject {
         librarySortOptions[libraryKey] ?? .addedAtDesc
     }
 
+    /// The sort this library was left on, nil when it was never sorted by hand.
+    func savedSortOption(for libraryKey: String) -> LibrarySortOption? {
+        librarySortOptions[libraryKey]
+    }
+
     /// Set the sort option for a specific library
     /// - Parameters:
     ///   - option: The sort option to use

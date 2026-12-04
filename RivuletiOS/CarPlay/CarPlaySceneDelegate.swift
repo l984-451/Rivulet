@@ -204,7 +204,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         guard let browse else { return [] }
         guard let provider = browse.provider(for: library.providerID) else { throw MediaProviderError.unreachable }
         let sort = UserDefaults.standard.string(forKey: LibrarySortOption.iosKey(library.settingKey))
-            .flatMap(LibrarySortOption.init(rawValue:)) ?? .titleAsc
+            .flatMap(LibrarySortOption.init(rawValue:))
+            ?? LibraryDefaultSort.initial(offered: IOSLibrarySorts.menu(offered: provider.sortOptions(for: library.kind),
+                                                                        isPlex: provider.kind == .plex),
+                                          fallback: .titleAsc)
         let limit = min(CPListTemplate.maximumItemCount, Self.libraryPageSize)
         let page = try await provider.items(in: library, sort: sort.seamSort, filter: .remembered(library.settingKey),
                                             page: Page(offset: 0, limit: limit))

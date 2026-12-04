@@ -22,7 +22,7 @@ final class VersionRankingTests: XCTestCase {
         try JSONDecoder().decode([PlexMedia].self, from: Data(json.utf8))
     }
 
-    // Two Sweeney Todd files, listed SD first so ranking has to reorder them.
+    // Two Sweeney Todd files, listed SD first to check that the server's preference survives.
     private let sdFirst = """
     [{"id":22249,"videoResolution":"sd","height":336,"bitrate":695,
       "Part":[{"id":2,"key":"/library/parts/2/b.avi","Stream":[{"id":21,"streamType":1,"codec":"mpeg4","height":336}]}]},
@@ -37,18 +37,29 @@ final class VersionRankingTests: XCTestCase {
         XCTAssertEqual(VersionRanking.tier(label: nil, height: nil), 0)
     }
 
-    func test_ordered_tierBeatsRange_rangeBeatsBitrate() {
+    func test_ordered_preservesServerOrderAcrossResolutionRangeAndBitrate() {
         let ranked = VersionRanking.ordered([
             source("hd-sdr-fat", height: 1080, bitrate: 40_000_000),
             source("hd-dv", height: 1080, range: .dolbyVision(profile: 8), bitrate: 8_000_000),
             source("uhd-sdr", height: 2160, bitrate: 1_000_000),
         ])
-        XCTAssertEqual(ranked.map(\.id), ["uhd-sdr", "hd-dv", "hd-sdr-fat"])
+        XCTAssertEqual(ranked.map(\.id), ["hd-sdr-fat", "hd-dv", "uhd-sdr"])
     }
 
-    func test_ordered_missingBitrateCountsAsZero() {
+    func test_ordered_remuxes_keepServerPreferenceDespiteHigherBitrate() {
+        let sources = [
+            source("preferred-remux", height: 2160, range: .dolbyVision(profile: 7), bitrate: 68_649_608),
+            source("larger-remux", height: 2160, range: .dolbyVision(profile: 7), bitrate: 76_740_000),
+        ]
+        XCTAssertEqual(VersionRanking.ordered(sources).map(\.id), ["preferred-remux", "larger-remux"])
+        XCTAssertEqual(VersionRanking.choose(.best, from: sources)?.id, "preferred-remux")
+        XCTAssertEqual(VersionRanking.choose(.source("larger-remux"), from: sources)?.id, "larger-remux")
+        XCTAssertEqual(VersionRanking.choose(.matchingTier(2160), from: sources)?.id, "preferred-remux")
+    }
+
+    func test_ordered_missingBitrateDoesNotDemoteServerPreference() {
         let ranked = VersionRanking.ordered([source("a", height: 1080), source("b", height: 1080, bitrate: 1)])
-        XCTAssertEqual(ranked.map(\.id), ["b", "a"])
+        XCTAssertEqual(ranked.map(\.id), ["a", "b"])
     }
 
     func test_ordered_tiesKeepServerOrder() {
@@ -62,20 +73,20 @@ final class VersionRankingTests: XCTestCase {
         XCTAssertEqual(ranked.count, 1)
     }
 
-    func test_choose_sourceAndTier_fallBackToBest() {
+    func test_choose_sourceAndTier_fallBackToServerPreference() {
         let sources = [source("hd", height: 1080), source("uhd", height: 2160)]
-        XCTAssertEqual(VersionRanking.choose(.best, from: sources)?.id, "uhd")
+        XCTAssertEqual(VersionRanking.choose(.best, from: sources)?.id, "hd")
         XCTAssertEqual(VersionRanking.choose(.source("hd"), from: sources)?.id, "hd")
-        XCTAssertEqual(VersionRanking.choose(.source("gone"), from: sources)?.id, "uhd")
+        XCTAssertEqual(VersionRanking.choose(.source("gone"), from: sources)?.id, "hd")
         XCTAssertEqual(VersionRanking.choose(.matchingTier(1080), from: sources)?.id, "hd")
-        XCTAssertEqual(VersionRanking.choose(.matchingTier(720), from: sources)?.id, "uhd")
+        XCTAssertEqual(VersionRanking.choose(.matchingTier(720), from: sources)?.id, "hd")
         XCTAssertNil(VersionRanking.choose(.best, from: []))
     }
 
-    func test_select_movesBestToFront_andReportsServerIndex() throws {
+    func test_select_defaultKeepsServerOrder_andReportsServerIndex() throws {
         let selection = VersionRanking.select(.best, in: try plexMedia(sdFirst))
-        XCTAssertEqual(selection.media.map(\.id), [260721, 22249])
-        XCTAssertEqual(selection.serverIndex, 1)
+        XCTAssertEqual(selection.media.map(\.id), [22249, 260721])
+        XCTAssertEqual(selection.serverIndex, 0)
     }
 
     func test_select_source_findsTheSameVersionInAFreshServerOrder() throws {
@@ -103,12 +114,12 @@ final class VersionRankingTests: XCTestCase {
         XCTAssertEqual(selection.serverIndex, 0)
     }
 
-    func test_primarySource_isTheBestVersion() {
+    func test_primarySource_isTheServerPreferredVersion() {
         let item = JellyfinFixtures.mediaItem("m1")
         let detail = MediaItemDetail(
             item: item, tagline: nil, genres: [], studios: [], cast: [], directors: [], writers: [],
             chapters: [], mediaSources: [source("hd", height: 1080), source("uhd", height: 2160)],
             trailerURL: nil, contentRating: nil, nextEpisode: nil, collections: [])
-        XCTAssertEqual(detail.primarySource?.id, "uhd")
+        XCTAssertEqual(detail.primarySource?.id, "hd")
     }
 }

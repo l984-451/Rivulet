@@ -58,9 +58,9 @@ final class VersionPickerTests: XCTestCase {
         XCTAssertNil(VersionPicker.codecName("unknown"))
     }
 
-    func test_versions_bestFirst_andEmptyForOne() {
+    func test_versions_serverOrder_andEmptyForOne() {
         XCTAssertEqual(VersionPicker.versions(in: detail([source("hd"), source("uhd", res: "4k", height: 2160)]))
-            .map(\.id), ["uhd", "hd"])
+            .map(\.id), ["hd", "uhd"])
         XCTAssertTrue(VersionPicker.versions(in: detail([source("only")])).isEmpty)
     }
 
@@ -75,23 +75,23 @@ final class VersionPickerTests: XCTestCase {
         XCTAssertTrue(VersionPicker.options(current: [source("a")], currentServer: "Home", copies: []).isEmpty)
     }
 
-    func test_options_copyOnAnotherServer_ranksBestFirstAndNamesServers() {
+    func test_options_copyOnAnotherServer_keepsCurrentFirstAndNamesServers() {
         let copy = VersionPicker.Copy(item: JellyfinFixtures.mediaItem("m2"), server: "Office",
                                       sources: [source("b", res: "4k", height: 2160)])
         let options = VersionPicker.options(current: [source("a")], currentServer: "Home", copies: [copy])
-        XCTAssertEqual(options.map(\.source.id), ["b", "a"])
-        XCTAssertNotNil(options[0].copy)
-        XCTAssertNil(options[1].copy)
+        XCTAssertEqual(options.map(\.source.id), ["a", "b"])
+        XCTAssertNil(options[0].copy)
+        XCTAssertNotNil(options[1].copy)
         let labels = VersionPicker.labels(for: options)
-        XCTAssertTrue(labels[0].hasPrefix("4K") && labels[0].hasSuffix(" · Office"), labels[0])
-        XCTAssertTrue(labels[1].hasSuffix(" · Home"), labels[1])
+        XCTAssertTrue(labels[1].hasPrefix("4K") && labels[1].hasSuffix(" · Office"), labels[1])
+        XCTAssertTrue(labels[0].hasSuffix(" · Home"), labels[0])
     }
 
     func test_labels_withCopies_areResolutionRangeAndServer() {
         let copy = VersionPicker.Copy(item: JellyfinFixtures.mediaItem("m2"), server: "Office",
                                       sources: [source("b", res: "4k", height: 2160, range: .hdr10)])
         let options = VersionPicker.options(current: [source("a")], currentServer: "Home", copies: [copy])
-        XCTAssertEqual(VersionPicker.labels(for: options), ["4K · HDR · Office", "1080p · Home"])
+        XCTAssertEqual(VersionPicker.labels(for: options), ["1080p · Home", "4K · HDR · Office"])
     }
 
     func test_labels_withCopies_rowsThatReadTheSame_keepTheFullLabel() {
@@ -109,6 +109,14 @@ final class VersionPickerTests: XCTestCase {
         XCTAssertEqual(options.map(\.source.id), ["a", "b"])
     }
 
+    func test_options_preserveEachServersOrderBeforeAppendingCopies() {
+        let copy = VersionPicker.Copy(item: JellyfinFixtures.mediaItem("m2"), server: "Office",
+                                      sources: [source("copy-hd"), source("copy-uhd", res: "4k", height: 2160)])
+        let options = VersionPicker.options(current: [source("preferred-hd"), source("other-uhd", res: "4k", height: 2160)],
+                                            currentServer: "Home", copies: [copy])
+        XCTAssertEqual(options.map(\.source.id), ["preferred-hd", "other-uhd", "copy-hd", "copy-uhd"])
+    }
+
     func test_options_withoutCopies_namesNoServer() {
         let options = VersionPicker.options(current: [source("a"), source("b", res: "4k", height: 2160)],
                                             currentServer: "Home", copies: [])
@@ -120,7 +128,7 @@ final class VersionPickerTests: XCTestCase {
                                       sources: [source("b", res: "4k", height: 2160)], library: "TV 4K")
         let options = VersionPicker.options(current: [source("a")], currentServer: "Home",
                                             currentLibrary: "TV Shows", copies: [copy])
-        XCTAssertEqual(options.map(\.server), ["Home · TV 4K", "Home · TV Shows"])
+        XCTAssertEqual(options.map(\.server), ["Home · TV Shows", "Home · TV 4K"])
     }
 
     func test_pick_routesEachRowToWhatItPlays() {

@@ -6,29 +6,24 @@
 //  Rivulet
 //
 //  Which file of a multi-version item plays. One rule for Plex and every
-//  MediaProvider: resolution tier, then dynamic range, then bitrate.
+//  MediaProvider: keep server order, subject to explicit picks and quality caps.
 //
 
 import Foundation
 
 nonisolated enum VersionChoice: Equatable, Sendable {
-    case best
+    case best                 // the server's first available version
     case source(String)        // Plex Media.id / Jellyfin MediaSource.Id
     case matchingTier(Int)     // a `VersionRanking.tier` value; Up Next keeps it
 }
 
 nonisolated enum VersionRanking {
-    struct Key: Comparable, Sendable {
+    struct Key: Sendable {
         let tier: Int
-        let range: Int
         /// Bits per second; 0 when unknown.
         let bitrate: Int
         /// False for a version the server lists but cannot read; never picked while another plays.
         var present = true
-
-        static func < (a: Key, b: Key) -> Bool {
-            (a.tier, a.range, a.bitrate) < (b.tier, b.range, b.bitrate)
-        }
     }
 
     /// Resolution class: 2160, 1080, 720, 576, 480, or 0 when unknown.
@@ -53,20 +48,10 @@ nonisolated enum VersionRanking {
         }
     }
 
-    /// Range rank matches `PlexMediaMapper.videoTrack`: DV 4, HDR10 2, HLG 1, SDR 0.
+    /// Only resolution and bitrate constrain a quality cap; neither reorders the server's list.
     static func key(_ media: PlexMedia) -> Key {
         let video = (media.Part?.first?.Stream ?? []).first { $0.streamType == 1 }
-        let range: Int = if video?.DOVIPresent == true {
-            4
-        } else if video?.colorTrc == "smpte2084" && video?.colorPrimaries == "bt2020" {
-            2
-        } else if video?.colorTrc == "arib-std-b67" {
-            1
-        } else {
-            0
-        }
         return Key(tier: tier(label: media.videoResolution, height: media.height ?? video?.height),
-                   range: range,
                    bitrate: (media.bitrate ?? 0) * 1000,
                    present: !media.isMissing)
     }
@@ -83,26 +68,21 @@ nonisolated enum VersionRanking {
         return (reordered, index)
     }
 
-    /// Indices best first; equal keys keep their original order.
-    static func rankedIndices(_ keys: [Key]) -> [Int] {
-        keys.indices.sorted { keys[$0] != keys[$1] ? keys[$0] > keys[$1] : $0 < $1 }
-    }
-
     /// Under a cap, `.best` and `.matchingTier` prefer a version that fits without
     /// dropping below the tier the cap's step would give; `.source` ignores the cap.
     static func pick(_ choice: VersionChoice, ids: [String], keys: [Key], capKbps: Int? = nil) -> Int? {
-        let all = rankedIndices(keys)
+        let all = Array(keys.indices)
         let live = all.filter { keys[$0].present }
-        let ranked = live.isEmpty ? all : live
+        let available = live.isEmpty ? all : live
         let pool: [Int]
         switch choice {
         case .best:
-            pool = ranked
+            pool = available
         case .source(let id):
-            return ranked.first { ids[$0] == id } ?? ranked.first
+            return available.first { ids[$0] == id } ?? available.first
         case .matchingTier(let tier):
-            let matching = ranked.filter { keys[$0].tier == tier }
-            pool = matching.isEmpty ? ranked : matching
+            let matching = available.filter { keys[$0].tier == tier }
+            pool = matching.isEmpty ? available : matching
         }
         guard let capKbps else { return pool.first }
         let minTier = QualityDecision.highestStep(atMost: capKbps).tier

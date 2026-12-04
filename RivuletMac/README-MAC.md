@@ -68,4 +68,6 @@ shuffleShow, addToPlaylist, open, setWatched, setWatchlisted, setFavorite, playE
 - New settings keys that should sync must be added to `RivuletCore/Sync/SyncCatalog`. Mac-only keys: `MacSettingsKeys`.
 - Logic that is not view code goes to `RivuletCore/`, not here. No Downloads UI (`BrowseStore.canDownload` is true for Plex; ignore it).
 - `rivulet://` links: `RivuletLink` is in `RivuletCore/Links/` (also compiled into Top Shelf); `MacRootView` resolves them with `RivuletLinkResolver`.
+  Title links (`rivulet://detail?tmdb=603&type=movie`, `imdb=tt…`, `season=`/`episode=`, `server=<provider id>`) open only
+  when one server has the title (`RivuletLinkResolver.outcome`); otherwise `MacRootView` says why in an alert. Mac only so far.
 - Offline progress is dropped on the Mac (`NoOfflineHost`).

@@ -1490,6 +1490,10 @@ actor, director, genre and collection hubs (`PlexHubSearch`). An item with `reas
 or `director` matched a person, not its title, and episodes of a matching show come back
 too, so the title rows filter both.
 
+**Never send `directPlay=1` to `start.m3u8`.** PMS decides on direct play, then refuses the
+transcode session with 400 (measured on 1.43.5). `directPlay=0&directStream=1` copies the
+video, Dolby Vision included, after a `/decision` with the same parameters.
+
 **Hub items are not full metadata.** `/hubs/continueWatching` sends the `Guid`
 array only with `includeGuids=1` (which `continueWatchingURL` sends), and only three `Role` entries. Anything keyed on external
 ids or the full cast reads `getFullMetadata` first, as Insights does

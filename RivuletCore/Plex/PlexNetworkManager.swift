@@ -2017,12 +2017,9 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             URLQueryItem(name: "container", value: "mp4"),
             URLQueryItem(name: "segmentFormat", value: "mp4"),
             URLQueryItem(name: "segmentContainer", value: "mp4"),  // Force CMAF/fMP4 segments (required for DV on tvOS)
-            // directPlay=1 tells server we CAN direct play mp4/mov - without this, server may transcode instead of remux.
-            // forceVideoTranscode flips it to 0 so the server actually transcodes (e.g., MPEG-2 / VC-1 source where
-            // direct-play would hand back the raw file and the local decoder would fail).
-            URLQueryItem(name: "directPlay", value: effectiveForceTranscode ? "0" : "1"),
-            // For MKV+DV, we must force video transcoding (not just remux) to get Apple-compatible codec tags (dvh1/hvc1)
-            // MKV files typically use dvhe/hev1 which the tvOS decoder path does not accept here
+            // Never 1: PMS then decides on direct play and refuses this session with 400 (measured on 1.43.5).
+            // directStream=1 copies the video, Dolby Vision included; forceVideoTranscode turns that off too.
+            URLQueryItem(name: "directPlay", value: "0"),
             URLQueryItem(name: "directStream", value: effectiveForceTranscode ? "0" : "1"),
             // directStreamAudio controls whether Plex passes through compatible audio or transcodes it
             // When allowAudioDirectStream=false (e.g., AirPlay/HomePod with multichannel AAC), force transcode

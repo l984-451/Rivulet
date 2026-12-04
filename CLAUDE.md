@@ -1537,7 +1537,15 @@ Channels without a direct stream URL go through a three-step, server-authoritati
    `PlexLiveTVChannel.universalLiveQueryItems`. `mdeDecisionCode == 1000` → play the
    returned Part key verbatim (raw session HLS, teletext/mp2 intact — load it with
    `forceEngineDemux: true`; AVPlayer can't decode broadcast mp2/teletext). Otherwise →
-   `start.m3u8` with the IDENTICAL param set.
+   `start.m3u8`, which AVPlayer plays. The two legs differ on purpose (#724, measured on
+   PMS 1.43.5):
+   - `subtitles=none` on the direct-play leg. With a subtitle selected (each Plex user's own
+     preference selects one) PMS answers `auto`, `burn` or no value with 400. The raw
+     session keeps its captions either way.
+   - `X-Plex-Incomplete-Segments=1` on the direct-play leg only. It lists half-written
+     segments, and AVPlayer never starts a transcode that has them.
+   - The transcode target lists only codecs AVPlayer plays. PMS copies any listed codec, so
+     `mpeg2video` there hands AVPlayer raw broadcast MPEG-2.
 3. **Keepalive**: PMS releases the grab on a 300s rolling timer. `PlexLiveTimelineKeepalive`
    pings `/:/timeline` every 10s (first ping delayed 3s — an immediate ping spawns a
    duplicate transcode job), `time=0&duration=0&playbackTime={ms}` (avoids the

@@ -18,7 +18,9 @@ final class RoundedPosterTests: XCTestCase {
         return pixel
     }
 
-    func test_render_fillsHostSizeWithOpaqueArtwork() {
+    /// #581, #818: the image carries the Apple TV app's 20 pt corner, because TVPosterView
+    /// ignores a corner set on its image view and clips to the system's (~6 pt on tvOS 26).
+    func test_render_fillsHostSizeWithClearCorners() {
         let tile = MediaRowMetrics.poster
         let shape = RoundedPoster.Shape(tile: tile, scale: 2)
         // A wide source must be cropped to fill, not letterboxed.
@@ -31,8 +33,13 @@ final class RoundedPosterTests: XCTestCase {
         XCTAssertEqual(image.size, tile.hostSize)
 
         let w = image.cgImage!.width, h = image.cgImage!.height
-        XCTAssertEqual(pixel(image, x: 0, y: 0), [255, 0, 0, 255])
-        XCTAssertEqual(pixel(image, x: w - 1, y: h - 1), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(image, x: 0, y: 0)[3], 0, "top-left corner is cut")
+        XCTAssertEqual(pixel(image, x: w - 1, y: h - 1)[3], 0, "bottom-right corner is cut")
+        XCTAssertEqual(pixel(image, x: w / 2, y: 0), [255, 0, 0, 255], "top edge is filled")
+        XCTAssertEqual(pixel(image, x: 0, y: h / 2), [255, 0, 0, 255], "side edge is filled")
+        // 4 pt in from both edges is cut by a ~21 pt corner but not by tvOS 26's ~6 pt one.
+        XCTAssertEqual(pixel(image, x: 4 * 2, y: 4 * 2)[3], 0, "corner is ~20 pt, not the system's")
+        XCTAssertEqual(pixel(image, x: 40 * 2, y: 40 * 2), [255, 0, 0, 255])
     }
 
     func test_render_preservesSourceTransparency() {

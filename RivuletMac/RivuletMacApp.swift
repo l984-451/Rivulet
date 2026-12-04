@@ -41,6 +41,8 @@ struct RivuletMacApp: App {
         // The Live TV store re-keys old URL-named M3U favorites when it starts. That must finish
         // before the first sync pass, or a playlist URL with its login could be uploaded as a channel id.
         _ = LiveTVDataStore.shared
+        // Sources that arrive from iCloud finish the welcome, so a new Mac opens on Home, as tvOS does.
+        CloudSync.onAccountsChanged = { SetupSources.finishIfConnected() }
         CloudSync.shared.start()
         TipJar.start()
         LiveTVDataStore.shared.startBackgroundPreload()

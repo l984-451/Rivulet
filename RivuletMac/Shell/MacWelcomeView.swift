@@ -16,6 +16,7 @@ struct MacSetupGate: View {
     @ObservedObject private var liveTV = LiveTVDataStore.shared
     @AppStorage(SetupSources.completeKey) private var setupComplete = SetupSources.hasAnySource
     @AppStorage("macSelectedRow") private var storedRow = "home"
+    @AppStorage("lastSeenBuild") private var lastSeenBuild = ""
 
     var body: some View {
         ZStack {
@@ -26,8 +27,10 @@ struct MacSetupGate: View {
                     .zIndex(1)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
                     // Store the key, so connecting a source here can't flip the unset default.
+                    // A new install sets up instead; What's New is for updates.
                     .onAppear {
                         setupComplete = false
+                        lastSeenBuild = MacChangelog.currentVersion
                         landingIsUp()
                     }
             }

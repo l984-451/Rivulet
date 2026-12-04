@@ -147,9 +147,7 @@ struct RivuletApp: App {
         // first sync pass, or a playlist URL with its login could be uploaded as a channel id.
         _ = LiveTVDataStore.shared
         // Sources that arrive from iCloud finish the setup landing, so a new Apple TV opens on Home.
-        CloudSync.onAccountsChanged = {
-            if SetupLandingViewController.hasAnySource { UserDefaults.standard.set(true, forKey: "setupComplete") }
-        }
+        CloudSync.onAccountsChanged = { SetupSources.finishIfConnected() }
         CloudSync.shared.start()
         TipJar.start()
     }

@@ -69,8 +69,10 @@ struct IOSRootView: View {
                     .zIndex(1)
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
                     // Store the key, so connecting a source here can't flip the unset default.
+                    // A new install sets up instead; What's New is for updates.
                     .onAppear {
                         setupComplete = false
+                        lastSeenBuild = IOSChangelog.currentVersion
                         splashGate.landingIsUp()
                     }
             }

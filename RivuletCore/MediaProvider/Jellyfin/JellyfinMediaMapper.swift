@@ -181,8 +181,9 @@ enum JellyfinMediaMapper {
     // (sidecar subtitles, then sidecar audio) and the container's own streams
     // after them (FFProbeVideoInfo). The engine joins tracks to this metadata
     // on the container stream index, so an embedded track's `index` is
-    // Jellyfin's Index minus the number of external streams. The track `id`
-    // keeps Jellyfin's Index: playback reports and stream selection speak it.
+    // Jellyfin's Index minus the external streams numbered before it (servers
+    // emulating Jellyfin can number them last, #831). The track `id` keeps
+    // Jellyfin's Index: playback reports and stream selection speak it.
 
     static func videoTrack(_ s: JFMediaStream) -> VideoTrack? {
         guard s.type == "Video", let index = s.index else { return nil }
@@ -227,7 +228,7 @@ enum JellyfinMediaMapper {
 
     /// Sidecar audio files are dropped: they are not in the container, so
     /// the engine never sees them.
-    static func audioTrack(_ s: JFMediaStream, defaultIndex: Int?, externalCount: Int) -> AudioTrack? {
+    static func audioTrack(_ s: JFMediaStream, defaultIndex: Int?, externalsBefore: Int) -> AudioTrack? {
         guard s.type == "Audio", let index = s.index, s.isExternal != true else { return nil }
         // AudioTrack.qualityLabel speaks Plex: DTS is "dca", Atmos is a word in
         // the profile. Translate here so the badge reads the same on both.
@@ -236,7 +237,7 @@ enum JellyfinMediaMapper {
         let profile = [s.profile, atmos].compactMap { $0 }.joined(separator: " ")
         return AudioTrack(
             id: "\(index)",
-            index: index - externalCount,
+            index: index - externalsBefore,
             codec: codec,
             profile: profile.isEmpty ? nil : profile,
             channels: s.channels,
@@ -257,7 +258,7 @@ enum JellyfinMediaMapper {
     /// in the stream URL, and sidecars never join on index (`MediaTrack`).
     /// Jellyfin serves sidecars anonymously, but servers emulating its API want `ApiKey=` (#787).
     static func subtitleTrack(
-        _ s: JFMediaStream, itemID: String, sourceID: String, defaultIndex: Int?, externalCount: Int, baseURL: URL,
+        _ s: JFMediaStream, itemID: String, sourceID: String, defaultIndex: Int?, externalsBefore: Int, baseURL: URL,
         token: String
     ) -> SubtitleTrack? {
         guard s.type == "Subtitle", let index = s.index else { return nil }
@@ -271,7 +272,7 @@ enum JellyfinMediaMapper {
             language: s.language, title: s.title, path: s.path, fallbackNumber: index) : nil
         return SubtitleTrack(
             id: "\(index)",
-            index: external ? index : index - externalCount,
+            index: external ? index : index - externalsBefore,
             codec: s.codec ?? "unknown",
             language: s.language,
             title: label ?? s.title ?? s.displayTitle,
@@ -307,7 +308,10 @@ enum JellyfinMediaMapper {
     ) -> MediaSource {
         let sourceID = src.id ?? itemID
         let streams = src.mediaStreams ?? []
-        let externalCount = streams.filter { $0.isExternal == true }.count
+        let externals = streams.filter { $0.isExternal == true }.compactMap(\.index)
+        func externalsBefore(_ s: JFMediaStream) -> Int {
+            externals.filter { $0 < s.index ?? 0 }.count
+        }
         var query = [
             URLQueryItem(name: "static", value: "true"),
             URLQueryItem(name: "mediaSourceId", value: sourceID)
@@ -330,11 +334,11 @@ enum JellyfinMediaMapper {
             videoResolution: nil,
             videoTracks: streams.compactMap { videoTrack($0) },
             audioTracks: streams.compactMap {
-                audioTrack($0, defaultIndex: src.defaultAudioStreamIndex, externalCount: externalCount)
+                audioTrack($0, defaultIndex: src.defaultAudioStreamIndex, externalsBefore: externalsBefore($0))
             },
             subtitleTracks: streams.compactMap {
                 subtitleTrack($0, itemID: itemID, sourceID: sourceID, defaultIndex: src.defaultSubtitleStreamIndex,
-                              externalCount: externalCount, baseURL: baseURL, token: token)
+                              externalsBefore: externalsBefore($0), baseURL: baseURL, token: token)
             },
             streamKind: transcodeURL == nil ? .directPlay : .hlsTranscode,
             streamURL: transcodeURL ?? components?.url

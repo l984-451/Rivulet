@@ -137,6 +137,37 @@ final class SidebarNowPlayingMarqueeTests: XCTestCase {
                                  "Now Playing sits above the rows, not over them")
         window.isHidden = true
     }
+
+    /// Opening on the last row with Now Playing pinned and more rows than fit shows that row
+    /// whole, so focus can land on it.
+    func test_sidebar_opensOnTheLastRowWithItWhole() throws {
+        let track = SidebarNowPlaying(title: "A Song", artist: "An Artist", isPlaying: true)
+        let sections = ShellSidebarModel.sections(libraries: [], liveTVSources: [], combineLiveTV: false,
+                                                  showDiscover: true, showWatchlist: true, showFavorites: true,
+                                                  profileName: "Rune", nowPlaying: track)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 600))
+        let sidebar = ShellSidebarViewController()
+        sidebar.embedded = true
+        window.rootViewController = sidebar
+        window.isHidden = false
+        sidebar.loadViewIfNeeded()
+        sidebar.setSections(sections)
+        sidebar.view.layoutIfNeeded()
+        sidebar.setExpanded(false, animated: false)
+        sidebar.setExpanded(true, animated: false, aimAt: .settings)
+        sidebar.view.layoutIfNeeded()
+        let rows = try XCTUnwrap(sidebar.view.subviews(of: UICollectionView.self).first { $0.isScrollEnabled })
+        rows.layoutIfNeeded()
+        XCTAssertGreaterThan(rows.contentSize.height, rows.bounds.height, "the rows scroll at this height")
+
+        let section = try XCTUnwrap(sections.firstIndex { $0.items.contains { $0.tab == .settings } })
+        let item = try XCTUnwrap(sections[section].items.firstIndex { $0.tab == .settings })
+        let settings = try XCTUnwrap(rows.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: item, section: section))?.frame)
+        XCTAssertGreaterThanOrEqual(settings.minY, rows.bounds.minY - 0.5, "Settings isn't under Now Playing")
+        XCTAssertLessThanOrEqual(settings.maxY, rows.bounds.maxY + 0.5, "Settings isn't cut at the bottom")
+        assertWholeRowsOnly(rows, "opened on Settings")
+        window.isHidden = true
+    }
 }
 
 /// Both edges of the visible rows are seams: a row or header starts at the top and one ends at the bottom.

@@ -707,6 +707,7 @@ final class ShellSidebarViewController: UIViewController {
     }
 
     private func reloadLists() {
+        restingPlace = nil
         collectionView.reloadData()
         pinnedList.reloadData()
     }
@@ -775,10 +776,13 @@ final class ShellSidebarViewController: UIViewController {
             return
         }
         let pillFocused = Self.hasPill(old) && TileLongPress.focusedCell(in: pinnedList).flatMap { old[$0.section].items[safe: $0.item] }?.tab == .nowPlaying
+        // Music starting moves the avatar into the pinned list; focus goes with it.
+        let avatarFocused = !Self.hasPill(old) && TileLongPress.focusedCell(in: collectionView).flatMap { old[$0.section].items[safe: $0.item] }?.tab == .account
         reloadLists()
         configurePill()
         if Self.hasPill(old) != isPinned, transitionAnimator == nil { layoutListInCard() }
         if pillFocused, !Self.hasPill(new) { focusProfileSlotFallback() }
+        if avatarFocused, Self.hasPill(new) { focus(at: IndexPath(item: 0, section: 0)) }
         if let key = pendingFocusKey ?? heldKey { focusRow(key) }
     }
 
@@ -1076,9 +1080,6 @@ final class ShellSidebarViewController: UIViewController {
         ])
     }
 
-    /// The list keeps its full panel-state size and lets the shrinking card
-    /// CLIP it (with a fade), matching the portal look of the system morph;
-    /// resizing the list itself would squish rows mid-animation.
     private func makeList() -> SidebarCollectionView {
         let list = SidebarCollectionView(frame: .zero, collectionViewLayout: makeLayout())
         list.backgroundColor = .clear
@@ -1102,6 +1103,9 @@ final class ShellSidebarViewController: UIViewController {
         return list
     }
 
+    /// The list keeps its full panel-state size and lets the shrinking card
+    /// CLIP it (with a fade), matching the portal look of the system morph;
+    /// resizing the list itself would squish rows mid-animation.
     private func layoutListInCard() {
         // Keep the fading profile centred on the pill icon throughout the card morph.
         let offset = state == .expanded ? CGPoint.zero : profileToPillOffset
@@ -1113,11 +1117,19 @@ final class ShellSidebarViewController: UIViewController {
         let top = isPinned ? Metrics.nowPlayingBandHeight : 0
         pinnedList.isHidden = !isPinned
         pinnedList.frame = CGRect(x: 0, y: 0, width: width, height: top)
+        if rowsRoom != height - top { restingPlace = nil }
         rowsRoom = height - top
-        collectionView.frame = CGRect(x: 0, y: top, width: width, height: rowsRoom)
         // Rows slide under Now Playing through the system's soft edge, as the TV app's lists do.
         collectionView.topEdgeEffect.style = .soft
         collectionView.topEdgeEffect.isHidden = !isPinned
+        // A scroll on its way keeps its target: the list is sized for it, not for where it is
+        // now, and never grows to the full room first, which would let UIKit pull the offset back.
+        if isPinned, let place = restingPlace, rowStarts.contains(where: { abs($0 - place) < 0.5 }),
+           place <= lastRest + 0.5 {
+            collectionView.frame = CGRect(x: 0, y: top, width: width, height: rowsHeight(at: place))
+            return
+        }
+        collectionView.frame = CGRect(x: 0, y: top, width: width, height: rowsRoom)
         if isPinned { rest(at: collectionView.contentOffset.y, goingDown: false, animated: false) }
     }
 
@@ -1134,6 +1146,10 @@ final class ShellSidebarViewController: UIViewController {
 
     /// The room under Now Playing for the rows, the list's height when nothing is pinned.
     private var rowsRoom: CGFloat = 0
+
+    /// Where the list rests or is scrolling to, chosen once per scroll. A layout pass re-fits
+    /// to it; it's chosen again when the rows or the room change.
+    private var restingPlace: CGFloat?
 
     /// Where rows and headers start in the scrolling list.
     private var rowStarts: [CGFloat] {
@@ -1170,17 +1186,33 @@ final class ShellSidebarViewController: UIViewController {
         return min(max(snapped, 0), lastRest)
     }
 
-    /// Centres a row as the list opens or follows a move, then lets it rest whole.
+    /// Brings a row into view as the list opens or follows a move: centred, or while pinned at
+    /// the row start nearest to centred from which that row shows whole.
     private func scrollRows(toShow indexPath: IndexPath) {
-        if isPinned { collectionView.frame.size.height = rowsRoom }
-        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
-        if isPinned { rest(at: collectionView.contentOffset.y, goingDown: false, animated: false) }
+        guard isPinned else {
+            collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+            collectionView.layoutIfNeeded()
+            return
+        }
+        guard let row = collectionView.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame else { return }
+        place(at: restShowing(row))
         collectionView.layoutIfNeeded()
+    }
+
+    /// The row start nearest to centring `row` from which `row` shows whole.
+    private func restShowing(_ row: CGRect) -> CGFloat {
+        let centred = row.midY - rowsRoom / 2
+        let fits = rowStarts.filter { $0 <= lastRest + 0.5 && $0 <= row.minY + 0.5 && row.maxY <= $0 + rowsHeight(at: $0) + 0.5 }
+        return fits.min { abs($0 - centred) < abs($1 - centred) } ?? restingOffset(for: row.minY, goingDown: false)
     }
 
     /// Fits the list to the whole rows below `offset` and puts it there.
     private func rest(at target: CGFloat, goingDown: Bool, animated: Bool) {
-        let offset = restingOffset(for: target, goingDown: goingDown)
+        place(at: restingOffset(for: target, goingDown: goingDown), animated: animated)
+    }
+
+    private func place(at offset: CGFloat, animated: Bool = false) {
+        restingPlace = offset
         fitHeight(to: offset, animated: animated)
         if abs(collectionView.contentOffset.y - offset) > 0.5 { collectionView.contentOffset.y = offset }
     }
@@ -1349,6 +1381,7 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
         guard scrollView === collectionView, isPinned else { return }
         let target = targetContentOffset.pointee.y
         let offset = restingOffset(for: target, goingDown: target > scrollView.contentOffset.y)
+        restingPlace = offset
         fitHeight(to: offset, animated: true)
         targetContentOffset.pointee.y = offset
     }

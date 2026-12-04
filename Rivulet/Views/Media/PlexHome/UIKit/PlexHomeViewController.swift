@@ -161,6 +161,8 @@ struct HomeSectionData {
     var people: [MediaPerson] = []
     /// The Favorite Channels row.
     var liveCards: [LiveCardItem] = []
+    /// Non-Plex rows: what `MediaProvider.hubPage` needs to page the row. Nil when it cannot.
+    var pagingKey: String? = nil
 
     /// True when this section holds music (artist/album/track). Sections are
     /// content-uniform (a whole row / library is music or not), so the first
@@ -169,8 +171,8 @@ struct HomeSectionData {
     /// Search's Episodes & Seasons row, drawn as episode stills with captions.
     var isEpisodeRow: Bool { kind == .searchGrid && (items.first?.kind == .episode || items.first?.kind == .season) }
 
-    static func hub(id: HomeSectionID, title: String, items: [MediaItem], isContinueWatching: Bool, hubKey: String?, hubIdentifier: String?, totalSize: Int? = nil) -> HomeSectionData {
-        HomeSectionData(
+    static func hub(id: HomeSectionID, title: String, items: [MediaItem], isContinueWatching: Bool, hubKey: String?, hubIdentifier: String?, totalSize: Int? = nil, pagingKey: String? = nil) -> HomeSectionData {
+        var section = HomeSectionData(
             id: id,
             kind: isContinueWatching ? .continueWatching : .recentlyAdded,
             title: title,
@@ -182,6 +184,8 @@ struct HomeSectionData {
             hubKey: hubKey,
             hubIdentifier: hubIdentifier
         )
+        section.pagingKey = pagingKey
+        return section
     }
 
     static func hero(items: [PlexMetadata]) -> HomeSectionData {
@@ -4384,7 +4388,11 @@ final class PlexHomeViewController: UIViewController {
         }
         guard itemIndex >= section.items.count - 5 else { return }
         Task { @MainActor in
-            await self.loadMoreIfNeeded(sectionID: section.id, hubKey: section.hubKey, hubIdentifier: section.hubIdentifier)
+            if let pagingKey = section.pagingKey {
+                await self.loadMoreFromProvider(sectionID: section.id, pagingKey: pagingKey)
+            } else {
+                await self.loadMoreIfNeeded(sectionID: section.id, hubKey: section.hubKey, hubIdentifier: section.hubIdentifier)
+            }
         }
     }
 
@@ -4966,7 +4974,8 @@ final class PlexHomeViewController: UIViewController {
                 isContinueWatching: hub.isContinueWatching,
                 hubKey: hub.hubKey,
                 hubIdentifier: hub.hubIdentifier,
-                totalSize: merged.totalSize ?? hub.totalSize
+                totalSize: merged.totalSize ?? hub.totalSize,
+                pagingKey: hub.pagingKey
             )
             section.sourceBadge = labelsServers
                 ? Self.serverName(providerID: hub.items.first?.ref.providerID, kind: kind) : nil
@@ -5214,7 +5223,8 @@ final class PlexHomeViewController: UIViewController {
                 isContinueWatching: hub.isContinueWatching,
                 hubKey: hub.hubKey,
                 hubIdentifier: hub.hubIdentifier,
-                totalSize: merged.totalSize ?? hub.totalSize
+                totalSize: merged.totalSize ?? hub.totalSize,
+                pagingKey: hub.pagingKey
             ))
         }
 
@@ -7906,6 +7916,40 @@ extension PlexHomeViewController: UICollectionViewDelegate {
             paginationStates[sectionID] = freshState
             applySnapshot(animated: false)
         }
+    }
+
+    /// The same for a Jellyfin or Emby row: its next page through the provider, one request at a
+    /// time per row, the rest as `HomeRowPaging` says. A failure keeps the row as it is.
+    @MainActor
+    private func loadMoreFromProvider(sectionID: HomeSectionID, pagingKey: String) async {
+        guard var state = paginationStates[sectionID], !state.isLoadingMore, !state.hasReachedEnd,
+              let provider = MediaProviderRegistry.shared.provider(for: String(sectionID.raw.prefix { $0 != "|" }))
+        else { return }
+        state.isLoadingMore = true
+        paginationStates[sectionID] = state
+        applySnapshot(animated: false)  // show skeleton
+
+        let requested = HomeRowPaging.nextPage(loaded: state.loadedItems.count)
+        let row = MediaHub(id: sectionID.raw, providerID: provider.id, title: "", style: .shelf,
+                           items: [], pagingKey: pagingKey)
+        var result: PagedResult<MediaItem>?
+        do {
+            result = try await provider.hubPage(row, page: requested)
+        } catch {
+            DiagLog.error(.servers, "row paging failed: \(DiagLog.describe(error))")
+        }
+        // A refresh may have changed the state while the request ran.
+        var fresh = paginationStates[sectionID] ?? state
+        fresh.isLoadingMore = false
+        if let result {
+            let appended = HomeRowPaging.append(loaded: fresh.loadedItems, page: result, requested: requested)
+            fresh.loadedItems.append(contentsOf: appended.items)
+            fresh.paginatedKeys.formUnion(appended.items.map { $0.ref.itemID })
+            fresh.totalSize = result.total
+            if appended.reachedEnd { fresh.hasReachedEnd = true }
+        }
+        paginationStates[sectionID] = fresh
+        applySnapshot(animated: false)
     }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,

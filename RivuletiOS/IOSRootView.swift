@@ -26,6 +26,8 @@ struct IOSRootView: View {
     /// The iPad sidebar's own tab customization: a library dragged into the top bar stays there.
     @AppStorage("iosTabCustomization") private var tabCustomization = TabViewCustomization()
     @ObservedObject private var liveTV = LiveTVDataStore.shared
+    /// The first-run welcome stands in for the tabs until Start Watching; signing out of everything clears it.
+    @AppStorage(SetupSources.completeKey) private var setupComplete = SetupSources.hasAnySource
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @State private var backgroundedAt: Date?
     /// The Library tab's selection, column and detail path, so "Go to Downloads" can open it from any tab.
@@ -59,7 +61,38 @@ struct IOSRootView: View {
     }
 
     var body: some View {
-        libraryObservers(launchChrome)
+        ZStack {
+            if setupComplete {
+                libraryObservers(launchChrome)
+            } else {
+                IOSWelcomeView(onDone: startWatching)
+                    .zIndex(1)
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                    // Store the key, so connecting a source here can't flip the unset default.
+                    // A new install sets up instead; What's New is for updates.
+                    .onAppear {
+                        setupComplete = false
+                        lastSeenBuild = IOSChangelog.currentVersion
+                        splashGate.landingIsUp()
+                    }
+            }
+        }
+        .onChange(of: SetupSources.hasAnySource) { _, has in
+            if !has { setupComplete = false }
+        }
+        // Over the welcome, the tab bar, sidebar and bars too, until its exit has played.
+        .overlay {
+            if !splashGone {
+                IOSLaunchSplash(finished: splashGate.isFinished) { splashGone = true }
+                    .ignoresSafeArea()
+            }
+        }
+    }
+
+    private func startWatching() {
+        // Live TV alone: open on it, not on a Home with nothing to show.
+        if SetupSources.opensToLiveTV { selectedTab = "live-tv" }
+        withAnimation(.easeInOut(duration: 0.5)) { setupComplete = true }
     }
 
     private var launchChrome: some View {
@@ -133,13 +166,6 @@ struct IOSRootView: View {
         .onChange(of: profiles.needsProfileSelection, initial: true) { _, needed in
             if needed { playback.close() }
             choosingProfile = needed
-        }
-        // Over the tab bar, sidebar and bars too, until its exit has played.
-        .overlay {
-            if !splashGone {
-                IOSLaunchSplash(finished: splashGate.isFinished) { splashGone = true }
-                    .ignoresSafeArea()
-            }
         }
         // Only Home's hero is worth waiting for; another restored tab opens without it.
         .onChange(of: showsHome, initial: true) { _, home in

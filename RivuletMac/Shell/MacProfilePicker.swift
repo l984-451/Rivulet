@@ -155,12 +155,12 @@ private struct MacProfilePINEntry: View {
     }
 }
 
-/// Call to action shown in place of content when no server is signed in, or the Plex Home
-/// is waiting on a profile.
+/// Call to action shown in place of content when no server is signed in (Live TV alone), or the
+/// Plex Home is waiting on a profile.
 struct MacSignInLanding: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
-    @State private var showingSignIn = false
+    @Environment(\.macOpenAccount) private var openAccount
     @State private var choosingProfile = false
 
     var body: some View {
@@ -178,15 +178,14 @@ struct MacSignInLanding: View {
                 }
             } else {
                 ContentUnavailableView {
-                    Label("Sign In to Plex", systemImage: "person.crop.circle")
+                    Label("No Media Server", systemImage: "server.rack")
                 } description: {
-                    Text("Sign in to watch your Plex libraries on your Mac.")
+                    Text("Connect Plex, Jellyfin or Emby to watch your libraries on your Mac.")
                 } actions: {
-                    Button("Sign In") { showingSignIn = true }.buttonStyle(.borderedProminent)
+                    Button("Connect a Server…") { openAccount() }.buttonStyle(.borderedProminent)
                 }
             }
         }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
-        .sheet(isPresented: $showingSignIn) { MacPlexSignInSheet() }
     }
 }

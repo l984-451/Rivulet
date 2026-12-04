@@ -54,6 +54,8 @@ struct RivuletiOSApp: App {
         // first sync pass, or a playlist URL with its login could be uploaded as a channel id.
         _ = LiveTVDataStore.shared
         // The iOS views read their synced keys live (@AppStorage), so no reload hook is needed.
+        // Sources that arrive from iCloud finish the welcome, so a new device opens on Home, as tvOS does.
+        CloudSync.onAccountsChanged = { SetupSources.finishIfConnected() }
         CloudSync.shared.start()
         TipJar.start()
         // Recreates the background session and resumes unfinished downloads.

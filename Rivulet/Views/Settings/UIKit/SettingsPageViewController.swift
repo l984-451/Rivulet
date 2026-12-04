@@ -37,6 +37,11 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
     private var focusedIndexPath: IndexPath?
     /// Move mode for a grabbed row: Up/Down slide it, Select drops it.
     private var reorder: GrabReorderController!
+    /// Reads a held Select on every remote type, including a repeating IR remote's press train.
+    private var selectHold: SelectHoldRecognizer!
+    /// A Select on a reorderable row, held back until its press train ends: on a repeating
+    /// IR remote the first press of a hold would otherwise toggle the row before the hold is read.
+    private var pendingSelectID: String?
     private var speechModelState: AnyCancellable?
     private var homeRowsUpdates: AnyCancellable?
 
@@ -93,10 +98,19 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
         // Apple-Home-style reorder. Hold Select to grab a reorderable row; it
         // lifts + wiggles, Up/Down slides it (any distance), Select drops it.
         // tvOS has no UICollectionView reorder gesture, so drive it manually.
-        let grab = UILongPressGestureRecognizer(target: self, action: #selector(handleGrab(_:)))
-        grab.minimumPressDuration = 0.6
-        grab.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
-        collectionView.addGestureRecognizer(grab)
+        // Not a UILongPressGestureRecognizer: a repeating IR remote sends a held
+        // Select as a train of short presses, which resets it on every release.
+        selectHold = SelectHoldRecognizer(minimumHoldDuration: 0.6)
+        selectHold.onHold = { [weak self] in self?.handleSelectHold() }
+        selectHold.onTrainEnd = { [weak self] held in self?.handleSelectTrainEnd(held: held) }
+        collectionView.addGestureRecognizer(selectHold)
+
+        // The same move from any remote without a hold: Play/Pause on a
+        // reorderable row picks it up, Up/Down moves it, Select or Play/Pause drops it.
+        let playPause = UITapGestureRecognizer(target: self, action: #selector(handlePlayPause))
+        playPause.allowedPressTypes = [NSNumber(value: UIPress.PressType.playPause.rawValue)]
+        playPause.delegate = self
+        collectionView.addGestureRecognizer(playPause)
 
         reorder = GrabReorderController(
             view: collectionView, axis: .vertical, count: { [weak self] in self?.rows.count ?? 0 },
@@ -136,13 +150,42 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
         }
     }
 
-    @objc private func handleGrab(_ gr: UILongPressGestureRecognizer) {
-        guard gr.state == .began, !reorder.isMoving,
-              let ip = focusedIndexPath, ip.item < rows.count,
-              rows[ip.item].isReorderable else { return }
+    /// The focused row, when it can be picked up.
+    private var focusedReorderableRow: IndexPath? {
+        guard let ip = focusedIndexPath, ip.item < rows.count, rows[ip.item].isReorderable else { return nil }
+        return ip
+    }
+
+    private func beginMove(at ip: IndexPath) {
         reorder.begin(at: ip.item)
-        reorder.swallowsNextSelect = true     // the grab hold's release must not toggle
         (collectionView.cellForItem(at: ip) as? SettingsCell)?.setReordering(true)
+    }
+
+    private func handleSelectHold() {
+        pendingSelectID = nil                 // the held press never selects
+        guard !reorder.isMoving, let ip = focusedReorderableRow else { return }
+        beginMove(at: ip)
+        reorder.swallowsNextSelect = true     // the grab hold's release must not toggle
+        reorder.holdsSelect = true            // nor may its repeated presses drop
+    }
+
+    private func handleSelectTrainEnd(held: Bool) {
+        if reorder.holdsSelect {
+            reorder.holdsSelect = false
+            reorder.swallowsNextSelect = false // the release already came and went
+        }
+        guard let id = pendingSelectID else { return }
+        pendingSelectID = nil
+        guard !held, !reorder.isMoving, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        performSelect(at: IndexPath(item: index, section: 0))
+    }
+
+    @objc private func handlePlayPause() {
+        if reorder.isMoving {
+            reorder.drop(swallowingSelect: false)
+        } else if let ip = focusedReorderableRow {
+            beginMove(at: ip)
+        }
     }
 
     private func moveRow(from: Int, to: Int) {
@@ -289,12 +332,23 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        // A long-press just fired its menu; swallow the trailing Select so it
-        // doesn't also toggle the row.
-        if reorder.swallowsNextSelect { reorder.swallowsNextSelect = false; return }
+        // The presses of the Select hold that picked a row up never select.
+        if reorder.holdsSelect { return }
         // While a row moves, Select drops it, whichever of this callback and the drop
         // recognizer sees the press first; it must never toggle the moving row.
         if reorder.isMoving { reorder.drop(swallowingSelect: false); return }
+        // A grab or a drop just used this Select; swallow the trailing
+        // selection so it doesn't also toggle the row.
+        if reorder.swallowsNextSelect { reorder.swallowsNextSelect = false; return }
+        // On a reorderable row, wait for the press train to end: it may be a hold.
+        if rows[indexPath.item].isReorderable, !reorder.isMoving, selectHold.isTrainActive {
+            pendingSelectID = rows[indexPath.item].id
+            return
+        }
+        performSelect(at: indexPath)
+    }
+
+    private func performSelect(at indexPath: IndexPath) {
         let item = rows[indexPath.item]
         switch item.kind {
         case .navigation(let target), .navigationValue(let target, _):
@@ -348,5 +402,12 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
     func collectionView(_ collectionView: UICollectionView,
                         shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
         !reorder.isMoving
+    }
+}
+
+extension SettingsPageViewController: UIGestureRecognizerDelegate {
+    /// Play/Pause is claimed only to pick up or drop a row; elsewhere it passes on.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        reorder.isMoving || focusedReorderableRow != nil
     }
 }

@@ -434,7 +434,8 @@ actor PlexLiveTVProvider: LiveTVProvider {
             // antenna fault (RIVULET-6N), not ours.
             if error is PlexLiveTuneError {
                 logFailure(error, operation: "tune", ["channel_name": channel.name, "dvr_key": dvrKey])
-            } else if !isCancellationError(error) {
+            } else if !isCancellationError(error), (error as NSError).domain != NSURLErrorDomain {
+                // Transport failures are already logged by the network manager.
                 SentryBridge.capture(error: error) { scope in
                     scope.setTag(value: "plex_livetv", key: "component")
                     scope.setExtra(value: channel.name, key: "channel_name")

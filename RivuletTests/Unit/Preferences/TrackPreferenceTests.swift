@@ -78,6 +78,53 @@ final class TrackPreferenceTests: XCTestCase {
         )
     }
 
+    // MARK: - Prefer SRT
+
+    /// Danish PGS listed first, Danish SRT second: the setting picks the SRT one under Foreign Audio.
+    func testPreferSRTPicksSRTUnderForeignAudio() {
+        let tracks = [sub(1, lang: "dan", codec: "pgs"), sub(2, lang: "dan", codec: "subrip"), sub(3, lang: "eng")]
+        let intent = SubtitleIntent.foreignAudio(language: "dan", hearingImpaired: false)
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks, audioLanguage: "eng",
+                                                           prefersSRT: false)?.id, 1)
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks, audioLanguage: "eng",
+                                                           prefersSRT: true)?.id, 2)
+    }
+
+    /// The setting outranks the format of the last pick.
+    func testPreferSRTOutranksRememberedCodec() {
+        let tracks = [sub(1, lang: "dan", codec: "pgs"), sub(2, lang: "dan", codec: "srt")]
+        let intent = SubtitleIntent.track(language: "dan", forced: false, hearingImpaired: false, codec: "pgs")
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks, prefersSRT: false)?.id, 1)
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks, prefersSRT: true)?.id, 2)
+    }
+
+    /// Never at the cost of the language, and SDH still comes before the format.
+    func testPreferSRTKeepsLanguageAndSDHFirst() {
+        let intent = SubtitleIntent.track(language: "dan", forced: false, hearingImpaired: true, codec: nil)
+        let tracks = [sub(1, lang: "eng", codec: "srt"), sub(2, lang: "dan", hi: true, codec: "pgs"),
+                      sub(3, lang: "dan", codec: "srt")]
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks, prefersSRT: true)?.id, 2)
+        XCTAssertNil(TrackIntentResolver.resolveSubtitle(
+            intent: .track(language: "dan", forced: false, hearingImpaired: false, codec: nil),
+            in: [sub(1, lang: "eng", codec: "srt")], prefersSRT: true))
+    }
+
+    /// With no SDH match, an SRT track still wins the language-only tier.
+    func testPreferSRTWithoutSDHMatch() {
+        let intent = SubtitleIntent.track(language: "dan", forced: false, hearingImpaired: true, codec: nil)
+        let tracks = [sub(1, lang: "dan", codec: "pgs"), sub(2, lang: "dan", codec: "srt")]
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks, prefersSRT: true)?.id, 2)
+    }
+
+    func testPreferSRTIsStoredAndOffByDefault() {
+        XCTAssertFalse(TrackIntentStore.prefersSRT)
+        TrackIntentStore.prefersSRT = true
+        XCTAssertTrue(TrackIntentStore.prefersSRT)
+        let tracks = [sub(1, lang: "dan", codec: "pgs"), sub(2, lang: "dan", codec: "srt")]
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(
+            intent: .foreignAudio(language: "dan", hearingImpaired: false), in: tracks, audioLanguage: "eng")?.id, 2)
+    }
+
     // MARK: - Subtitle resolution table
 
     /// Stored ENG forced + title has ENG forced → ENG forced.

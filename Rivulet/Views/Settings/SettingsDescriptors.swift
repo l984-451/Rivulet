@@ -260,6 +260,10 @@ enum SettingsDescriptorStore {
             icon: "ear",
             description: "Subtitles that also describe sounds and name who is speaking."
         ),
+        "subtitlePreferSRT": SettingDescriptor(
+            icon: "text.alignleft",
+            description: "When a title has several subtitle tracks in your language, picks the SRT one if there is one."
+        ),
         "generatedSubtitles": SettingDescriptor(
             icon: "captions.bubble",
             description: "English only for now. With Subtitles set to Always, a title with no subtitles in your language gets them written from its dialogue. Downloads 230 MB."

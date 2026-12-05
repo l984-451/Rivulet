@@ -570,6 +570,10 @@ enum SettingsContent {
                             kind: .toggle(get: { TrackIntentStore.subtitleSDH },
                                           set: { TrackIntentStore.setSubtitles(sdh: $0) }),
                             isEnabled: subtitlesOn),
+            SettingsRowItem(id: "subtitlePreferSRT", title: "Prefer SRT Subtitles",
+                            kind: .toggle(get: { TrackIntentStore.prefersSRT },
+                                          set: { TrackIntentStore.prefersSRT = $0 }),
+                            isEnabled: subtitlesOn),
             // Turning it on fetches the speech model that writes them; the value shows its download.
             SettingsRowItem(id: "generatedSubtitles", title: "Generated Subtitles (English)", kind: .selectable(
                 isSelected: { false },

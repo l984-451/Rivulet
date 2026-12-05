@@ -316,9 +316,10 @@ enum TrackIntentResolver {
     /// Returns `nil` for off. A nil from no matching track must not rewrite the stored intent.
     ///
     /// Ladder for `.track(language:forced:hearingImpaired:codec:)`:
-    ///   1. language + forced + hearingImpaired + codec
+    ///   1. language + forced + hearingImpaired + codec (SRT when `prefersSRT`,
+    ///      else the codec of the last pick)
     ///   2. language + forced + hearingImpaired
-    ///   3. language + forced
+    ///   3. language + forced (an SRT track first when `prefersSRT`)
     ///   4. regular intent only: a forced track in the language (#425, files that
     ///      flag full subtitles forced). A forced intent never takes a full track.
     ///   5. off
@@ -326,7 +327,8 @@ enum TrackIntentResolver {
     /// `.foreignAudio` asks for full subtitles when `audioLanguage` is known
     /// and differs, falling back to forced; otherwise forced only.
     static func resolveSubtitle(intent: SubtitleIntent, in tracks: [MediaTrack],
-                                audioLanguage: String? = nil) -> MediaTrack? {
+                                audioLanguage: String? = nil,
+                                prefersSRT: Bool = TrackIntentStore.prefersSRT) -> MediaTrack? {
         switch intent {
         case .off:
             return nil
@@ -334,11 +336,13 @@ enum TrackIntentResolver {
         case let .foreignAudio(language, hearingImpaired):
             if TrackLanguage.isForeign(audioLanguage, to: language),
                let full = resolveSubtitle(intent: .track(language: language, forced: false,
-                                                         hearingImpaired: hearingImpaired, codec: nil), in: tracks) {
+                                                         hearingImpaired: hearingImpaired, codec: nil), in: tracks,
+                                          prefersSRT: prefersSRT) {
                 return full
             }
             return resolveSubtitle(intent: .track(language: language, forced: true,
-                                                  hearingImpaired: hearingImpaired, codec: nil), in: tracks)
+                                                  hearingImpaired: hearingImpaired, codec: nil), in: tracks,
+                                   prefersSRT: prefersSRT)
 
         case let .track(language, forced, hearingImpaired, codec):
             // Every tier requires language AND the forced bit to agree.
@@ -349,14 +353,19 @@ enum TrackIntentResolver {
             guard !base.isEmpty else {
                 guard !forced else { return nil }
                 return resolveSubtitle(intent: .track(language: language, forced: true,
-                                                      hearingImpaired: hearingImpaired, codec: codec), in: tracks)
+                                                      hearingImpaired: hearingImpaired, codec: codec), in: tracks,
+                                       prefersSRT: prefersSRT)
             }
 
+            // The setting outranks the format of the last pick, so a title without SRT doesn't
+            // turn the preference off for the next one.
+            let wantedCodec = prefersSRT ? "srt" : codec
+
             // 1. + hearingImpaired + codec
-            if let codec, !codec.isEmpty {
+            if let wantedCodec, !wantedCodec.isEmpty {
                 if let exact = base.first(where: {
                     $0.isHearingImpaired == hearingImpaired
-                        && TrackCodec.matches($0.codec, codec)
+                        && TrackCodec.matches($0.codec, wantedCodec)
                 }) {
                     return exact
                 }
@@ -368,6 +377,9 @@ enum TrackIntentResolver {
             }
 
             // 3. language + forced only
+            if prefersSRT, let srt = base.first(where: { TrackCodec.matches($0.codec, "srt") }) {
+                return srt
+            }
             return base.first
         }
     }
@@ -476,6 +488,7 @@ enum TrackIntentStore {
     private static let audioKey = "trackIntent.audio"
     private static let resumeKey = "trackIntent.subtitleResume"
     private static let migratedKey = "trackIntent.migratedFromLegacy"
+    private static let preferSRTKey = "trackIntent.preferSRT"
 
     // Legacy keys (the old SubtitlePreferenceManager / AudioPreferenceManager)
     private static let legacyAudioLanguageKey = "audioPreferenceLanguage"
@@ -540,6 +553,12 @@ enum TrackIntentStore {
                                              audioLanguage: audioLanguage)
         subtitleIntent = saved.intent
         subtitleResume = saved.resume
+    }
+
+    /// Settings' Prefer SRT: an SRT track wins over other formats in the chosen language.
+    static var prefersSRT: Bool {
+        get { storedData(preferSRTKey).flatMap { try? JSONDecoder().decode(Bool.self, from: $0) } ?? false }
+        set { store(newValue, preferSRTKey) }
     }
 
     /// Whether the user has ever explicitly expressed a subtitle intent.
@@ -667,7 +686,7 @@ enum TrackIntentStore {
     /// Test seam: wipe all current + legacy keys.
     static func resetAll() {
         for key in [
-            subtitleKey, audioKey, resumeKey, migratedKey,
+            subtitleKey, audioKey, resumeKey, migratedKey, preferSRTKey,
             legacyAudioLanguageKey, legacyAudioJSONKey, legacyAudioMigratedKey,
             legacySubEnabledKey, legacySubLanguageKey, legacySubCodecKey,
             legacySubHIKey, legacySubJSONKey, legacySubMigratedKey

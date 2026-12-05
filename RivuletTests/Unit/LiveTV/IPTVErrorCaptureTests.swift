@@ -8,6 +8,17 @@ final class IPTVErrorCaptureTests: XCTestCase {
         XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(DispatcharrError.serverError(502)))
     }
 
+    func test_emptyOrNonXMLGuide_isNotCaptured() async {
+        for body in ["", "Service unavailable"] {
+            do {
+                _ = try await XMLTVParser().parse(data: Data(body.utf8))
+                XCTFail("Expected a parse error for \"\(body)\"")
+            } catch {
+                XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(error), "\(error)")
+            }
+        }
+    }
+
     func test_unexpectedError_isStillCaptured() {
         struct Boom: Error {}
         XCTAssertTrue(IPTVProvider.shouldCaptureEPGError(Boom()))

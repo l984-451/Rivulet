@@ -6369,8 +6369,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Load cast for the Insights rail panel. TMDB credits are primary
     /// (headshots + character names) when the item resolves to a TMDB id;
     /// falls back to Plex `Role` data (own metadata, then the show's, for
-    /// episodes) when TMDB has nothing. No-ops to [] if neither source
-    /// has cast.
+    /// episodes) when TMDB has nothing. On Plex, TMDB's cast is published
+    /// at once and again with each person's Discover key from those roles.
+    /// No-ops to [] if neither source has cast.
     func loadInsightsCast() async {
         let generation = itemGeneration
         let isMovie = metadata.type == "movie"
@@ -6391,18 +6392,31 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
         }
 
-        // Plex Role fallback: item's own roles, then (episodes) the show's roles.
-        if people.isEmpty, case .plex = source {
-            // Hub items carry a truncated Role list (3 on Continue Watching).
-            var roles = await insightsFullMetadata()?.Role ?? metadata.Role ?? []
-            if roles.isEmpty, metadata.type == "episode", let showKey = metadata.grandparentRatingKey,
-               let show = try? await PlexNetworkManager.shared.getFullMetadata(
-                   serverURL: serverURL, authToken: authToken, ratingKey: showKey) {
-                roles = show.Role ?? []
+        if case .plex = source {
+            // TMDB's cast shows now; the server's person keys (Known For needs one) follow.
+            if !people.isEmpty {
+                guard generation == itemGeneration else { return }
+                insightsCast = people
             }
-            people = InsightsCastMapper.mediaPeople(
-                fromPlexRoles: roles, serverURL: serverURL, authToken: authToken,
-                titleTmdbId: tmdbId, titleIsMovie: isMovie)
+            // Hub items carry a truncated Role list (3 on Continue Watching).
+            let roles = await insightsFullMetadata()?.Role ?? metadata.Role ?? []
+            // An episode asks for the show's roles only when its own leave it short.
+            func showRoles() async -> [PlexRole] {
+                guard metadata.type == "episode", let showKey = metadata.grandparentRatingKey else { return [] }
+                return (try? await PlexNetworkManager.shared.getFullMetadata(
+                    serverURL: serverURL, authToken: authToken, ratingKey: showKey))?.Role ?? []
+            }
+            if people.isEmpty {
+                // Plex Role fallback: the item's own roles, then (episodes) the show's.
+                people = InsightsCastMapper.mediaPeople(
+                    fromPlexRoles: roles.isEmpty ? await showRoles() : roles, serverURL: serverURL,
+                    authToken: authToken, titleTmdbId: tmdbId, titleIsMovie: isMovie)
+            } else {
+                people = InsightsCastMapper.addingPlexKeys(to: people, from: roles)
+                if people.contains(where: { $0.tagKey == nil }) {
+                    people = InsightsCastMapper.addingPlexKeys(to: people, from: await showRoles())
+                }
+            }
         }
 
         // Jellyfin and Emby fallback: the server's own cast, from the detail playback already holds,
@@ -6414,7 +6428,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
         }
 
-        guard generation == itemGeneration else { return }
+        guard generation == itemGeneration, insightsCast != people else { return }
         insightsCast = people
     }
 

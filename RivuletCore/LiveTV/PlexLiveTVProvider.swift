@@ -431,8 +431,11 @@ actor PlexLiveTVProvider: LiveTVProvider {
             }.value
         } catch {
             // A tune the server answered with its own message is a tuner or
-            // antenna fault (RIVULET-6N), not ours.
-            if error is PlexLiveTuneError {
+            // antenna fault (RIVULET-6N), not ours. Nor is a dropped or garbled
+            // reply (RIVULET-40), which can arrive in CFNetwork's own domain.
+            let domain = (error as NSError).domain
+            if error is PlexLiveTuneError || domain == NSURLErrorDomain
+                || domain == kCFErrorDomainCFNetwork as String {
                 logFailure(error, operation: "tune", ["channel_name": channel.name, "dvr_key": dvrKey])
             } else if !isCancellationError(error) {
                 SentryBridge.capture(error: error) { scope in

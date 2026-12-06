@@ -467,6 +467,11 @@ actor IPTVProvider: LiveTVProvider {
         }
 
         let nsError = error as NSError
+        // "bad URL" with no network route is the device offline (RIVULET-5G).
+        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorBadURL,
+           "\(nsError.userInfo)".contains("unsatisfied") {
+            return false
+        }
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorCancelled,

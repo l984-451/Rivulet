@@ -332,6 +332,7 @@ enum JellyfinMediaMapper {
             fileName: src.name,
             versionName: src.name,
             videoResolution: nil,
+            is3D: src.video3DFormat != nil,
             videoTracks: streams.compactMap { videoTrack($0) },
             audioTracks: streams.compactMap {
                 audioTrack($0, defaultIndex: src.defaultAudioStreamIndex, externalsBefore: externalsBefore($0))

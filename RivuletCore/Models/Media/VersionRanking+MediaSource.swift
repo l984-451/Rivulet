@@ -23,7 +23,8 @@ extension VersionRanking {
 
     static func key(_ source: MediaSource) -> Key {
         let video = source.videoTracks.first
-        return Key(tier: tier(label: source.videoResolution, height: video?.height),
+        return Key(is3D: source.is3D || is3D(name: source.versionName) || is3D(name: source.fileName),
+                   tier: tier(label: source.videoResolution, height: video?.height),
                    range: rangeRank(video?.videoRange ?? .sdr),
                    bitrate: source.bitrate ?? 0)
     }

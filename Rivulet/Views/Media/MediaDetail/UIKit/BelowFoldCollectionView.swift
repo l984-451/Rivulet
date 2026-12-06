@@ -941,7 +941,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Build the flat rail: the episodes, with a season divider inserted at each
     /// boundary. A single-season rail gets none — the divider marks a
     /// transition, and with one season there is nothing to transition from.
-    private func buildRailItems(from episodes: [MediaItem]) -> [BelowFoldItem] {
+    private func buildRailItems(from allEpisodes: [MediaItem]) -> [BelowFoldItem] {
+        // Snapshot identifiers must be unique; a server can list an episode twice.
+        var ids: Set<String> = []
+        let episodes = allEpisodes.filter { ids.insert($0.ref.itemID).inserted }
         let seasonIDs = Set(episodes.compactMap { $0.parentRef?.itemID })
         guard seasonIDs.count > 1 else {
             railDividerLabels = [:]

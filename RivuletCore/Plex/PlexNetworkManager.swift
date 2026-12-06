@@ -2902,6 +2902,22 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             }
         }
 
+        func firstFailedGrab(in node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if dict["status"] as? String == "error" {
+                    return dict["error"] as? String ?? "The recording failed"
+                }
+                for value in dict.values {
+                    if let message = firstFailedGrab(in: value) { return message }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let message = firstFailedGrab(in: value) { return message }
+                }
+            }
+            return nil
+        }
+
         // The Part key inside the grab is the DIRECT-PLAY stream: the DVR's
         // own HLS of the raw broadcast (/livetv/sessions/<uuid>/<tuner>/index.m3u8),
         // served without the universal transcoder.
@@ -2911,6 +2927,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         } else if let uuid = firstMediaUUID(in: mediaContainer) {
             sessionPath = "/livetv/sessions/\(uuid)"
         } else {
+            // A recording conflict comes back as a subscription whose grab
+            // failed (RIVULET-5F): the server's refusal, not an odd shape.
+            if let grab = firstFailedGrab(in: mediaContainer) {
+                throw PlexLiveTuneError(serverMessage: String(grab.prefix(200)))
+            }
             let breadcrumb = Breadcrumb(level: .warning, category: "plex_livetv")
             breadcrumb.message = "Tune succeeded but no session key or Media uuid found"
             breadcrumb.data = [

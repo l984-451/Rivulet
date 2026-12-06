@@ -373,6 +373,7 @@ final class MultiStreamViewModel: ObservableObject {
             ]
             event.fingerprint = ["livetv", "no_stream_url", String(describing: channel.sourceType)]
             SentryBridge.capture(event: event)
+            scheduleAutoRecovery(for: slot.id, channel: channel, reason: "no-url")
         }
     }
 
@@ -629,6 +630,7 @@ final class MultiStreamViewModel: ObservableObject {
             ]
             event.fingerprint = ["livetv", "no_stream_url", "replace"]
             SentryBridge.capture(event: event)
+            scheduleAutoRecovery(for: newSlot.id, channel: channel, reason: "no-url")
         }
     }
 
@@ -673,6 +675,12 @@ final class MultiStreamViewModel: ObservableObject {
 
     // MARK: - Auto Recovery
 
+    /// A new player reports idle twice before its first load. Recovering from either
+    /// tunes the channel again, and closing one tune kills the other on Emby.
+    static func isUnexpectedIdle(after previous: UniversalPlaybackState) -> Bool {
+        previous != .loading && previous != .idle
+    }
+
     private func handlePlaybackStateChange(
         slotId: UUID,
         channel: UnifiedChannel,
@@ -702,10 +710,7 @@ final class MultiStreamViewModel: ObservableObject {
             scheduleAutoRecovery(for: slotId, channel: channel, reason: "ended")
 
         case .idle:
-            // Ignore initial idle emission from CurrentValueSubject before first load.
-            if previousState == .loading {
-                return
-            }
+            guard Self.isUnexpectedIdle(after: previousState) else { return }
             scheduleAutoRecovery(for: slotId, channel: channel, reason: "unexpected-idle")
 
         case .paused:

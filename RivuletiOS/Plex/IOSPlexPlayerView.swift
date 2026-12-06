@@ -529,6 +529,8 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
                     MediaTrack(from: stream),
                     audioLanguage: mediaAudio.first { $0.id == selectedAudioID }.flatMap { $0.languageCode ?? $0.language })
             }
+            // The title's earlier pick would win over the download when it reopens.
+            TrackIntentStore.forgetTitleSubtitlePick(forKey: titleKey)
             reloadTask?.cancel()
             subtitlesPickedOff = false
             if let audio { chosenAudioID = audio }

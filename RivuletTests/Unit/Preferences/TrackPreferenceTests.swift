@@ -30,6 +30,7 @@ final class TrackPreferenceTests: XCTestCase {
         testDefaults = UserDefaults(suiteName: suiteName)!
         TrackIntentStore.defaults = testDefaults
         TrackIntentStore.resetAll()
+        TrackIntentStore.resetTitleSubtitlePicks()
     }
 
     override func tearDown() {
@@ -123,6 +124,26 @@ final class TrackPreferenceTests: XCTestCase {
         let tracks = [sub(1, lang: "dan", codec: "pgs"), sub(2, lang: "dan", codec: "srt")]
         XCTAssertEqual(TrackIntentResolver.resolveSubtitle(
             intent: .foreignAudio(language: "dan", hearingImpaired: false), in: tracks, audioLanguage: "eng")?.id, 2)
+    }
+
+    // MARK: - Per-title pick
+
+    /// The second of two Danish SRT tracks, picked on a title, is found again when it reopens,
+    /// even with the engine numbering the tracks differently.
+    func testTitlePickFindsSameTrackAgain() {
+        let plex = [sub(10, lang: "dan", codec: "srt"), sub(11, lang: "dan", codec: "srt"), sub(12, lang: "eng")]
+        TrackIntentStore.saveTitleSubtitlePick(plex[1], in: plex, forKey: "plex:1")
+        let engine = [sub(3, lang: "da", codec: "subrip"), sub(4, lang: "da", codec: "subrip"), sub(5, lang: "en")]
+        XCTAssertEqual(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: engine)?.id, 4)
+        XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:2", in: engine))
+    }
+
+    func testTitlePickOffForgetsAndMissingTrackIsNil() {
+        let tracks = [sub(1, lang: "dan"), sub(2, lang: "dan", hi: true)]
+        TrackIntentStore.saveTitleSubtitlePick(tracks[1], in: tracks, forKey: "plex:1")
+        XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: [sub(1, lang: "dan")]))
+        TrackIntentStore.saveTitleSubtitlePick(nil, in: tracks, forKey: "plex:1")
+        XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks))
     }
 
     // MARK: - Subtitle resolution table

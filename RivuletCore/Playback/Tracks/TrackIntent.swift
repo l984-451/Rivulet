@@ -826,3 +826,83 @@ extension TrackLanguage {
     /// `choices` in display order.
     static var sortedChoices: [String] { choices.sorted { displayName($0) < displayName($1) } }
 }
+
+// MARK: - Per-Title Pick
+
+/// The subtitle track picked in the player for one title, found again when the title reopens.
+/// Track ids differ between the server's list and the engine's, so it is kept as the track's
+/// shape plus its place among the title's tracks of that shape.
+struct TitleSubtitlePick: Codable, Equatable {
+    let language: String
+    let codec: String
+    let forced: Bool
+    let hearingImpaired: Bool
+    /// Which of the title's tracks with this shape, counted from 0.
+    let ordinal: Int
+    var savedAt: Date = Date()
+
+    init?(track: MediaTrack, in tracks: [MediaTrack]) {
+        let twins = tracks.filter { Self.sameShape($0, track) }
+        guard let ordinal = twins.firstIndex(where: { $0.id == track.id }) else { return nil }
+        language = TrackLanguage.normalize(track.languageCode ?? track.language)
+        codec = TrackCodec.normalize(track.codec)
+        forced = track.isForced
+        hearingImpaired = track.isHearingImpaired
+        self.ordinal = ordinal
+    }
+
+    /// The track this pick names in `tracks`, if the title still has it.
+    func track(in tracks: [MediaTrack]) -> MediaTrack? {
+        let twins = tracks.filter {
+            TrackLanguage.normalize($0.languageCode ?? $0.language) == language
+                && TrackCodec.normalize($0.codec) == codec
+                && $0.isForced == forced && $0.isHearingImpaired == hearingImpaired
+        }
+        return twins.indices.contains(ordinal) ? twins[ordinal] : nil
+    }
+
+    private static func sameShape(_ a: MediaTrack, _ b: MediaTrack) -> Bool {
+        TrackLanguage.normalize(a.languageCode ?? a.language) == TrackLanguage.normalize(b.languageCode ?? b.language)
+            && TrackCodec.normalize(a.codec) == TrackCodec.normalize(b.codec)
+            && a.isForced == b.isForced && a.isHearingImpaired == b.isHearingImpaired
+    }
+}
+
+extension TrackIntentStore {
+    private static let titlePicksKey = "trackIntent.titleSubtitlePicks"
+    /// The most titles remembered; the oldest picks go first.
+    static let titlePicksLimit = 500
+
+    private static var titlePicks: [String: TitleSubtitlePick] {
+        get {
+            defaults.data(forKey: titlePicksKey)
+                .flatMap { try? JSONDecoder().decode([String: TitleSubtitlePick].self, from: $0) } ?? [:]
+        }
+        set {
+            var picks = newValue
+            if picks.count > titlePicksLimit {
+                for key in picks.sorted(by: { $0.value.savedAt < $1.value.savedAt })
+                    .prefix(picks.count - titlePicksLimit).map(\.key) {
+                    picks.removeValue(forKey: key)
+                }
+            }
+            defaults.set(try? JSONEncoder().encode(picks), forKey: titlePicksKey)
+        }
+    }
+
+    /// The subtitle track picked for the title `key` last time it played, if it still has it.
+    static func titleSubtitlePick(forKey key: String, in tracks: [MediaTrack]) -> MediaTrack? {
+        titlePicks[key]?.track(in: tracks)
+    }
+
+    /// Remembers a player pick for the title `key`; nil (Off) forgets it, so the saved rules decide.
+    static func saveTitleSubtitlePick(_ track: MediaTrack?, in tracks: [MediaTrack], forKey key: String) {
+        var picks = titlePicks
+        picks[key] = track.flatMap { TitleSubtitlePick(track: $0, in: tracks) }
+        titlePicks = picks
+    }
+
+    static func resetTitleSubtitlePicks() {
+        defaults.removeObject(forKey: titlePicksKey)
+    }
+}

@@ -5136,8 +5136,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             generatedSubtitlesPickedOn = metadata.ratingKey
             return
         }
-        TrackIntentStore.savePick(
-            id.flatMap { id in subtitleTracks.first { $0.id == id } }, audioLanguage: playingAudioLanguage)
+        let picked = id.flatMap { id in subtitleTracks.first { $0.id == id } }
+        TrackIntentStore.savePick(picked, audioLanguage: playingAudioLanguage)
+        if metadata.ratingKey != nil {
+            TrackIntentStore.saveTitleSubtitlePick(picked, in: subtitleTracks, forKey: subtitleMediaKey)
+        }
     }
 
     // MARK: - Subtitle Search
@@ -5370,6 +5373,14 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // Generated subtitles carry on to the next item; preferRealSubtitlesOverGenerated decides.
         guard !showsGeneratedSubtitles else { return }
 
+        // 2. The track picked on this title last time it played.
+        if metadata.ratingKey != nil,
+           let track = TrackIntentStore.titleSubtitlePick(forKey: subtitleMediaKey, in: subtitleTracks) {
+            noteCaptions("at start: this title's last pick, \(describeSubtitle(track.id))")
+            selectSubtitleTrackWithoutSaving(id: track.id)
+            return
+        }
+
         applyGlobalSubtitleIntent()
     }
 
@@ -5380,7 +5391,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     }
 
     private func applyGlobalSubtitleIntent() {
-        // 2. Global subtitle intent, read only: no match means off for this
+        // 3. Global subtitle intent, read only: no match means off for this
         //    title, and the stored intent is kept. Only a user pick writes it.
         let match = TrackIntentResolver.resolveSubtitle(intent: TrackIntentStore.effectiveSubtitleIntent,
                                                         in: subtitleTracks, audioLanguage: playingAudioLanguage)

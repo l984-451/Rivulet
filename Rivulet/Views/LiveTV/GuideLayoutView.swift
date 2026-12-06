@@ -210,7 +210,8 @@ struct GuideLayoutView: View {
     // MARK: - Guide (grid + info bar)
 
     private var guideContent: some View {
-        ZStack(alignment: .topLeading) {
+        let titles = groupTitles
+        return ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that
             // player unfocusable.
@@ -225,9 +226,9 @@ struct GuideLayoutView: View {
                 timelineStart: timelineStart,
                 totalMinutes: totalMinutes,
                 now: now,
-                categoryTitles: groupTitles,
+                categoryTitles: titles,
                 // A tab that went away (the last favorite removed) shows All Channels.
-                selectedCategory: selectedGroup.flatMap { groupTitles.contains($0) ? $0 : nil },
+                selectedCategory: selectedGroup.flatMap { titles.contains($0) ? $0 : nil },
                 onCategorySelect: { group in
                     guard selectedGroup != group else { return }
                     selectedGroup = group

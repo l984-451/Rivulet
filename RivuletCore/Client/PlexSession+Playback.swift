@@ -161,8 +161,9 @@ extension PlexPlaybackRequest {
         guard isStacked, plan == .original, let parts = item.Media?.first?.Part else { return nil }
         var files: [(file: StackedPartFile, duration: TimeInterval?)] = []
         for part in parts {
-            guard let key = part.key, let url = PlexSession.directPlayURL(serverURL: serverURL, token: token, partKey: key)
+            guard let key = part.key, let file = PlexSession.directPlayURL(serverURL: serverURL, token: token, partKey: key)
             else { return nil }
+            let url = directPlaySessionID.map { PlexPlaySessionURL.tag(file, session: $0) } ?? file
             files.append((StackedPartFile(url: url, sidecars: sidecarSubtitles(in: part)),
                           part.duration.map { TimeInterval($0) / 1000 }))
         }

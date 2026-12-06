@@ -97,4 +97,14 @@ final class PartKeyQueryStringTests: XCTestCase {
             "https://example.plex.direct:32400/library/parts/98765/1234567890/file.mkv?X-Plex-Token=TOK"
         )
     }
+
+    /// The file's reads must name the play session the timeline keeps alive, once, after a re-tag too.
+    func testPlaySessionTagNamesTheSessionOnce() {
+        let file = URL(string: "https://example.plex.direct:32400/library/parts/1/2/file.mkv?X-Plex-Token=TOK")!
+        let tagged = PlexPlaySessionURL.tag(PlexPlaySessionURL.tag(file, session: "old"), session: "new")
+        let items = URLComponents(url: tagged, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(items.filter { $0.name == "X-Plex-Session-Identifier" }.map(\.value), ["new"])
+        XCTAssertEqual(items.first { $0.name == "X-Plex-Token" }?.value, "TOK")
+        XCTAssertEqual(tagged.path, "/library/parts/1/2/file.mkv")
+    }
 }

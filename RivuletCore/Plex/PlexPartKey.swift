@@ -28,3 +28,18 @@ enum PlexPartKey {
         return (path, items)
     }
 }
+
+enum PlexPlaySessionURL {
+    /// A direct-play file URL that names its play session, so the server counts the reads
+    /// under the session the timeline reports keep alive. Measured on PMS 1.43.5: without it
+    /// the server opens an anonymous session per token, no report refreshes it, and about five
+    /// minutes in it ends that session as paused too long and answers 503 for the file for
+    /// about two and a half minutes. Playback stalls, then recovers on its own.
+    static func tag(_ url: URL, session: String) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = (components.queryItems ?? []).filter { $0.name != "X-Plex-Session-Identifier" }
+        items.append(URLQueryItem(name: "X-Plex-Session-Identifier", value: session))
+        components.queryItems = items
+        return components.url ?? url
+    }
+}

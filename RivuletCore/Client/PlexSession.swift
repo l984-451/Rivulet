@@ -347,13 +347,14 @@ final class PlexSession: ObservableObject {
         let url: URL
         let headers: [String: String]
         var sessionID: String?
+        let directPlaySession = UUID().uuidString
         switch plan {
         case .original:
             guard let key = chosen?.Part?.first?.key,
                   let direct = Self.directPlayURL(serverURL: serverURL, token: token, partKey: key) else {
                 throw PlexSessionError.noPlayableURL
             }
-            url = direct
+            url = PlexPlaySessionURL.tag(direct, session: directPlaySession)
             headers = PlexProvider.directPlayHeaders(token: token)
         case .transcode(let step):
             guard let ratingKey = full.ratingKey,
@@ -390,7 +391,7 @@ final class PlexSession: ObservableObject {
             measuredKbps: measurement?.kbps,
             measuredAt: measurement?.at,
             startTime: startTime,
-            directPlaySessionID: sessionID == nil ? UUID().uuidString : nil
+            directPlaySessionID: sessionID == nil ? directPlaySession : nil
         )
     }
 

@@ -407,7 +407,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// Persistence key for this item's sticky subtitle adjustments (delay and
     /// height). Shared by both, so a title carries one identity.
-    var subtitleMediaKey: String { "plex:\(metadata.ratingKey ?? "unknown")" }
+    var subtitleMediaKey: String { TrackIntentStore.titleKey(ratingKey: metadata.ratingKey) ?? "plex:unknown" }
 
     /// The global subtitle height in stepper units. Published so the overlay
     /// re-renders on a step.
@@ -4107,7 +4107,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var startingTrackSelection: TrackPicks {
         let override = carriedAudioTrackId.flatMap { id in plexAudioTracksFromMetadata().contains { $0.id == id } ? id : nil }
         let start = TrackIntentResolver.startingPlexSelection(streams: metadata.Media?.first?.Part?.first?.Stream ?? [],
-                                                              audioOverride: override)
+                                                              audioOverride: override,
+                                                              titleKey: TrackIntentStore.titleKey(ratingKey: metadata.ratingKey))
         switch carriedSubtitleSelection {
         case .off:
             return TrackPicks(audio: start.audio, subtitle: .off)
@@ -4130,7 +4131,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             TrackIntentResolver.resolveAudio(intent: AudioIntent(from: $0), in: plexAudioTracksFromMetadata())?.id
         }
         let subtitle = picks.subtitle.flatMap {
-            TrackIntentResolver.resolveSubtitle(intent: SubtitleIntent(from: $0), in: plexSubtitleTracksFromMetadata())?.id
+            // The same track, not the preferred format: Prefer SRT stays out of it.
+            TrackIntentResolver.resolveSubtitle(intent: SubtitleIntent(from: $0), in: plexSubtitleTracksFromMetadata(),
+                                                prefersSRT: false)?.id
         }
         return TrackPicks(audio: audio, subtitle: SubtitlePick(subtitle))
     }
@@ -5138,9 +5141,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
         let picked = id.flatMap { id in subtitleTracks.first { $0.id == id } }
         TrackIntentStore.savePick(picked, audioLanguage: playingAudioLanguage)
-        if metadata.ratingKey != nil {
-            TrackIntentStore.saveTitleSubtitlePick(picked, in: subtitleTracks, forKey: subtitleMediaKey)
-        }
+        TrackIntentStore.saveTitleSubtitlePick(picked, in: subtitleTracks,
+                                               forKey: TrackIntentStore.titleKey(ratingKey: metadata.ratingKey),
+                                               audioLanguage: playingAudioLanguage)
     }
 
     // MARK: - Subtitle Search
@@ -5194,6 +5197,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 return showCompatibilityNotice(PlaybackNotice(title: String(localized: "Subtitles Didn't Arrive"), symbol: "captions.bubble"))
             }
             TrackIntentStore.savePick(arrived, audioLanguage: playingAudioLanguage)
+            // The title's earlier pick would win over the download when it reopens.
+            TrackIntentStore.forgetTitleSubtitlePick(forKey: TrackIntentStore.titleKey(ratingKey: metadata.ratingKey))
             tracks.subtitle = .track(arrived.id)
             hideCompatibilityNotice()
             enqueueStreamWork { vm in
@@ -5373,9 +5378,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // Generated subtitles carry on to the next item; preferRealSubtitlesOverGenerated decides.
         guard !showsGeneratedSubtitles else { return }
 
-        // 2. The track picked on this title last time it played.
-        if metadata.ratingKey != nil,
-           let track = TrackIntentStore.titleSubtitlePick(forKey: subtitleMediaKey, in: subtitleTracks) {
+        // 2. The track picked on this title last time it played, where the saved settings allow it.
+        if let key = TrackIntentStore.titleKey(ratingKey: metadata.ratingKey),
+           let track = TrackIntentStore.titleSubtitlePick(forKey: key, in: subtitleTracks),
+           TrackIntentResolver.allowsTitlePick(track) {
             noteCaptions("at start: this title's last pick, \(describeSubtitle(track.id))")
             selectSubtitleTrackWithoutSaving(id: track.id)
             return

@@ -132,17 +132,61 @@ final class TrackPreferenceTests: XCTestCase {
     /// even with the engine numbering the tracks differently.
     func testTitlePickFindsSameTrackAgain() {
         let plex = [sub(10, lang: "dan", codec: "srt"), sub(11, lang: "dan", codec: "srt"), sub(12, lang: "eng")]
-        TrackIntentStore.saveTitleSubtitlePick(plex[1], in: plex, forKey: "plex:1")
+        TrackIntentStore.saveTitleSubtitlePick(plex[1], in: plex, forKey: "plex:1", audioLanguage: "eng")
         let engine = [sub(3, lang: "da", codec: "subrip"), sub(4, lang: "da", codec: "subrip"), sub(5, lang: "en")]
         XCTAssertEqual(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: engine)?.id, 4)
         XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:2", in: engine))
     }
 
+    /// A pick the saved rules make anyway pins nothing.
+    func testTitlePickSavedOnlyWhenItOverridesTheRules() {
+        TrackIntentStore.subtitleIntent = .foreignAudio(language: "dan", hearingImpaired: false)
+        let tracks = [sub(1, lang: "dan"), sub(2, lang: "dan")]
+        TrackIntentStore.saveTitleSubtitlePick(tracks[0], in: tracks, forKey: "plex:1", audioLanguage: "eng")
+        XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks))
+        TrackIntentStore.saveTitleSubtitlePick(tracks[1], in: tracks, forKey: "plex:1", audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks)?.id, 2)
+        XCTAssertEqual(TrackIntentResolver.startingSubtitle(in: tracks, audioLanguage: "eng", titleKey: "plex:1")?.id, 2)
+    }
+
+    /// Settings still decide: Off, Forced Only and the system's Closed Captions + SDH.
+    func testTitlePickYieldsToSettings() {
+        let full = sub(2, lang: "dan")
+        XCTAssertFalse(TrackIntentResolver.allowsTitlePick(full, intent: .off, captionsAlwaysOn: false))
+        XCTAssertFalse(TrackIntentResolver.allowsTitlePick(
+            full, intent: .track(language: "dan", forced: true, hearingImpaired: false, codec: nil), captionsAlwaysOn: false))
+        XCTAssertFalse(TrackIntentResolver.allowsTitlePick(
+            full, intent: .foreignAudio(language: "dan", hearingImpaired: false), captionsAlwaysOn: true))
+        XCTAssertTrue(TrackIntentResolver.allowsTitlePick(
+            full, intent: .foreignAudio(language: "dan", hearingImpaired: false), captionsAlwaysOn: false))
+
+        let tracks = [sub(1, lang: "dan"), full]
+        TrackIntentStore.subtitleIntent = .foreignAudio(language: "dan", hearingImpaired: false)
+        TrackIntentStore.saveTitleSubtitlePick(full, in: tracks, forKey: "plex:1", audioLanguage: "eng")
+        TrackIntentStore.subtitleIntent = .off
+        if !SystemMediaAccessibility.captionsAlwaysOn {
+            XCTAssertNil(TrackIntentResolver.startingSubtitle(in: tracks, audioLanguage: "eng", titleKey: "plex:1"))
+        }
+    }
+
+    /// One Plex Home profile's pick doesn't start another profile on that track.
+    func testTitlePickIsPerProfile() {
+        let tracks = [sub(1, lang: "dan"), sub(2, lang: "dan")]
+        selectProfile(1)
+        TrackIntentStore.saveTitleSubtitlePick(tracks[1], in: tracks, forKey: "plex:1", audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks)?.id, 2)
+        selectProfile(2)
+        XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks))
+        selectProfile(1)
+        XCTAssertEqual(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks)?.id, 2)
+        selectProfile(nil)
+    }
+
     func testTitlePickOffForgetsAndMissingTrackIsNil() {
         let tracks = [sub(1, lang: "dan"), sub(2, lang: "dan", hi: true)]
-        TrackIntentStore.saveTitleSubtitlePick(tracks[1], in: tracks, forKey: "plex:1")
+        TrackIntentStore.saveTitleSubtitlePick(tracks[1], in: tracks, forKey: "plex:1", audioLanguage: "eng")
         XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: [sub(1, lang: "dan")]))
-        TrackIntentStore.saveTitleSubtitlePick(nil, in: tracks, forKey: "plex:1")
+        TrackIntentStore.saveTitleSubtitlePick(nil, in: tracks, forKey: "plex:1", audioLanguage: "eng")
         XCTAssertNil(TrackIntentStore.titleSubtitlePick(forKey: "plex:1", in: tracks))
     }
 

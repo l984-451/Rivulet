@@ -199,7 +199,7 @@ final class MacPlexPlayback: ObservableObject {
             needsStartingTracks = !isTranscoding
             // Plex reads the part's selection when a transcode session starts.
             if isTranscoding {
-                let start = TrackIntentResolver.startingPlexSelection(streams: plexStreams)
+                let start = TrackIntentResolver.startingPlexSelection(streams: plexStreams, titleKey: titleKey)
                 if start.audio != request.selectedPlexStreamID(streamType: 2)
                     || start.subtitle != SubtitlePick(request.selectedPlexStreamID(streamType: 3)) {
                     await plex.selectStream(start, in: loadingRequest)
@@ -504,15 +504,19 @@ final class MacPlexPlayback: ObservableObject {
     func selectSubtitle(_ id: Int?) {
         subtitlesPickedOff = id == nil
         let audio = mediaAudio.first { $0.id == selectedAudioID }
-        TrackIntentStore.savePick(
-            id.flatMap { id in mediaSubtitles.first { $0.id == id } },
-            audioLanguage: audio?.languageCode ?? audio?.language)
+        let picked = id.flatMap { id in mediaSubtitles.first { $0.id == id } }
+        TrackIntentStore.savePick(picked, audioLanguage: audio?.languageCode ?? audio?.language)
+        TrackIntentStore.saveTitleSubtitlePick(picked, in: mediaSubtitles, forKey: titleKey,
+                                               audioLanguage: audio?.languageCode ?? audio?.language)
         guard isTranscoding else { return player.selectSubtitleTrack(id: id) }
         chosenSubtitle = SubtitlePick(id)
         reload(quality: request.quality, plan: request.plan, streams: TrackPicks(audio: nil, subtitle: SubtitlePick(id)))
     }
 
     private var plexStreams: [PlexStream] { request.item.Media?.first?.Part?.first?.Stream ?? [] }
+
+    /// Where this title's own subtitle pick is kept.
+    private var titleKey: String? { TrackIntentStore.titleKey(ratingKey: request.item.ratingKey) }
 
     /// The audio a direct-play load opens on: the pick carried in, else a new item's starting
     /// pick. Otherwise the engine switches to it once it lists its tracks, which rebuilds the
@@ -643,9 +647,8 @@ final class MacPlexPlayback: ObservableObject {
             opened: audio.first { openedIndex != nil && $0.streamIndex == openedIndex }, in: audio)
         if let audioTrack, audioTrack.id != player.currentAudioTrackId { player.selectAudioTrack(id: audioTrack.id) }
 
-        let subtitle = TrackIntentResolver.resolveSubtitle(
-            intent: TrackIntentStore.effectiveSubtitleIntent, in: mediaSubtitles,
-            audioLanguage: audioTrack?.languageCode ?? audioTrack?.language)
+        let subtitle = TrackIntentResolver.startingSubtitle(
+            in: mediaSubtitles, audioLanguage: audioTrack?.languageCode ?? audioTrack?.language, titleKey: titleKey)
         if subtitle?.id != player.currentSubtitleTrackId { player.selectSubtitleTrack(id: subtitle?.id) }
     }
 

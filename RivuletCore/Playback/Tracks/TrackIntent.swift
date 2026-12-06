@@ -720,9 +720,10 @@ extension TrackIntentResolver {
     }
 
     /// The stream ids a title starts on, from the stored intents (the server's audio pick only
-    /// while no audio language is saved). The subtitle is always the saved choice's (#636).
+    /// while no audio language is saved). The subtitle is the title's own last pick, else the saved choice's (#636).
     /// `audioOverride` is the playing track, carried through a reload of the same title.
-    static func startingPlexSelection(streams: [PlexStream], audioOverride: Int? = nil) -> TrackPicks {
+    static func startingPlexSelection(streams: [PlexStream], audioOverride: Int? = nil,
+                                      titleKey: String? = nil) -> TrackPicks {
         let audio = streams.filter(\.isAudio).map { MediaTrack(from: $0) }
         let subtitles = streams.filter(\.isSubtitle).map { MediaTrack(from: $0) }
         let chosenAudio = audioOverride
@@ -730,8 +731,8 @@ extension TrackIntentResolver {
         let audioID = chosenAudio.flatMap { id in audio.contains { $0.id == id } ? id : nil }
             ?? resolveAudio(intent: TrackIntentStore.effectiveAudioIntent, in: audio)?.id
         let playing = audio.first { $0.id == audioID }
-        let subtitle = resolveSubtitle(intent: TrackIntentStore.effectiveSubtitleIntent, in: subtitles,
-                                       audioLanguage: playing?.languageCode ?? playing?.language)
+        let subtitle = startingSubtitle(in: subtitles, audioLanguage: playing?.languageCode ?? playing?.language,
+                                        titleKey: titleKey)
         return TrackPicks(audio: audioID, subtitle: SubtitlePick(subtitle?.id))
     }
 
@@ -875,7 +876,7 @@ extension TrackIntentStore {
 
     private static var titlePicks: [String: TitleSubtitlePick] {
         get {
-            defaults.data(forKey: titlePicksKey)
+            defaults.data(forKey: profileKey(titlePicksKey))
                 .flatMap { try? JSONDecoder().decode([String: TitleSubtitlePick].self, from: $0) } ?? [:]
         }
         set {
@@ -886,7 +887,7 @@ extension TrackIntentStore {
                     picks.removeValue(forKey: key)
                 }
             }
-            defaults.set(try? JSONEncoder().encode(picks), forKey: titlePicksKey)
+            defaults.set(try? JSONEncoder().encode(picks), forKey: profileKey(titlePicksKey))
         }
     }
 
@@ -895,14 +896,56 @@ extension TrackIntentStore {
         titlePicks[key]?.track(in: tracks)
     }
 
-    /// Remembers a player pick for the title `key`; nil (Off) forgets it, so the saved rules decide.
-    static func saveTitleSubtitlePick(_ track: MediaTrack?, in tracks: [MediaTrack], forKey key: String) {
+    /// The key a title's pick is kept under, shared by every player (and the subtitle delay).
+    static func titleKey(ratingKey: String?) -> String? {
+        ratingKey.map { "plex:\($0)" }
+    }
+
+    /// Remembers a player pick for the title `key`, after `savePick`, only where it overrides what
+    /// the saved rules would choose. Off, or a pick the rules make anyway, forgets it.
+    static func saveTitleSubtitlePick(_ track: MediaTrack?, in tracks: [MediaTrack], forKey key: String?,
+                                      audioLanguage: String?) {
+        guard let key else { return }
+        let ruled = TrackIntentResolver.resolveSubtitle(intent: effectiveSubtitleIntent, in: tracks,
+                                                        audioLanguage: audioLanguage)
         var picks = titlePicks
-        picks[key] = track.flatMap { TitleSubtitlePick(track: $0, in: tracks) }
+        picks[key] = track.flatMap { $0.id == ruled?.id ? nil : TitleSubtitlePick(track: $0, in: tracks) }
+        titlePicks = picks
+    }
+
+    /// Forgets the title `key`'s pick, so the saved rules decide when it reopens.
+    static func forgetTitleSubtitlePick(forKey key: String?) {
+        guard let key else { return }
+        var picks = titlePicks
+        picks[key] = nil
         titlePicks = picks
     }
 
     static func resetTitleSubtitlePicks() {
+        defaults.removeObject(forKey: profileKey(titlePicksKey))
         defaults.removeObject(forKey: titlePicksKey)
+    }
+}
+
+extension TrackIntentResolver {
+    /// Whether the saved settings let a title's own pick stand: never with subtitles Off, only a
+    /// forced track under Forced Only, and only an SDH track while the system's Closed Captions + SDH is on.
+    static func allowsTitlePick(_ track: MediaTrack, intent: SubtitleIntent = TrackIntentStore.effectiveSubtitleIntent,
+                                captionsAlwaysOn: Bool = SystemMediaAccessibility.captionsAlwaysOn) -> Bool {
+        if captionsAlwaysOn && !track.isHearingImpaired { return false }
+        switch intent {
+        case .off: return false
+        case .track(_, true, _, _): return track.isForced
+        case .track, .foreignAudio: return true
+        }
+    }
+
+    /// The subtitle a title starts on: its own last pick where the settings allow it, else the saved rules.
+    static func startingSubtitle(in tracks: [MediaTrack], audioLanguage: String?, titleKey: String?) -> MediaTrack? {
+        if let titleKey, let pick = TrackIntentStore.titleSubtitlePick(forKey: titleKey, in: tracks),
+           allowsTitlePick(pick) {
+            return pick
+        }
+        return resolveSubtitle(intent: TrackIntentStore.effectiveSubtitleIntent, in: tracks, audioLanguage: audioLanguage)
     }
 }

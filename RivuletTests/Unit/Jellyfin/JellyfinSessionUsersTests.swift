@@ -144,10 +144,10 @@ final class JellyfinSessionUsersTests: XCTestCase {
         respondWithKid()
         kidIsSignedIn()
         try await JellyfinSession.addUser(username: "kid", password: "", transport: kidServer.transport)
-        let before = SyncedAccountKind.jellyfin.export()
+        let before = await SyncedAccountKind.jellyfin.export()
 
         await JellyfinSession.switchUser(to: "kid-1", transport: kidServer.transport)
-        let after = SyncedAccountKind.jellyfin.export()
+        let after = await SyncedAccountKind.jellyfin.export()
 
         XCTAssertEqual(JellyfinSession.account?.userID, "kid-1")
         XCTAssertEqual(before, after, "the vault entry is byte for byte what it was")
@@ -157,7 +157,8 @@ final class JellyfinSessionUsersTests: XCTestCase {
 
         // Removing the original here leaves the vault with nothing from this device.
         await JellyfinSession.removeUser("user-1", isShared: { _ in true }, transport: noNetwork)
-        XCTAssertTrue(SyncedAccountKind.jellyfin.export().isEmpty)
+        let exports = await SyncedAccountKind.jellyfin.export()
+        XCTAssertTrue(exports.isEmpty)
     }
 
     func test_playbackStartedAsOneUser_keepsThatUsersProviderAfterASwitch() async throws {

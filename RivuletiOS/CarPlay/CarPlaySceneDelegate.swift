@@ -29,6 +29,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var failure: AnyCancellable?
     private var searching: Task<[CPListItem], Never>?
     private var searchResults: [CPListItem] = []
+    /// Row art scaled to the row, by artwork URL.
+    private let rowImages = NSCache<NSURL, UIImage>()
     /// CarPlay can launch the app with no window, so the first load runs after the scene connects.
     private var isStarting = true
 
@@ -330,7 +332,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let show = item.seasonShow
         let row = CPListItem(text: show?.displayTitle ?? item.displayTitle,
                              detailText: show == nil ? item.subtitle : item.seasonLabel,
-                             image: url.flatMap { IOSArtworkCache.shared.cachedImage(for: $0) })
+                             image: url.flatMap { rowImage($0, IOSArtworkCache.shared.cachedImage(for: $0)) })
         if item.isPlayable {
             row.playbackConfiguration = CPPlaybackConfiguration(
                 preferredPresentation: .video,
@@ -352,7 +354,27 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             let target = show ?? item
             row.handler = { [weak self] _, done in Task { await self?.openShow(target); done() } }
         }
-        if row.image == nil, let url { Task { row.setImage(await IOSArtworkCache.shared.image(for: url)) } }
+        if row.image == nil, let url {
+            Task { row.setImage(rowImage(url, await IOSArtworkCache.shared.image(for: url))) }
+        }
         return row
+    }
+
+    /// CarPlay PNG-encodes every row's image on the main thread at each update, so a row
+    /// gets its art at the size the car draws it, never the full poster.
+    private func rowImage(_ url: URL, _ image: UIImage?) -> UIImage? {
+        if let scaled = rowImages.object(forKey: url as NSURL) { return scaled }
+        guard let image, image.size.width > 0, image.size.height > 0 else { return nil }
+        let box = CPListItem.maximumImageSize
+        let fit = min(box.width / image.size.width, box.height / image.size.height, 1)
+        let size = CGSize(width: (image.size.width * fit).rounded(), height: (image.size.height * fit).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        let scale = interfaceController?.carTraitCollection.displayScale ?? 0
+        format.scale = scale > 0 ? scale : 2
+        let scaled = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        rowImages.setObject(scaled, forKey: url as NSURL)
+        return scaled
     }
 }

@@ -38,10 +38,13 @@ extension PlexSession {
 
     /// The episode Play should start for a show or season: On Deck when Plex
     /// has one, otherwise the next unfinished episode of the first real season.
+    /// A leaf (a photo-library clip, a track) plays itself.
     func playableTarget(for item: PlexMetadata) async throws -> PlexMetadata {
         if item.isPlayable { return item }
         let full = try await metadata(for: item)
         if let next = full.OnDeck?.Metadata?.first { return next }
+        // PMS answers a children request on a leaf with 400 (GlitchTip RIVULET-6C).
+        guard full.type == "show" || full.type == "season" else { return full }
         var season = full
         if full.type == "show" {
             let seasons = try await children(of: full)

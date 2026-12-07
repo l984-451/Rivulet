@@ -47,6 +47,7 @@ enum SettingsUsageTelemetry {
         values["track.subtitleMode"] = SubtitleMode.current.rawValue
         values["track.subtitleLanguage"] = TrackIntentStore.subtitleLanguage
         values["track.subtitleSDH"] = String(TrackIntentStore.subtitleSDH)
+        values["track.subtitlePreferSRT"] = String(TrackIntentStore.prefersSRT)
         values["track.audioLanguage"] = TrackIntentStore.audioIntent.map { TrackLanguage.normalize($0.language) } ?? "default"
         values["streaming.home"] = StreamingQuality.setting(home: true, defaults: defaults).rawValue
         values["streaming.away"] = StreamingQuality.setting(home: false, defaults: defaults).rawValue

@@ -165,6 +165,9 @@ struct MacPlaybackSettingsView: View {
             Toggle("SDH Subtitles", isOn: trackBinding(get: { TrackIntentStore.subtitleSDH },
                                                        set: { TrackIntentStore.setSubtitles(sdh: $0) }))
                 .disabled(!subtitlesOn)
+            Toggle("Prefer SRT Subtitles", isOn: trackBinding(get: { TrackIntentStore.prefersSRT },
+                                                              set: { TrackIntentStore.prefersSRT = $0 }))
+                .disabled(!subtitlesOn)
         } header: {
             Text("Audio & Subtitles")
         } footer: {

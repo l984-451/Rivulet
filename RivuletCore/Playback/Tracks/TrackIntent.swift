@@ -316,9 +316,10 @@ enum TrackIntentResolver {
     /// Returns `nil` for off. A nil from no matching track must not rewrite the stored intent.
     ///
     /// Ladder for `.track(language:forced:hearingImpaired:codec:)`:
-    ///   1. language + forced + hearingImpaired + codec
+    ///   1. language + forced + hearingImpaired + codec (SRT when `prefersSRT`,
+    ///      else the codec of the last pick)
     ///   2. language + forced + hearingImpaired
-    ///   3. language + forced
+    ///   3. language + forced (an SRT track first when `prefersSRT`)
     ///   4. regular intent only: a forced track in the language (#425, files that
     ///      flag full subtitles forced). A forced intent never takes a full track.
     ///   5. off
@@ -326,7 +327,8 @@ enum TrackIntentResolver {
     /// `.foreignAudio` asks for full subtitles when `audioLanguage` is known
     /// and differs, falling back to forced; otherwise forced only.
     static func resolveSubtitle(intent: SubtitleIntent, in tracks: [MediaTrack],
-                                audioLanguage: String? = nil) -> MediaTrack? {
+                                audioLanguage: String? = nil,
+                                prefersSRT: Bool = TrackIntentStore.prefersSRT) -> MediaTrack? {
         switch intent {
         case .off:
             return nil
@@ -334,11 +336,13 @@ enum TrackIntentResolver {
         case let .foreignAudio(language, hearingImpaired):
             if TrackLanguage.isForeign(audioLanguage, to: language),
                let full = resolveSubtitle(intent: .track(language: language, forced: false,
-                                                         hearingImpaired: hearingImpaired, codec: nil), in: tracks) {
+                                                         hearingImpaired: hearingImpaired, codec: nil), in: tracks,
+                                          prefersSRT: prefersSRT) {
                 return full
             }
             return resolveSubtitle(intent: .track(language: language, forced: true,
-                                                  hearingImpaired: hearingImpaired, codec: nil), in: tracks)
+                                                  hearingImpaired: hearingImpaired, codec: nil), in: tracks,
+                                   prefersSRT: prefersSRT)
 
         case let .track(language, forced, hearingImpaired, codec):
             // Every tier requires language AND the forced bit to agree.
@@ -349,14 +353,19 @@ enum TrackIntentResolver {
             guard !base.isEmpty else {
                 guard !forced else { return nil }
                 return resolveSubtitle(intent: .track(language: language, forced: true,
-                                                      hearingImpaired: hearingImpaired, codec: codec), in: tracks)
+                                                      hearingImpaired: hearingImpaired, codec: codec), in: tracks,
+                                       prefersSRT: prefersSRT)
             }
 
+            // The setting outranks the format of the last pick, so a title without SRT doesn't
+            // turn the preference off for the next one.
+            let wantedCodec = prefersSRT ? "srt" : codec
+
             // 1. + hearingImpaired + codec
-            if let codec, !codec.isEmpty {
+            if let wantedCodec, !wantedCodec.isEmpty {
                 if let exact = base.first(where: {
                     $0.isHearingImpaired == hearingImpaired
-                        && TrackCodec.matches($0.codec, codec)
+                        && TrackCodec.matches($0.codec, wantedCodec)
                 }) {
                     return exact
                 }
@@ -368,6 +377,9 @@ enum TrackIntentResolver {
             }
 
             // 3. language + forced only
+            if prefersSRT, let srt = base.first(where: { TrackCodec.matches($0.codec, "srt") }) {
+                return srt
+            }
             return base.first
         }
     }
@@ -476,6 +488,7 @@ enum TrackIntentStore {
     private static let audioKey = "trackIntent.audio"
     private static let resumeKey = "trackIntent.subtitleResume"
     private static let migratedKey = "trackIntent.migratedFromLegacy"
+    private static let preferSRTKey = "trackIntent.preferSRT"
 
     // Legacy keys (the old SubtitlePreferenceManager / AudioPreferenceManager)
     private static let legacyAudioLanguageKey = "audioPreferenceLanguage"
@@ -540,6 +553,12 @@ enum TrackIntentStore {
                                              audioLanguage: audioLanguage)
         subtitleIntent = saved.intent
         subtitleResume = saved.resume
+    }
+
+    /// Settings' Prefer SRT: an SRT track wins over other formats in the chosen language.
+    static var prefersSRT: Bool {
+        get { storedData(preferSRTKey).flatMap { try? JSONDecoder().decode(Bool.self, from: $0) } ?? false }
+        set { store(newValue, preferSRTKey) }
     }
 
     /// Whether the user has ever explicitly expressed a subtitle intent.
@@ -667,7 +686,7 @@ enum TrackIntentStore {
     /// Test seam: wipe all current + legacy keys.
     static func resetAll() {
         for key in [
-            subtitleKey, audioKey, resumeKey, migratedKey,
+            subtitleKey, audioKey, resumeKey, migratedKey, preferSRTKey,
             legacyAudioLanguageKey, legacyAudioJSONKey, legacyAudioMigratedKey,
             legacySubEnabledKey, legacySubLanguageKey, legacySubCodecKey,
             legacySubHIKey, legacySubJSONKey, legacySubMigratedKey
@@ -701,9 +720,10 @@ extension TrackIntentResolver {
     }
 
     /// The stream ids a title starts on, from the stored intents (the server's audio pick only
-    /// while no audio language is saved). The subtitle is always the saved choice's (#636).
+    /// while no audio language is saved). The subtitle is the title's own last pick, else the saved choice's (#636).
     /// `audioOverride` is the playing track, carried through a reload of the same title.
-    static func startingPlexSelection(streams: [PlexStream], audioOverride: Int? = nil) -> TrackPicks {
+    static func startingPlexSelection(streams: [PlexStream], audioOverride: Int? = nil,
+                                      titleKey: String? = nil) -> TrackPicks {
         let audio = streams.filter(\.isAudio).map { MediaTrack(from: $0) }
         let subtitles = streams.filter(\.isSubtitle).map { MediaTrack(from: $0) }
         let chosenAudio = audioOverride
@@ -711,8 +731,8 @@ extension TrackIntentResolver {
         let audioID = chosenAudio.flatMap { id in audio.contains { $0.id == id } ? id : nil }
             ?? resolveAudio(intent: TrackIntentStore.effectiveAudioIntent, in: audio)?.id
         let playing = audio.first { $0.id == audioID }
-        let subtitle = resolveSubtitle(intent: TrackIntentStore.effectiveSubtitleIntent, in: subtitles,
-                                       audioLanguage: playing?.languageCode ?? playing?.language)
+        let subtitle = startingSubtitle(in: subtitles, audioLanguage: playing?.languageCode ?? playing?.language,
+                                        titleKey: titleKey)
         return TrackPicks(audio: audioID, subtitle: SubtitlePick(subtitle?.id))
     }
 
@@ -806,4 +826,126 @@ extension TrackLanguage {
 
     /// `choices` in display order.
     static var sortedChoices: [String] { choices.sorted { displayName($0) < displayName($1) } }
+}
+
+// MARK: - Per-Title Pick
+
+/// The subtitle track picked in the player for one title, found again when the title reopens.
+/// Track ids differ between the server's list and the engine's, so it is kept as the track's
+/// shape plus its place among the title's tracks of that shape.
+struct TitleSubtitlePick: Codable, Equatable {
+    let language: String
+    let codec: String
+    let forced: Bool
+    let hearingImpaired: Bool
+    /// Which of the title's tracks with this shape, counted from 0.
+    let ordinal: Int
+    var savedAt: Date = Date()
+
+    init?(track: MediaTrack, in tracks: [MediaTrack]) {
+        let twins = tracks.filter { Self.sameShape($0, track) }
+        guard let ordinal = twins.firstIndex(where: { $0.id == track.id }) else { return nil }
+        language = TrackLanguage.normalize(track.languageCode ?? track.language)
+        codec = TrackCodec.normalize(track.codec)
+        forced = track.isForced
+        hearingImpaired = track.isHearingImpaired
+        self.ordinal = ordinal
+    }
+
+    /// The track this pick names in `tracks`, if the title still has it.
+    func track(in tracks: [MediaTrack]) -> MediaTrack? {
+        let twins = tracks.filter {
+            TrackLanguage.normalize($0.languageCode ?? $0.language) == language
+                && TrackCodec.normalize($0.codec) == codec
+                && $0.isForced == forced && $0.isHearingImpaired == hearingImpaired
+        }
+        return twins.indices.contains(ordinal) ? twins[ordinal] : nil
+    }
+
+    private static func sameShape(_ a: MediaTrack, _ b: MediaTrack) -> Bool {
+        TrackLanguage.normalize(a.languageCode ?? a.language) == TrackLanguage.normalize(b.languageCode ?? b.language)
+            && TrackCodec.normalize(a.codec) == TrackCodec.normalize(b.codec)
+            && a.isForced == b.isForced && a.isHearingImpaired == b.isHearingImpaired
+    }
+}
+
+extension TrackIntentStore {
+    private static let titlePicksKey = "trackIntent.titleSubtitlePicks"
+    /// The most titles remembered; the oldest picks go first.
+    static let titlePicksLimit = 500
+
+    private static var titlePicks: [String: TitleSubtitlePick] {
+        get {
+            defaults.data(forKey: profileKey(titlePicksKey))
+                .flatMap { try? JSONDecoder().decode([String: TitleSubtitlePick].self, from: $0) } ?? [:]
+        }
+        set {
+            var picks = newValue
+            if picks.count > titlePicksLimit {
+                for key in picks.sorted(by: { $0.value.savedAt < $1.value.savedAt })
+                    .prefix(picks.count - titlePicksLimit).map(\.key) {
+                    picks.removeValue(forKey: key)
+                }
+            }
+            defaults.set(try? JSONEncoder().encode(picks), forKey: profileKey(titlePicksKey))
+        }
+    }
+
+    /// The subtitle track picked for the title `key` last time it played, if it still has it.
+    static func titleSubtitlePick(forKey key: String, in tracks: [MediaTrack]) -> MediaTrack? {
+        titlePicks[key]?.track(in: tracks)
+    }
+
+    /// The key a title's pick is kept under, shared by every player (and the subtitle delay).
+    static func titleKey(ratingKey: String?) -> String? {
+        ratingKey.map { "plex:\($0)" }
+    }
+
+    /// Remembers a player pick for the title `key`, after `savePick`, only where it overrides what
+    /// the saved rules would choose. Off, or a pick the rules make anyway, forgets it.
+    static func saveTitleSubtitlePick(_ track: MediaTrack?, in tracks: [MediaTrack], forKey key: String?,
+                                      audioLanguage: String?) {
+        guard let key else { return }
+        let ruled = TrackIntentResolver.resolveSubtitle(intent: effectiveSubtitleIntent, in: tracks,
+                                                        audioLanguage: audioLanguage)
+        var picks = titlePicks
+        picks[key] = track.flatMap { $0.id == ruled?.id ? nil : TitleSubtitlePick(track: $0, in: tracks) }
+        titlePicks = picks
+    }
+
+    /// Forgets the title `key`'s pick, so the saved rules decide when it reopens.
+    static func forgetTitleSubtitlePick(forKey key: String?) {
+        guard let key else { return }
+        var picks = titlePicks
+        picks[key] = nil
+        titlePicks = picks
+    }
+
+    static func resetTitleSubtitlePicks() {
+        defaults.removeObject(forKey: profileKey(titlePicksKey))
+        defaults.removeObject(forKey: titlePicksKey)
+    }
+}
+
+extension TrackIntentResolver {
+    /// Whether the saved settings let a title's own pick stand: never with subtitles Off, only a
+    /// forced track under Forced Only, and only an SDH track while the system's Closed Captions + SDH is on.
+    static func allowsTitlePick(_ track: MediaTrack, intent: SubtitleIntent = TrackIntentStore.effectiveSubtitleIntent,
+                                captionsAlwaysOn: Bool = SystemMediaAccessibility.captionsAlwaysOn) -> Bool {
+        if captionsAlwaysOn && !track.isHearingImpaired { return false }
+        switch intent {
+        case .off: return false
+        case .track(_, true, _, _): return track.isForced
+        case .track, .foreignAudio: return true
+        }
+    }
+
+    /// The subtitle a title starts on: its own last pick where the settings allow it, else the saved rules.
+    static func startingSubtitle(in tracks: [MediaTrack], audioLanguage: String?, titleKey: String?) -> MediaTrack? {
+        if let titleKey, let pick = TrackIntentStore.titleSubtitlePick(forKey: titleKey, in: tracks),
+           allowsTitlePick(pick) {
+            return pick
+        }
+        return resolveSubtitle(intent: TrackIntentStore.effectiveSubtitleIntent, in: tracks, audioLanguage: audioLanguage)
+    }
 }

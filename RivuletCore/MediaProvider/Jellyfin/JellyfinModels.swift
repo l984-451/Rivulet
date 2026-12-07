@@ -223,6 +223,8 @@ nonisolated struct JFMediaSource: Decodable, Sendable {
     let bitrate: Int?
     let runTimeTicks: Int64?
     let supportsDirectPlay: Bool?
+    /// "Half-SBS", "Full-SBS", etc. on a 3D source; absent for 2D.
+    let stereo3DFormat: String?
     /// Relative path (carries ApiKey and PlaySessionId) of the server's HLS
     /// transcode, present when the server can transcode this source.
     let transcodingUrl: String?

@@ -45,6 +45,7 @@ final class HeroOverlayCell: UICollectionViewCell {
         let onIndexChanged: (Int, PlexMetadata, HeroPageDirection) -> Void
         let onInfo: (PlexMetadata) -> Void
         let onPlay: (PlexMetadata) -> Void
+        var onVersions: ((PlexMetadata) -> Void)? = nil
     }
 
     /// MediaItem configuration, used by MediaLibraryViewController when `config.showHero` is set.
@@ -55,6 +56,7 @@ final class HeroOverlayCell: UICollectionViewCell {
         let onPlay: (MediaItem) -> Void
         let onInfo: (MediaItem) -> Void
         var onToggleWatchlist: ((MediaItem) -> Void)? = nil
+        var onVersions: ((MediaItem) -> Void)? = nil
         /// The server badge for a slide, nil for none.
         var badge: ((MediaItem) -> String?)? = nil
     }
@@ -63,6 +65,7 @@ final class HeroOverlayCell: UICollectionViewCell {
         overlay.onIndexChanged = config.onIndexChanged
         overlay.onInfo = config.onInfo
         overlay.onPlay = config.onPlay
+        overlay.onVersions = config.onVersions
         overlay.configure(
             items: config.items,
             serverURL: config.serverURL,
@@ -79,6 +82,7 @@ final class HeroOverlayCell: UICollectionViewCell {
             onPlay: config.onPlay,
             onInfo: config.onInfo,
             onToggleWatchlist: config.onToggleWatchlist,
+            onVersions: config.onVersions,
             badge: config.badge
         )
     }

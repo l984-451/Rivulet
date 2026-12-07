@@ -25,6 +25,7 @@ extension VersionRanking {
         let video = source.videoTracks.first
         return Key(tier: tier(label: source.videoResolution, height: video?.height),
                    range: rangeRank(video?.videoRange ?? .sdr),
+                   is3D: source.is3D,
                    bitrate: source.bitrate ?? 0)
     }
 

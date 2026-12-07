@@ -37,6 +37,8 @@ final class HeroOverlayView: UIView {
     var onIndexChanged: ((Int, PlexMetadata, HeroPageDirection) -> Void)?
     var onInfo: ((PlexMetadata) -> Void)?
     var onPlay: ((PlexMetadata) -> Void)?
+    /// Versions button: pick which file plays, as the detail page does (#894).
+    var onVersions: ((PlexMetadata) -> Void)?
     /// False while something covers Home (a player, a preview): the timer
     /// then waits for the next interval instead of paging unseen.
     var autoAdvanceGate: (() -> Bool)?
@@ -170,6 +172,14 @@ final class HeroOverlayView: UIView {
     private var pageCount: Int {
         if let mediaItemOverlay, !mediaItemOverlay.isHidden { return mediaItemOverlay.pageCount }
         return items.count
+    }
+
+    /// Where the versions popup anchors: the visible row's versions button.
+    func versionPickerAnchorFrame() -> CGRect? {
+        if let mediaItemOverlay, !mediaItemOverlay.isHidden {
+            return mediaItemOverlay.versionPickerAnchorFrame()
+        }
+        return buttonRow.versionPickerAnchorFrame()
     }
 
     /// Restarted on every page change and every focus move inside the hero.
@@ -338,6 +348,10 @@ final class HeroOverlayView: UIView {
             guard let self, let item = self.currentItem else { return }
             self.onInfo?(item)
         }
+        buttonRow.onVersions = { [weak self] in
+            guard let self, let item = self.currentItem else { return }
+            self.onVersions?(item)
+        }
         buttonRow.onNext = { [weak self] in self?.advance() }
         buttonRow.onPrevious = { [weak self] in
             guard let self, self.currentIndex > 0 else { return }
@@ -352,9 +366,18 @@ final class HeroOverlayView: UIView {
             let tmdb = resolvedTmdbId(for: item)
             let onList = tmdb.map { PlexWatchlistService.shared.contains(tmdbId: $0) } ?? false
             buttonRow.isOnWatchlist = onList
+            buttonRow.hasVersions = Self.holdsMultipleVersions(item)
         } else {
             buttonRow.isOnWatchlist = false
+            buttonRow.hasVersions = false
         }
+    }
+
+    /// Two or more files on a movie or episode: the hero's Versions button (#894),
+    /// the same gate the tile menu's "Play Version" uses.
+    static func holdsMultipleVersions(_ item: PlexMetadata) -> Bool {
+        guard let type = item.type, type == "movie" || type == "episode" else { return false }
+        return Set((item.Media ?? []).map(\.id)).count >= 2
     }
 
     private func handlePlay() {
@@ -462,6 +485,7 @@ final class HeroOverlayView: UIView {
         onPlay: @escaping (MediaItem) -> Void,
         onInfo: @escaping (MediaItem) -> Void,
         onToggleWatchlist: ((MediaItem) -> Void)? = nil,
+        onVersions: ((MediaItem) -> Void)? = nil,
         badge: ((MediaItem) -> String?)? = nil
     ) {
         configurationGeneration += 1
@@ -489,6 +513,7 @@ final class HeroOverlayView: UIView {
         mediaItemOverlay?.isHidden = false
         mediaItemOverlay?.onPaged = { [weak self] in self?.updateAutoAdvanceTimer() }
         mediaItemOverlay?.onToggleWatchlist = onToggleWatchlist
+        mediaItemOverlay?.onVersions = onVersions
         mediaItemOverlay?.badge = badge
         mediaItemOverlay?.configure(
             items: mediaItems,
@@ -531,6 +556,8 @@ final class MediaItemHeroOverlayView: UIView {
     var onIndexChanged: ((Int, MediaItem, HeroPageDirection) -> Void)?
     var onPlay: ((MediaItem) -> Void)?
     var onInfo: ((MediaItem) -> Void)?
+    /// Versions button: pick which file plays, as the detail page does (#894).
+    var onVersions: ((MediaItem) -> Void)?
     /// nil hides the watchlist circle: only Discover has a watchlist to
     /// toggle from the hero.
     var onToggleWatchlist: ((MediaItem) -> Void)? {
@@ -541,6 +568,11 @@ final class MediaItemHeroOverlayView: UIView {
     var onPaged: (() -> Void)?
 
     var pageCount: Int { items.count }
+
+    /// Where the versions popup anchors: the versions button in window coordinates.
+    func versionPickerAnchorFrame() -> CGRect? {
+        buttonRow.versionPickerAnchorFrame()
+    }
 
     func setDotProgress(duration: TimeInterval?) { pagingDots.setProgress(duration: duration) }
 
@@ -632,6 +664,13 @@ final class MediaItemHeroOverlayView: UIView {
         prefetchNextBackdrop()
         buttonRow.canAdvance = items.count > 1
         buttonRow.canRetreat = currentIndex > 0
+        buttonRow.hasVersions = currentItem.map(Self.holdsMultipleVersions) ?? false
+    }
+
+    /// Two or more files on a movie or episode: the hero's Versions button (#894),
+    /// the same gate the tile menu's "Play Version" uses.
+    static func holdsMultipleVersions(_ item: MediaItem) -> Bool {
+        (item.kind == .movie || item.kind == .episode) && (item.versionCount ?? 0) >= 2
     }
 
     // MARK: - Focus
@@ -720,6 +759,7 @@ final class MediaItemHeroOverlayView: UIView {
         if let item = currentItem { onIndexChanged?(newIndex, item, direction) }
         buttonRow.canAdvance = items.count > 1
         buttonRow.canRetreat = currentIndex > 0
+        buttonRow.hasVersions = currentItem.map(Self.holdsMultipleVersions) ?? false
         // Advance the dots NOW, on the press, with the backdrop image.
         renderPagingDots()
         prefetchNextBackdrop()
@@ -775,6 +815,10 @@ final class MediaItemHeroOverlayView: UIView {
         buttonRow.onInfo = { [weak self] in
             guard let self, let item = self.currentItem else { return }
             self.onInfo?(item)
+        }
+        buttonRow.onVersions = { [weak self] in
+            guard let self, let item = self.currentItem else { return }
+            self.onVersions?(item)
         }
         buttonRow.onNext = { [weak self] in self?.advance() }
         buttonRow.onPrevious = { [weak self] in

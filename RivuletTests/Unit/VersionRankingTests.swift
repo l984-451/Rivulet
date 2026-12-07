@@ -8,13 +8,15 @@ import XCTest
 final class VersionRankingTests: XCTestCase {
 
     private func source(_ id: String, res: String? = nil, height: Int? = nil,
-                        range: VideoTrack.VideoRange = .sdr, bitrate: Int? = nil) -> MediaSource {
+                        range: VideoTrack.VideoRange = .sdr, bitrate: Int? = nil,
+                        is3D: Bool = false) -> MediaSource {
         let video = height.map {
             VideoTrack(id: "v\(id)", codec: "hevc", profile: nil, level: nil, width: nil, height: $0,
                        frameRate: nil, bitrate: nil, videoRange: range, isDefault: true, scanType: nil)
         }
         return MediaSource(id: id, container: "mkv", duration: 100, bitrate: bitrate, fileSize: nil,
-                           fileName: nil, videoResolution: res, videoTracks: video.map { [$0] } ?? [],
+                           fileName: nil, is3D: is3D, videoResolution: res,
+                           videoTracks: video.map { [$0] } ?? [],
                            audioTracks: [], subtitleTracks: [], streamKind: .directPlay, streamURL: nil)
     }
 
@@ -44,6 +46,38 @@ final class VersionRankingTests: XCTestCase {
             source("uhd-sdr", height: 2160, bitrate: 1_000_000),
         ])
         XCTAssertEqual(ranked.map(\.id), ["uhd-sdr", "hd-dv", "hd-sdr-fat"])
+    }
+
+    func test_ordered_2DBeats3DAtSameTierAndRange() {
+        // #894: no Apple TV outputs 3D, so a 3D edition loses to a 2D one it would
+        // otherwise win on bitrate. Tier still outranks it.
+        let ranked = VersionRanking.ordered([
+            source("uhd-3d-fat", height: 2160, bitrate: 60_000_000, is3D: true),
+            source("uhd-2d", height: 2160, bitrate: 10_000_000),
+            source("hd-3d", height: 1080, bitrate: 50_000_000, is3D: true),
+        ])
+        XCTAssertEqual(ranked.map(\.id), ["uhd-2d", "uhd-3d-fat", "hd-3d"])
+    }
+
+    func test_plex_videoLayoutAndFileNameMark3D() throws {
+        let media = try plexMedia("""
+        [{"id":1,"videoResolution":"1080","bitrate":20000,
+          "Part":[{"id":1,"key":"/a","file":"/movies/Avatar.3D.mkv"}]},
+         {"id":2,"videoResolution":"1080","bitrate":15000,"videoLayout":"left-right",
+          "Part":[{"id":2,"key":"/b","file":"/movies/other.mkv"}]},
+         {"id":3,"videoResolution":"1080","bitrate":30000,
+          "Part":[{"id":3,"key":"/c","file":"/movies/Avatar.2009.1080p.mkv"}]}]
+        """)
+        let selection = VersionRanking.select(.best, in: media)
+        XCTAssertEqual(selection.media.first?.id, 3)
+    }
+
+    func test_nameSays3D_matchesTheWordOnly() {
+        XCTAssertTrue(VersionRanking.nameSays3D("Avatar (2009) 3D.mkv"))
+        XCTAssertTrue(VersionRanking.nameSays3D("Movie.3D.BluRay.iso"))
+        XCTAssertFalse(VersionRanking.nameSays3D("3DMov.mkv"))
+        XCTAssertFalse(VersionRanking.nameSays3D("3000 Miles.mkv"))
+        XCTAssertFalse(VersionRanking.nameSays3D(nil))
     }
 
     func test_ordered_missingBitrateCountsAsZero() {

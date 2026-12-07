@@ -331,6 +331,7 @@ enum JellyfinMediaMapper {
             fileSize: src.size,
             fileName: src.name,
             versionName: src.name,
+            is3D: (src.stereo3DFormat ?? "None") != "None" || VersionRanking.nameSays3D(src.name),
             videoResolution: nil,
             videoTracks: streams.compactMap { videoTrack($0) },
             audioTracks: streams.compactMap {

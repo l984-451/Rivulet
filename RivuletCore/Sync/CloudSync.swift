@@ -64,7 +64,7 @@ final class CloudSync: ObservableObject {
         let center = NotificationCenter.default
         center.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] note in
             let reason = note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
-            Task { @MainActor [weak self] in self?.keyValueStoreChanged(reason: reason) }
+            Task { @MainActor [weak self] in await self?.keyValueStoreChanged(reason: reason) }
         }
         center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.scheduleReconcile() }
@@ -144,26 +144,26 @@ final class CloudSync: ObservableObject {
         let identity = await vault.accountIdentity()
         guard check == accountCheck else { return }
         guard let identity, isEnabled else { accountsReady = true; return }
-        noteAppleAccount(identity)
+        await noteAppleAccount(identity)
         identityKnown = true
         scheduleAccountSync(after: .zero)
     }
 
     /// A different Apple account since the last look: take its settings, and keep this device's
     /// preferences and sign-ins out of it until they are changed here.
-    private func noteAppleAccount(_ identity: String) {
+    private func noteAppleAccount(_ identity: String) async {
         defer { switchAnnounced = false }
         let print = SHA256.hash(data: Data(identity.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let previous = defaults.string(forKey: SyncCatalog.accountPrintKey)
         defaults.set(print, forKey: SyncCatalog.accountPrintKey)
         guard let previous, previous != print, !switchAnnounced else { return }
         DiagLog.notice(.sync, "Apple account changed")
-        accountSwitched()
+        await accountSwitched()
     }
 
-    private func accountSwitched() {
+    private func accountSwitched() async {
         mirror?.holdLocalValues()
-        coordinator.accountChanged()
+        await coordinator.accountChanged()
         reconcile()
     }
 
@@ -231,11 +231,11 @@ final class CloudSync: ObservableObject {
         }
     }
 
-    private func keyValueStoreChanged(reason: Int?) {
+    private func keyValueStoreChanged(reason: Int?) async {
         switch reason {
         case NSUbiquitousKeyValueStoreAccountChange:
             switchAnnounced = true
-            accountSwitched()
+            await accountSwitched()
             refreshAccountSoon()
         case NSUbiquitousKeyValueStoreQuotaViolationChange:
             DiagLog.error(.sync, "iCloud key-value quota exceeded")

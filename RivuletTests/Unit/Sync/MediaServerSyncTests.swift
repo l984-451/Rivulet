@@ -34,7 +34,7 @@ final class MediaServerSyncTests: XCTestCase {
         UserDefaults.standard.set(try JSONEncoder().encode(account), forKey: JellyfinSession.accountKey)
         try await CredentialRegistry.shared.setToken("tok", for: .server(providerID: account.providerID))
 
-        let exports = SyncedAccountKind.jellyfin.export()
+        let exports = await SyncedAccountKind.jellyfin.export()
         XCTAssertEqual(exports.map(\.id), ["jellyfin:srv"])
         let body = try XCTUnwrap(SyncBodies.decode(MediaServerSyncBody<JellyfinSession.Account>.self, exports.first?.body))
         XCTAssertEqual(body.account, account)

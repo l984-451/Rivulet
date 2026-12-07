@@ -21,18 +21,32 @@ extension LiveTVDataStore {
     static func syncID(forSource id: String) -> String { "livetv:" + id }
 
     /// The saved IPTV sources with their secrets. A server's own Live TV is not saved, so not here.
-    func syncExports() -> [AccountExport] {
+    func syncExports() async -> [AccountExport] {
         guard let data = userDefaults.data(forKey: sourcesKey),
               let configs = try? JSONDecoder().decode([SourceConfiguration].self, from: data) else { return [] }
-        return configs.compactMap { config in
-            guard ["dispatcharr", "m3u", "xtream", "tvheadend"].contains(config.type) else { return nil }
+        let wanted = configs.filter { ["dispatcharr", "m3u", "xtream", "tvheadend"].contains($0.type) }
+        let keys = wanted.map { config in
+            (config: config,
+             secretKey: Self.apiTokenKey(sourceId: config.id),
+             m3uKey: Self.playlistURLKey(sourceId: config.id),
+             epgKey: Self.guideURLKey(sourceId: config.id))
+        }
+        // The Keychain reads run off the main thread: on the Mac each one is a securityd
+        // round trip, and a sync cycle can land while the main thread is busy (RIVULET-6E).
+        let secrets = await Task.detached {
+            keys.map { key in
+                (secret: KeychainHelper.get(key.secretKey) ?? key.config.apiToken,
+                 m3uURL: KeychainHelper.get(key.m3uKey) ?? key.config.m3uURL,
+                 epgURL: KeychainHelper.get(key.epgKey) ?? key.config.epgURL)
+            }
+        }.value
+        return zip(wanted, secrets).map { config, got in
             let body = LiveTVSyncBody(
                 type: config.type, name: config.name, baseURL: config.baseURL, username: config.username,
                 channelProfile: config.channelProfile, canRecord: config.canRecord,
-                secret: KeychainHelper.get(Self.apiTokenKey(sourceId: config.id)) ?? config.apiToken,
-                m3uURL: KeychainHelper.get(Self.playlistURLKey(sourceId: config.id)) ?? config.m3uURL,
-                epgURL: KeychainHelper.get(Self.guideURLKey(sourceId: config.id)) ?? config.epgURL)
-            return AccountExport(id: Self.syncID(forSource: config.id), kind: "livetv", identity: nil, body: SyncBodies.encode(body))
+                secret: got.secret, m3uURL: got.m3uURL, epgURL: got.epgURL)
+            return AccountExport(id: Self.syncID(forSource: config.id), kind: "livetv", identity: nil,
+                                 body: SyncBodies.encode(body))
         }
     }
 
@@ -65,7 +79,7 @@ extension SyncedAccountKind {
         let prefix = LiveTVDataStore.syncID(forSource: "")
         return SyncedAccountKind(
             kind: "livetv", updatesInPlace: true,
-            export: { LiveTVDataStore.shared.syncExports() },
+            export: { await LiveTVDataStore.shared.syncExports() },
             adopt: { entry in
                 guard let body = SyncBodies.decode(LiveTVSyncBody.self, entry.body) else { return .refused }
                 return await LiveTVDataStore.shared.adoptSyncedSource(id: String(entry.id.dropFirst(prefix.count)), body)

@@ -53,9 +53,9 @@ final class HeroButtonRowView: UIView {
     private var previousPageGesture: Int?
 
     /// True when the current item has versions to pick from; hidden otherwise.
-    var hasVersions: Bool {
+    var hasVersions: Bool = false {
         didSet { versionsButton.isHidden = !hasVersions }
-    } = false
+    }
 
     var isOnWatchlist: Bool = false {
         didSet {

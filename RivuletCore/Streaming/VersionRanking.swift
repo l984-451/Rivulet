@@ -30,7 +30,10 @@ nonisolated enum VersionRanking {
         var present = true
 
         static func < (a: Key, b: Key) -> Bool {
-            (a.tier, a.range, a.is3D, a.bitrate) < (b.tier, b.range, b.is3D, b.bitrate)
+            if a.tier != b.tier { return a.tier < b.tier }
+            if a.range != b.range { return a.range < b.range }
+            if a.is3D != b.is3D { return a.is3D }
+            return a.bitrate < b.bitrate
         }
     }
 

@@ -1774,27 +1774,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         return true
     }
 
-    /// Route-aware audio direct-stream decision for each HLS URL build path.
-    /// Must be evaluated at runtime (not cached) because AirPlay routes can change.
+    /// Audio direct-stream decision for each HLS URL build path. Reads no audio
+    /// route: that query can block the main thread for seconds (RIVULET-68).
     private func allowAudioDirectStreamDecision(reason: String) -> Bool {
         let allow = Self.isAudioDirectStreamCapable(metadata)
-        let audioStream = metadata.Media?.first?.Part?.first?.Stream?.first(where: { $0.isAudio })
-        let codec = audioStream?.codec?.lowercased()
-            ?? metadata.Media?.first?.audioCodec?.lowercased()
-            ?? "unknown"
-        let channels = audioStream?.channels
-            ?? metadata.Media?.first?.audioChannels
-            ?? 0
-        let routeSnapshot = PlaybackAudioSessionConfigurator.currentRouteAudioSnapshot(
-            owner: "UniversalPlayerViewModel",
-            reason: "hls_audio_policy_\(reason)"
-        )
-
-        print(
-            "[HLSAudioPolicy] reason=\(reason) allowAudioDirectStream=\(allow) " +
-            "codec=\(codec) channels=\(channels) airPlay=\(routeSnapshot.isAirPlay) " +
-            "maxOutCh=\(routeSnapshot.maximumOutputChannels)"
-        )
+        playerDebugLog("[HLSAudioPolicy] reason=\(reason) allowAudioDirectStream=\(allow)")
         return allow
     }
 

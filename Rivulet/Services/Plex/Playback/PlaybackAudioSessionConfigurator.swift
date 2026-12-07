@@ -239,38 +239,6 @@ enum PlaybackAudioSessionConfigurator {
         }
         return "airplay_stereo_only"
     }
-
-    static func currentRouteAudioSnapshot(owner: String, reason: String) -> RouteAudioSnapshot {
-        let session = AVAudioSession.sharedInstance()
-        let outputTypes = session.currentRoute.outputs.map(\.portType.rawValue)
-        let outputNames = session.currentRoute.outputs.map(\.portName)
-        let supportsMultichannel: Bool
-        if #available(tvOS 15.0, iOS 15.0, *) {
-            supportsMultichannel = session.supportsMultichannelContent
-        } else {
-            supportsMultichannel = false
-        }
-
-        let snapshot = RouteAudioSnapshot(
-            isAirPlay: session.currentRoute.outputs.contains(where: { $0.portType == .airPlay }),
-            maximumOutputChannels: session.maximumOutputNumberOfChannels,
-            sampleRate: session.sampleRate,
-            supportsMultichannelContent: supportsMultichannel,
-            outputPortTypes: outputTypes,
-            outputPortNames: outputNames
-        )
-
-        playerDebugLog(
-            "🎵 [RouteSnapshot] owner=\(owner) reason=\(reason) " +
-            "airPlay=\(snapshot.isAirPlay) maxOutCh=\(snapshot.maximumOutputChannels) " +
-            "sampleRate=\(String(format: "%.0f", snapshot.sampleRate)) " +
-            "supportsMultichannel=\(snapshot.supportsMultichannelContent) " +
-            "policyReason=\(policyDecisionReason(for: snapshot)) " +
-            "outputs=\(snapshot.outputPortTypes.joined(separator: ",")) " +
-            "names=\(snapshot.outputPortNames.joined(separator: ","))"
-        )
-        return snapshot
-    }
 }
 
 // MARK: - App Hang section bracketing (RIVULET-41)

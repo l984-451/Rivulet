@@ -15,6 +15,17 @@
 
 import AVFoundation
 
+/// A master playlist a preflight already fetched, so the enricher serves it
+/// instead of refetching: the refetch is a second chance to fail on the same
+/// URL, and PMS's 400 on that repeat ended items that had a live manifest
+/// (RIVULET-6F, RIVULET-6G).
+struct PreflightedMaster: Sendable {
+    let url: URL
+    let content: String
+    /// The preflight response's Content-Type, so the enriched asset keeps it.
+    let contentType: String?
+}
+
 /// Enriches an HLS master playlist with audio/subtitle track metadata from Plex.
 final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
 
@@ -27,6 +38,9 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
     private let baseURL: String
     /// Auth token appended to absolute URLs so AVPlayer can fetch sub-playlists directly
     private let authToken: String?
+    /// The preflighted master for `originalURL`, when the caller holds one;
+    /// served instead of refetching (see `PreflightedMaster`).
+    private let preflightedMaster: PreflightedMaster?
 
     /// Why the resource loader refused or failed a request, if it did.
     ///
@@ -53,10 +67,12 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
         playerDebugLog("[HLSEnricher] \(reason)")
     }
 
-    init(metadata: PlexMetadata, headers: [String: String], originalURL: URL) {
+    init(metadata: PlexMetadata, headers: [String: String], originalURL: URL,
+         preflightedMaster: PreflightedMaster? = nil) {
         self.metadata = metadata
         self.headers = headers
         self.originalScheme = originalURL.scheme ?? "http"
+        self.preflightedMaster = preflightedMaster
 
         // Base URL = scheme + host + path (without last component, without query)
         // e.g., "http://server:32400/video/:/transcode/universal/start.m3u8?foo=bar"
@@ -111,6 +127,16 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
     // MARK: - Master Playlist Patching
 
     private func handleMasterPlaylist(loadingRequest: AVAssetResourceLoadingRequest, url: URL) async {
+        // The preflight already fetched this exact manifest with a 200; serving
+        // it here skips the refetch whose second chance to fail ended both
+        // GlitchTip issues (#208, #209).
+        if let preflighted = preflightedMaster,
+           restoreOriginalScheme(url) == preflighted.url {
+            respond(to: loadingRequest, manifest: preflighted.content,
+                    contentType: preflighted.contentType)
+            return
+        }
+
         let originalURL = restoreOriginalScheme(url)
 
         var request = URLRequest(url: originalURL)
@@ -130,26 +156,31 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
                 loadingRequest.finishLoading(with: URLError(.cannotDecodeContentData))
                 return
             }
-
-            let patched = patchMasterPlaylist(manifest)
-            playerDebugLog("[HLSEnricher] Patched master playlist:")
-            for line in patched.components(separatedBy: "\n") where !line.isEmpty {
-                playerDebugLog("[HLSEnricher]   \(line)")
-            }
-
-            let patchedData = patched.data(using: .utf8)!
-            loadingRequest.dataRequest?.respond(with: patchedData)
-            if let httpResponse = response as? HTTPURLResponse,
-               let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type") {
-                loadingRequest.contentInformationRequest?.contentType = contentType
-            }
-            loadingRequest.contentInformationRequest?.contentLength = Int64(patchedData.count)
-            loadingRequest.contentInformationRequest?.isByteRangeAccessSupported = false
-            loadingRequest.finishLoading()
+            respond(to: loadingRequest, manifest: manifest,
+                    contentType: (response as? HTTPURLResponse)?
+                        .value(forHTTPHeaderField: "Content-Type"))
         } catch {
             recordFailure("master playlist fetch failed: \(error.localizedDescription)")
             loadingRequest.finishLoading(with: error)
         }
+    }
+
+    private func respond(to loadingRequest: AVAssetResourceLoadingRequest,
+                         manifest: String, contentType: String?) {
+        let patched = patchMasterPlaylist(manifest)
+        playerDebugLog("[HLSEnricher] Patched master playlist:")
+        for line in patched.components(separatedBy: "\n") where !line.isEmpty {
+            playerDebugLog("[HLSEnricher]   \(line)")
+        }
+
+        let patchedData = patched.data(using: .utf8)!
+        loadingRequest.dataRequest?.respond(with: patchedData)
+        if let contentType {
+            loadingRequest.contentInformationRequest?.contentType = contentType
+        }
+        loadingRequest.contentInformationRequest?.contentLength = Int64(patchedData.count)
+        loadingRequest.contentInformationRequest?.isByteRangeAccessSupported = false
+        loadingRequest.finishLoading()
     }
 
     /// Internal for test: `HLSManifestEnricherTests` pins this against a real

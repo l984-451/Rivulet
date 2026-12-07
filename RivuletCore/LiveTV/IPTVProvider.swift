@@ -470,6 +470,7 @@ actor IPTVProvider: LiveTVProvider {
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorCancelled,
+                 NSURLErrorBadURL,
                  NSURLErrorTimedOut,
                  NSURLErrorCannotFindHost,
                  NSURLErrorCannotConnectToHost,

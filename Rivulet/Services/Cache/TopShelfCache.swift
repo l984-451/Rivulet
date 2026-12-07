@@ -16,14 +16,14 @@ import TVServices
 final class TopShelfCache: Sendable {
     static let shared = TopShelfCache()
 
-    private let appGroupIdentifier = "group.com.bain.Rivulet"
+    nonisolated private let appGroupIdentifier = "group.com.bain.Rivulet"
     private let cacheFileName = "top_shelf_items.json"
 
     private init() {}
 
     // MARK: - Container Access
 
-    private var containerURL: URL? {
+    nonisolated private var containerURL: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
     }
 
@@ -147,10 +147,10 @@ final class TopShelfCache: Sendable {
 
     // On tvOS only `Library/Caches` in the App Group container is writable, not its root.
     // Keep this path in sync with the extension's copy of this file.
-    private var compositeDirName: String { "TopShelf" }
+    nonisolated private var compositeDirName: String { "TopShelf" }
 
     /// The TopShelf composites directory, created if needed. nil if no container.
-    func compositeDirectoryURL() -> URL? {
+    nonisolated func compositeDirectoryURL() -> URL? {
         guard let base = containerURL else { return nil }
         let dir = base
             .appendingPathComponent("Library/Caches", isDirectory: true)
@@ -167,12 +167,12 @@ final class TopShelfCache: Sendable {
         return dir
     }
 
-    func compositeFileURL(fileName: String) -> URL? {
+    nonisolated func compositeFileURL(fileName: String) -> URL? {
         compositeDirectoryURL()?.appendingPathComponent(fileName)
     }
 
     @discardableResult
-    func writeComposite(_ data: Data, fileName: String) -> Bool {
+    nonisolated func writeComposite(_ data: Data, fileName: String) -> Bool {
         guard let url = compositeFileURL(fileName: fileName) else { return false }
         do { try data.write(to: url, options: .atomic); return true }
         catch { print("TopShelfCache: failed to write composite \(fileName): \(error)"); return false }

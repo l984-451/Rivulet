@@ -251,6 +251,8 @@ nonisolated struct EmbyMediaSource: Decodable, Sendable {
     let supportsDirectPlay: Bool?
     let supportsDirectStream: Bool?
     let supportsTranscoding: Bool?
+    /// "Half-SBS", "Full-SBS", etc. on a 3D source; absent for 2D.
+    let stereo3DFormat: String?
     /// Server-relative, no `/emby`, carries the live `api_key`: never log it.
     let directStreamUrl: String?
     let transcodingUrl: String?

@@ -6,7 +6,8 @@
 //  Rivulet
 //
 //  Which file of a multi-version item plays. One rule for Plex and every
-//  MediaProvider: resolution tier, then dynamic range, then bitrate.
+//  MediaProvider: resolution tier, then dynamic range, then 2D over 3D,
+//  then bitrate.
 //
 
 import Foundation
@@ -21,14 +22,23 @@ nonisolated enum VersionRanking {
     struct Key: Comparable, Sendable {
         let tier: Int
         let range: Int
+        /// A 3D edition loses to a same-tier 2D one: no Apple TV outputs 3D (#894).
+        var is3D = false
         /// Bits per second; 0 when unknown.
         let bitrate: Int
         /// False for a version the server lists but cannot read; never picked while another plays.
         var present = true
 
         static func < (a: Key, b: Key) -> Bool {
-            (a.tier, a.range, a.bitrate) < (b.tier, b.range, b.bitrate)
+            (a.tier, a.range, a.is3D, a.bitrate) < (b.tier, b.range, b.is3D, b.bitrate)
         }
+    }
+
+    /// "3D" as a standalone word ("Avatar (2009) 3D.mkv"), never inside a longer token.
+    static func nameSays3D(_ text: String?) -> Bool {
+        guard let text, !text.isEmpty else { return false }
+        return text.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .contains { $0.lowercased() == "3d" }
     }
 
     /// Resolution class: 2160, 1080, 720, 576, 480, or 0 when unknown.
@@ -67,6 +77,7 @@ nonisolated enum VersionRanking {
         }
         return Key(tier: tier(label: media.videoResolution, height: media.height ?? video?.height),
                    range: range,
+                   is3D: media.videoLayout != nil || VersionRanking.nameSays3D(media.Part?.first?.file),
                    bitrate: (media.bitrate ?? 0) * 1000,
                    present: !media.isMissing)
     }

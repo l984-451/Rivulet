@@ -20,6 +20,7 @@ struct MediaSource: Hashable, Sendable, Identifiable {
     let fileSize: Int64?           // bytes; nil for transcoded streams
     let fileName: String?          // Plex: file path. Jellyfin: the source's Name
     var versionName: String? = nil // the provider's name for this version (Jellyfin "Directors Cut"); nil on Plex
+    var is3D: Bool = false         // a 3D edition; ranks below a same-tier 2D one (#894)
     let videoResolution: String?   // provider-computed label: "4k", "1080", "720", "480", "sd"
 
     let videoTracks: [VideoTrack]  // usually 1, rarely more

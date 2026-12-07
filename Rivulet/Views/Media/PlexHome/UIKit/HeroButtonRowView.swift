@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
-// The hero's four buttons: Play, Watchlist, Info, Next.
+// The hero's buttons: Play, Watchlist, Info, Versions (only with two or more), Next.
 // Unfocused: dark glass, faint stroke. Focused: solid white, 10 pt growth.
 // Pressed: -5% scale. Springs: focus (0.25, 0.8), press (0.15, 0.9).
 
@@ -19,6 +19,8 @@ final class HeroButtonRowView: UIView {
     let playButton = HeroPillButton()
     let watchlistButton = HeroCircleButton()
     let infoButton = HeroCircleButton()
+    /// Versions, as the detail page's: shown only when the current item has two or more (#894).
+    let versionsButton = HeroCircleButton()
     /// A bare chevron at rest, as the TV app draws it; the platter shows on focus only.
     let nextButton = HeroCircleButton(restingPlatter: false)
 
@@ -49,6 +51,11 @@ final class HeroButtonRowView: UIView {
 
     var canRetreat = false
     private var previousPageGesture: Int?
+
+    /// True when the current item has versions to pick from; hidden otherwise.
+    var hasVersions: Bool {
+        didSet { versionsButton.isHidden = !hasVersions }
+    } = false
 
     var isOnWatchlist: Bool = false {
         didSet {
@@ -93,6 +100,7 @@ final class HeroButtonRowView: UIView {
     var onPlay: (() -> Void)?
     var onWatchlist: (() -> Void)?
     var onInfo: (() -> Void)?
+    var onVersions: (() -> Void)?
     var onNext: (() -> Void)?
     var onPrevious: (() -> Void)?
 
@@ -107,16 +115,19 @@ final class HeroButtonRowView: UIView {
         watchlistButton.setImage(UIImage(systemName: "plus"), for: .normal)
         // Measured from the TV app: Info bold, the chevron 15 x 26 at rest.
         infoButton.setImage(UIImage(systemName: "info.circle"), for: .normal, pointSize: 30, weight: .bold)
+        versionsButton.setImage(UIImage(systemName: "square.stack"), for: .normal, pointSize: 30, weight: .bold)
         nextButton.setImage(UIImage(systemName: "chevron.right"), for: .normal, pointSize: 35.5)
 
         playButton.accessibilityLabel = String(localized: "Play")
         watchlistButton.accessibilityLabel = String(localized: "Toggle Watchlist")
         infoButton.accessibilityLabel = String(localized: "More info")
+        versionsButton.accessibilityLabel = String(localized: "Versions")
         nextButton.accessibilityLabel = String(localized: "Next featured item")
 
         playButton.addTarget(self, action: #selector(playTapped), for: .primaryActionTriggered)
         watchlistButton.addTarget(self, action: #selector(watchlistTapped), for: .primaryActionTriggered)
         infoButton.addTarget(self, action: #selector(infoTapped), for: .primaryActionTriggered)
+        versionsButton.addTarget(self, action: #selector(versionsTapped), for: .primaryActionTriggered)
         nextButton.addTarget(self, action: #selector(nextTapped), for: .primaryActionTriggered)
 
         stack.axis = .horizontal
@@ -126,8 +137,10 @@ final class HeroButtonRowView: UIView {
         stack.addArrangedSubview(playButton)
         stack.addArrangedSubview(watchlistButton)
         stack.addArrangedSubview(infoButton)
+        stack.addArrangedSubview(versionsButton)
         stack.addArrangedSubview(nextButton)
         nextButton.isHidden = true
+        versionsButton.isHidden = true
         // Gated until focus actually enters the hero, so a directional entry
         // from the rows can only land on Play.
         setSecondaryButtonsFocusable(false)
@@ -181,11 +194,19 @@ final class HeroButtonRowView: UIView {
         return super.preferredFocusEnvironments
     }
 
+    /// Where the versions popup anchors: the button's frame in window coordinates,
+    /// the same space the tile menus' sourceFrame uses.
+    func versionPickerAnchorFrame() -> CGRect? {
+        guard !versionsButton.isHidden, versionsButton.window != nil else { return nil }
+        return versionsButton.convert(versionsButton.bounds, to: nil)
+    }
+
     /// Land-on-Play gate: `preferredFocusEnvironments` does not redirect a directional entry, so
     /// the secondary buttons stay unfocusable until focus is inside the hero.
     func setSecondaryButtonsFocusable(_ on: Bool) {
         watchlistButton.isFocusEnabled = on
         infoButton.isFocusEnabled = on
+        versionsButton.isFocusEnabled = on
         nextButton.isFocusEnabled = on
     }
 
@@ -215,7 +236,7 @@ final class HeroButtonRowView: UIView {
         super.didUpdateFocus(in: context, with: coordinator)
         if let next = context.nextFocusedItem, next === playButton || next === nextButton,
            next !== context.previouslyFocusedItem {
-            let row: [UIControl] = [playButton, watchlistButton, infoButton, nextButton]
+            let row: [UIControl] = [playButton, watchlistButton, infoButton, versionsButton, nextButton]
             let fromRow = row.contains { $0 === context.previouslyFocusedItem }
             noteArrival(gesture: MenuPressInterceptor.remoteGestures.count, fromRow: fromRow)
         }
@@ -305,6 +326,7 @@ final class HeroButtonRowView: UIView {
     }
     @objc private func watchlistTapped() { onWatchlist?() }
     @objc private func infoTapped() { onInfo?() }
+    @objc private func versionsTapped() { onVersions?() }
     @objc private func nextTapped() { onNext?() }
 }
 

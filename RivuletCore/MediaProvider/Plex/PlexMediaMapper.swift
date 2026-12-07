@@ -375,6 +375,7 @@ enum PlexMediaMapper {
             bitrate: media.bitrate.map { $0 * 1000 },     // Plex bitrate is kbps
             fileSize: part.size.map { Int64($0) },
             fileName: part.file,
+            is3D: media.videoLayout != nil || VersionRanking.nameSays3D(part.file),
             videoResolution: media.videoResolution,
             videoTracks: videoTracks,
             audioTracks: audioTracks,

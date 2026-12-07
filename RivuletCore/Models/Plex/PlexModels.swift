@@ -355,6 +355,8 @@ nonisolated struct PlexMedia: Codable, Sendable {
     let videoResolution: String?
     let container: String?
     let videoFrameRate: String?
+    /// "left-right" / "right-left" on a side-by-side 3D encode; nil for 2D.
+    var videoLayout: String? = nil
     let Part: [PlexPart]?
     /// A version the server still lists but whose file is gone (known only after `checkFiles=1`).
     var isMissing: Bool { Part?.contains { $0.exists == false || $0.accessible == false } == true }

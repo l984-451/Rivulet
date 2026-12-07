@@ -3351,6 +3351,9 @@ final class PlexHomeViewController: UIViewController {
                             self?.applyMediaItemHeroState(for: item, on: cell)
                         }
                     },
+                    onVersions: { [weak self, weak cell] item in
+                        self?.presentVersionPicker(for: item, from: cell?.overlay.versionPickerAnchorFrame())
+                    },
                     // Home names each slide's server while both are signed in.
                     badge: isHome ? { item in
                         guard item.ref.providerID != TMDBMediaMapper.providerID else { return nil }
@@ -3378,7 +3381,10 @@ final class PlexHomeViewController: UIViewController {
                     self.updateBackdrop(for: item, paging: direction)
                 },
                 onInfo: { [weak self] item in self?.presentDetailPage(for: item) },
-                onPlay: { [weak self] item in self?.playItemDirectly(item) }
+                onPlay: { [weak self] item in self?.playItemDirectly(item) },
+                onVersions: { [weak self, weak cell] meta in
+                    self?.presentHeroVersionPicker(for: meta, from: cell?.overlay.versionPickerAnchorFrame())
+                }
             ))
             cell.overlay.autoAdvanceGate = { [weak self] in self?.heroCanAutoAdvance ?? false }
             return cell
@@ -7712,6 +7718,16 @@ extension PlexHomeViewController: UICollectionViewDelegate {
             return nil
         }
         return TileMenuAction(title: "Play Version", systemImage: "square.stack", handler: handler)
+    }
+
+    /// Hero Versions button, Plex hero: map the metadata to a MediaItem the way
+    /// the detail page does, then open the same picker.
+    private func presentHeroVersionPicker(for meta: PlexMetadata, from anchor: CGRect?) {
+        guard let serverURL = authManager.selectedServerURL,
+              let token = authManager.selectedServerToken else { return }
+        let providerID = MediaProviderRegistry.shared.plexProvider?.id ?? "plex:\(serverURL)"
+        let item = PlexMediaMapper.item(meta, providerID: providerID, serverURL: serverURL, authToken: token)
+        presentVersionPicker(for: item, from: anchor)
     }
 
     /// Tile menu "Play Version": fetch the versions, then play the pick.

@@ -2861,6 +2861,23 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             return nil
         }
 
+        func grabError(in node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if dict["status"] as? String == "error",
+                   let message = dict["error"] as? String, !message.isEmpty {
+                    return message
+                }
+                for value in dict.values {
+                    if let message = grabError(in: value) { return message }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let message = grabError(in: value) { return message }
+                }
+            }
+            return nil
+        }
+
         // The tune creates a live-session metadata item with a NUMERIC
         // ratingKey ("Added new metadata item (Live Session ...)"). The
         // /:/timeline keepalive needs it to resolve the playing item — EPG
@@ -2911,6 +2928,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         } else if let uuid = firstMediaUUID(in: mediaContainer) {
             sessionPath = "/livetv/sessions/\(uuid)"
         } else {
+            // A refused grab arrives as 200 with a MediaGrabOperation in `error`
+            // ("The recording conflicts with other recordings"): the tuner's fault.
+            if let message = grabError(in: mediaContainer) {
+                throw PlexLiveTuneError(serverMessage: String(message.prefix(200)))
+            }
             let breadcrumb = Breadcrumb(level: .warning, category: "plex_livetv")
             breadcrumb.message = "Tune succeeded but no session key or Media uuid found"
             breadcrumb.data = [

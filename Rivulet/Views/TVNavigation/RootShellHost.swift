@@ -12,14 +12,11 @@
 import SwiftUI
 import UIKit
 
-/// Hosting controller for one tab's content. The subclass exists so the
-/// UIKit shell can re-point roots without naming SwiftUI types.
-final class RootShellHostingController: UIHostingController<AnyView> {
-    func adoptRoot(from other: UIViewController) {
-        guard let other = other as? RootShellHostingController else { return }
-        rootView = other.rootView
-    }
-}
+/// Hosting controller for one tab's content. Built once per tab (see
+/// `contentViewController(for:)`); its root depends only on the tab, so the
+/// shell never re-points it (a rebuild per SwiftUI update hung a slow Apple TV,
+/// GlitchTip RIVULET-6P).
+final class RootShellHostingController: UIHostingController<AnyView> {}
 
 struct RootShellHost: UIViewControllerRepresentable {
     @Binding var selection: SidebarTab
@@ -49,10 +46,6 @@ struct RootShellHost: UIViewControllerRepresentable {
 
     func updateUIViewController(_ shell: RootShellViewController, context: Context) {
         shell.makeContent = content
-        // Only hosted tabs are rebuilt here; `refreshContentRoots` checks the
-        // cached controller's type BEFORE calling this, so a directly-mounted
-        // UIKit surface is never reconstructed just to be thrown away.
-        shell.refreshContentRoots(content)
         shell.interactionBlocked = interactionBlocked
         shell.pillSuppressed = pillSuppressed
         shell.profilePanelOpen = profilePanelOpen

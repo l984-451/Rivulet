@@ -646,9 +646,9 @@ struct TVSidebarView: View {
 
     // MARK: - Tab Content
 
-    /// Builds one tab's content view controller for the UIKit shell. UIKit
-    /// surfaces mount directly: a hosting controller is not focusable in its
-    /// first runloop turn (#280) and is rebuilt on every update of this view.
+    /// Builds one tab's content view controller for the UIKit shell, once per
+    /// mount. UIKit surfaces mount directly: a hosting controller is not
+    /// focusable in its first runloop turn (#280).
     private func contentViewController(for tab: SidebarTab) -> UIViewController {
         switch tab {
         case .discover:

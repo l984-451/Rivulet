@@ -44,4 +44,16 @@ enum StallWatchdogPolicy {
         guard applicationState == .active else { return false }
         return shouldArm(userIntendsToPlay: userIntendsToPlay, playbackState: playbackState)
     }
+
+    /// Where a stalled session gets kicked to: a short step BACK, not forward (#900).
+    ///
+    /// A loader wedged 25-30 minutes in is past the segment it asked for: the engine's own
+    /// reengage (a zero-tolerance seek to the position it already holds) does not clear it,
+    /// the user's backup does. Backing up re-requests segments the cache still holds and
+    /// resets the fetch cursor; a forward nudge of a tenth of a second barely crosses a
+    /// segment boundary. 15 s is the middle of the reported 10-20 s cure.
+    static func stallKickTarget(currentTime: TimeInterval,
+                                nudgeSeconds: TimeInterval = 15) -> TimeInterval {
+        max(0, currentTime - nudgeSeconds)
+    }
 }

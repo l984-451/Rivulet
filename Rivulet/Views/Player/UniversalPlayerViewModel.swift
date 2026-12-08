@@ -3012,8 +3012,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 // rebuilds the pipeline. A user turn-off does not come through here.
                 // A track read unseen for the content filter is not the user's pick.
                 guard let self, let id, self.silentSubtitleTrackId == nil else { return }
-                // Generated subtitles are not an engine track: an engine re-activation (after a reload) is undone, not adopted.
-                if self.showsGeneratedSubtitles {
+                // Not a pick the host holds: generated subtitles' cues, or a fresh
+                // item's default after a reload. Undone, not adopted (#900).
+                guard Self.adoptsEngineSubtitle(hostSelection: self.currentSubtitleTrackId,
+                                                silentReadingActive: self.silentSubtitleTrackId != nil,
+                                                showsGenerated: self.showsGeneratedSubtitles) else {
                     self.aetherPlayer?.selectSubtitleTrack(id: nil)
                     return
                 }
@@ -4665,7 +4668,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             let recoveryTime = self.currentTime
             guard recoveryTime <= baselineTime + 0.5 else { return }
 
-            let kickTarget = min(max(0, recoveryTime + 0.1), max(player.duration, recoveryTime))
+            let kickTarget = StallWatchdogPolicy.stallKickTarget(currentTime: recoveryTime)
             await player.seek(to: kickTarget)
             player.play()
 
@@ -4673,7 +4676,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             guard !Task.isCancelled,
                   self.aetherPlayer === player,
                   player.isBuffering,
-                  self.currentTime <= recoveryTime + 0.5 else { return }
+                  self.currentTime <= kickTarget + 0.5 else { return }
 
             if self.canFallBackToTranscodeAfterOriginalFailure {
                 self.recoverFromOriginalFailure(reason: "aether_stalled")
@@ -5282,7 +5285,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
             // Re-read every call: the engine renumbers its tracks mid-session
             // (an audio switch rebuilds them), so its active index is authoritative.
-            if silentSubtitleTrackId == nil, !showsGeneratedSubtitles, let active = ap.activeSubtitleTrackId {
+            // Only onto a selection the host already holds (#900).
+            if Self.adoptsEngineSubtitle(hostSelection: currentSubtitleTrackId,
+                                         silentReadingActive: silentSubtitleTrackId != nil,
+                                         showsGenerated: showsGeneratedSubtitles),
+               let active = ap.activeSubtitleTrackId {
                 if active != currentSubtitleTrackId { noteCaptions("track list rebuilt; taking the engine's active subtitle track") }
                 currentSubtitleTrackId = active
             }
@@ -5418,6 +5425,18 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             clearTranscodeSubtitles()
             reloadTranscodeForTrackChange()
         }
+    }
+
+    /// Whether a subtitle track the engine reports active is adopted into the host's
+    /// current selection. The engine renumbers its tracks mid-session (an audio switch
+    /// rebuilds them), so its active index is authoritative, but only onto a pick the
+    /// host already holds: a pick appearing while the host holds none is a reload's
+    /// default legible selection, and adopting it is what switched subtitles on by
+    /// themselves after a stall recovery (#900).
+    nonisolated static func adoptsEngineSubtitle(hostSelection: Int?,
+                                                 silentReadingActive: Bool,
+                                                 showsGenerated: Bool) -> Bool {
+        hostSelection != nil && !silentReadingActive && !showsGenerated
     }
 
     private func plexAudioTracksFromMetadata() -> [MediaTrack] {

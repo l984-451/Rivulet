@@ -134,4 +134,38 @@ final class StallWatchdogPolicyTests: XCTestCase {
             "…but 20s later the user is paused, so the kick must not run"
         )
     }
+
+    // MARK: - Kick target (#900)
+
+    /// The kick steps BACK: the wedged loader is past the segment it asked for, and
+    /// the reported cure was a 10-20 s backup, not a forward nudge.
+    func testKickTargetStepsBack() {
+        let target = StallWatchdogPolicy.stallKickTarget(currentTime: 1620)
+        XCTAssertLessThan(target, 1620)
+        XCTAssertEqual(target, 1605, accuracy: 0.001)
+    }
+
+    /// A stall at the very start clamps at zero rather than going negative.
+    func testKickTargetClampsAtStart() {
+        XCTAssertEqual(
+            StallWatchdogPolicy.stallKickTarget(currentTime: 4),
+            0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            StallWatchdogPolicy.stallKickTarget(currentTime: 0),
+            0,
+            accuracy: 0.001
+        )
+    }
+
+    /// The target never exceeds where playback stopped: a kick is never a forward jump.
+    func testKickTargetNeverForwards() {
+        for time in [0.0, 0.5, 15.0, 14.9, 120.0, 3600.0] {
+            XCTAssertLessThanOrEqual(
+                StallWatchdogPolicy.stallKickTarget(currentTime: time),
+                time
+            )
+        }
+    }
 }

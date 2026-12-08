@@ -86,7 +86,16 @@ final class PlexStreamDecodingTests: XCTestCase {
 
         let stream = try JSONDecoder().decode(PlexStream.self, from: json)
 
-        XCTAssertEqual(stream._id, 694015)
+        XCTAssertEqual(stream._id?.value, 694015)
+        XCTAssertEqual(stream.id, 694015)
+    }
+
+    /// PMS 1.43's subtitle search (`/library/metadata/<key>/subtitles`) sends
+    /// a stream `id` as a string; one odd attribute must not fail the decode.
+    func testDecodesStringStreamIdLeniently() throws {
+        let json = #"{"id":"694015","streamType":3,"codec":"srt","index":2}"#
+        let stream = try JSONDecoder().decode(PlexStream.self, from: Data(json.utf8))
+        XCTAssertEqual(stream._id?.value, 694015)
         XCTAssertEqual(stream.id, 694015)
     }
 

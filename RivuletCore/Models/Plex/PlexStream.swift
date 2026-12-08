@@ -16,8 +16,9 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     /// Plex-assigned stream id. `nil` for streams embedded in the video
     /// container (e.g., EIA-608 closed captions with `embeddedInVideo: "1"`),
     /// which Plex omits because they're baked into their parent stream.
+    /// Lenient: some answers (the subtitle search) send it as a string.
     /// Use `id` (computed below) as the stable public identifier.
-    let _id: Int?
+    let _id: PlexNumber?
     let streamType: Int
     /// Stream index within the containing part. Used to synthesize a stable
     /// `id` when Plex omits one.
@@ -81,7 +82,7 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     /// streams (e.g., closed captions baked into the video) still participate
     /// in `Identifiable` / `ForEach` without colliding with real Plex ids.
     var id: Int {
-        if let _id { return _id }
+        if let value = _id?.value { return Int(value) }
         return -((streamType * 1_000_000) + (index ?? 0) + 1)
     }
 
@@ -153,6 +154,8 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
 /// attribute cannot fail the whole metadata read.
 nonisolated struct PlexNumber: Codable, Sendable {
     let value: Double?
+
+    init(value: Double?) { self.value = value }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()

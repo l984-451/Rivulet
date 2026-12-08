@@ -160,6 +160,7 @@ struct WhatsNewView: View {
             "Plex Live TV and HDHomeRun channels no longer hang when subtitles are on",
             "Plex videos that can't play directly play through the server again",
             "Subtitle and audio names match the right track on AIOStreams servers",
+            "Subtitle search no longer fails on servers that number tracks with text",
         ]),
         ("1.4.0 (138)", [
             "Continue Watching refreshes sooner after you watch something",

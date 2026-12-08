@@ -2607,7 +2607,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                     kind: kind,
                     route: "aether",
                     engineKind: (error as? PlayerError)?.engineKind,
-                    engineUnderlying: aetherPlayer?.lastEngineErrorUnderlying
+                    engineUnderlying: aetherPlayer?.lastEngineErrorUnderlying,
+                    engineLogTail: aetherPlayer?.engineLogTailLines ?? []
                 )
                 // Not awaited: nothing may delay the HLS fallback.
                 probeStreamBodyForDiagnostics(

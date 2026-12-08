@@ -49,7 +49,7 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     let DOVIProfile: Int?
     let DOVIRPUPresent: Bool?
     let DOVIVersion: String?
-    let HDR10PlusPresent: Bool?
+    let HDR10PlusPresent: PlexBool?
     let frameRate: Double?
     let height: Int?
     let width: Int?
@@ -145,6 +145,34 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
             return advancedFormats.contains(format)
         }
         return false
+    }
+}
+
+/// A flag PMS may send as a JSON bool, a 0/1 number, or a "1"/"true" string.
+/// Anything else is nil, so one odd attribute cannot fail the whole read.
+nonisolated struct PlexBool: Codable, Sendable {
+    let value: Bool?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let flag = try? c.decode(Bool.self) {
+            value = flag
+            return
+        }
+        if let text = try? c.decode(String.self) {
+            switch text.lowercased() {
+            case "1", "true": value = true
+            case "0", "false": value = false
+            default: value = nil
+            }
+            return
+        }
+        value = (try? c.decode(Int.self)).map { $0 == 1 }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
     }
 }
 

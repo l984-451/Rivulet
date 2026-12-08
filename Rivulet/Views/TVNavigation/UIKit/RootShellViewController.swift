@@ -208,17 +208,6 @@ final class RootShellViewController: UIViewController {
         sidebar.setSections(sections)
     }
 
-    /// Re-points every cached hosting controller at a freshly built root so
-    /// content tracks TVSidebarView's state. The type check runs before `build`
-    /// because this fires on every TVSidebarView update and a UIKit tab needs none.
-    func refreshContentRoots(_ build: (SidebarTab) -> UIViewController?) {
-        for tab in contentVCs.keys {
-            guard let host = contentVCs[tab] as? RootShellHostingController,
-                  let fresh = build(tab) else { continue }
-            host.adoptRoot(from: fresh)
-        }
-    }
-
     private func mountContent(for tab: SidebarTab) {
         guard let makeContent else { return }
         for (_, vc) in contentVCs where vc.view.superview != nil {

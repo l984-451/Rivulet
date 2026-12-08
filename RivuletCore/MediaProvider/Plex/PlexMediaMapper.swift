@@ -132,7 +132,7 @@ enum PlexMediaMapper {
                 return .dolbyVision(profile: stream.DOVIProfile ?? 0)
             }
             if stream.colorTrc == "smpte2084" && stream.colorPrimaries == "bt2020" {
-                return stream.HDR10PlusPresent == true ? .hdr10Plus : .hdr10
+                return stream.HDR10PlusPresent?.value == true ? .hdr10Plus : .hdr10
             }
             if stream.colorTrc == "arib-std-b67" {
                 return .hlg
@@ -151,7 +151,7 @@ enum PlexMediaMapper {
             videoRange: range,
             isDefault: stream.default ?? false,
             scanType: stream.scanType,
-            hasHDR10Plus: stream.HDR10PlusPresent == true,
+            hasHDR10Plus: stream.HDR10PlusPresent?.value == true,
             // Not Media.aspectRatio: PMS rounds it to a few buckets, so 1920x800 and a 2.76:1 film both read 2.35.
             aspectRatio: VideoTrack.aspectRatio(width: stream.width, height: stream.height,
                                                 pixelAspect: stream.pixelAspectRatio)

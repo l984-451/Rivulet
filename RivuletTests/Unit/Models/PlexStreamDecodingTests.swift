@@ -53,6 +53,23 @@ final class PlexStreamDecodingTests: XCTestCase {
         XCTAssertNil(try gain(#""n/a""#))
     }
 
+    /// PMS sometimes sends HDR10PlusPresent as a string ("1", "true"); the
+    /// whole hub read must not fail over it. (RIVULET-7D)
+    func testDecodesHDR10PlusPresentLeniently() throws {
+        func flag(_ value: String) throws -> Bool? {
+            let json = #"{"streamType":1,"codec":"hevc","HDR10PlusPresent":\#(value)}"#
+            return try JSONDecoder().decode(PlexStream.self, from: Data(json.utf8)).HDR10PlusPresent?.value
+        }
+        XCTAssertEqual(try flag(#""1""#), true)
+        XCTAssertEqual(try flag(#""true""#), true)
+        XCTAssertEqual(try flag(#""0""#), false)
+        XCTAssertEqual(try flag("true"), true)
+        XCTAssertEqual(try flag("1"), true)
+        XCTAssertNil(try flag(#""n/a""#))
+        let absent = #"{"streamType":1,"codec":"hevc"}"#
+        XCTAssertNil(try JSONDecoder().decode(PlexStream.self, from: Data(absent.utf8)).HDR10PlusPresent)
+    }
+
     /// A synthesized id for an embedded subtitle must not collide with an
     /// embedded stream of a different type, so ForEach / Identifiable stays
     /// well-defined when multiple embedded streams appear in one part.

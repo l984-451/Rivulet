@@ -148,6 +148,74 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     }
 }
 
+extension PlexStream {
+    /// PMS writes some stream flags as "1"/"0" strings depending on the server
+    /// version (RIVULET-7E), so one odd flag cannot fail the whole read.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        _id = try c.decodeIfPresent(Int.self, forKey: ._id)
+        streamType = try c.decode(Int.self, forKey: .streamType)
+        index = try c.decodeIfPresent(Int.self, forKey: .index)
+        codec = try c.decodeIfPresent(String.self, forKey: .codec)
+        codecID = try c.decodeIfPresent(String.self, forKey: .codecID)
+        language = try c.decodeIfPresent(String.self, forKey: .language)
+        languageCode = try c.decodeIfPresent(String.self, forKey: .languageCode)
+        languageTag = try c.decodeIfPresent(String.self, forKey: .languageTag)
+        displayTitle = try c.decodeIfPresent(String.self, forKey: .displayTitle)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        `default` = Self.flag(c, .default)
+        forced = Self.flag(c, .forced)
+        selected = Self.flag(c, .selected)
+        bitDepth = try c.decodeIfPresent(Int.self, forKey: .bitDepth)
+        chromaLocation = try c.decodeIfPresent(String.self, forKey: .chromaLocation)
+        chromaSubsampling = try c.decodeIfPresent(String.self, forKey: .chromaSubsampling)
+        colorPrimaries = try c.decodeIfPresent(String.self, forKey: .colorPrimaries)
+        colorRange = try c.decodeIfPresent(String.self, forKey: .colorRange)
+        colorSpace = try c.decodeIfPresent(String.self, forKey: .colorSpace)
+        colorTrc = try c.decodeIfPresent(String.self, forKey: .colorTrc)
+        DOVIBLCompatID = try c.decodeIfPresent(Int.self, forKey: .DOVIBLCompatID)
+        DOVIBLPresent = Self.flag(c, .DOVIBLPresent)
+        DOVIELPresent = Self.flag(c, .DOVIELPresent)
+        DOVILevel = try c.decodeIfPresent(Int.self, forKey: .DOVILevel)
+        DOVIPresent = Self.flag(c, .DOVIPresent)
+        DOVIProfile = try c.decodeIfPresent(Int.self, forKey: .DOVIProfile)
+        DOVIRPUPresent = Self.flag(c, .DOVIRPUPresent)
+        DOVIVersion = try c.decodeIfPresent(String.self, forKey: .DOVIVersion)
+        HDR10PlusPresent = Self.flag(c, .HDR10PlusPresent)
+        frameRate = try c.decodeIfPresent(Double.self, forKey: .frameRate)
+        height = try c.decodeIfPresent(Int.self, forKey: .height)
+        width = try c.decodeIfPresent(Int.self, forKey: .width)
+        level = try c.decodeIfPresent(Int.self, forKey: .level)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile)
+        refFrames = try c.decodeIfPresent(Int.self, forKey: .refFrames)
+        scanType = try c.decodeIfPresent(String.self, forKey: .scanType)
+        pixelAspectRatio = try c.decodeIfPresent(String.self, forKey: .pixelAspectRatio)
+        audioChannelLayout = try c.decodeIfPresent(String.self, forKey: .audioChannelLayout)
+        channels = try c.decodeIfPresent(Int.self, forKey: .channels)
+        bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate)
+        samplingRate = try c.decodeIfPresent(Int.self, forKey: .samplingRate)
+        gain = try c.decodeIfPresent(PlexNumber.self, forKey: .gain)
+        format = try c.decodeIfPresent(String.self, forKey: .format)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        extendedDisplayTitle = try c.decodeIfPresent(String.self, forKey: .extendedDisplayTitle)
+        hearingImpaired = Self.flag(c, .hearingImpaired)
+    }
+
+    /// A bool, 0/1, or a "1"/"true"/"yes"-style string; anything else is nil.
+    private static func flag(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Bool? {
+        if let value = try? c.decode(Bool.self, forKey: key) { return value }
+        if let value = try? c.decode(Int.self, forKey: key) { return value != 0 }
+        if let text = try? c.decode(String.self, forKey: key) {
+            switch text.lowercased() {
+            case "1", "true", "yes": return true
+            case "0", "false", "no": return false
+            default: return nil
+            }
+        }
+        return nil
+    }
+}
+
 /// `/library/metadata/<key>/subtitles` answer: `MediaContainer.Stream[]`.
 /// A number PMS may send as a string or a number. Anything else is nil, so one odd
 /// attribute cannot fail the whole metadata read.

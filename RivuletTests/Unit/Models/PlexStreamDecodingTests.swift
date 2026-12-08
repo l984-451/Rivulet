@@ -53,6 +53,29 @@ final class PlexStreamDecodingTests: XCTestCase {
         XCTAssertNil(try gain(#""n/a""#))
     }
 
+    /// PMS writes some stream flags as "1"/"0" strings depending on the server
+    /// version (RIVULET-7E); one string-typed flag must not fail the stream.
+    func testDecodesStringFlagsLeniently() throws {
+        let json = #"""
+        {"streamType":1,"codec":"hevc","HDR10PlusPresent":"1","selected":"true",
+         "default":"0","DOVIPresent":"false","hearingImpaired":"n/a"}
+        """#
+        let stream = try JSONDecoder().decode(PlexStream.self, from: Data(json.utf8))
+        XCTAssertEqual(stream.HDR10PlusPresent, true)
+        XCTAssertEqual(stream.selected, true)
+        XCTAssertEqual(stream.default, false)
+        XCTAssertEqual(stream.DOVIPresent, false)
+        XCTAssertNil(stream.hearingImpaired)
+    }
+
+    /// Real bools must still decode through the lenient path.
+    func testDecodesBoolFlagsNormally() throws {
+        let json = #"{"streamType":3,"codec":"srt","selected":true,"hearingImpaired":false}"#
+        let stream = try JSONDecoder().decode(PlexStream.self, from: Data(json.utf8))
+        XCTAssertEqual(stream.selected, true)
+        XCTAssertEqual(stream.hearingImpaired, false)
+    }
+
     /// A synthesized id for an embedded subtitle must not collide with an
     /// embedded stream of a different type, so ForEach / Identifiable stays
     /// well-defined when multiple embedded streams appear in one part.

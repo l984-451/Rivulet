@@ -79,13 +79,17 @@ struct GuideLayoutView: View {
         return pinned + sources.filter { !pinned.contains($0) } + rest
     }
 
-    /// Channels shown in the grid: source-filtered, then category-filtered.
-    private var channels: [UnifiedChannel] {
+    /// Channels shown in the grid for the current `groupTitles`.
+    private var channels: [UnifiedChannel] { channels(for: groupTitles) }
+
+    /// Channels shown in the grid: source-filtered, then category-filtered
+    /// against an already-computed tab list.
+    private func channels(for categories: [String]) -> [UnifiedChannel] {
         // A tab whose channels vanished on a refresh (favourites are best
         // effort, and a lineup can change) falls back to everything. Filtering
         // to nothing would replace the grid AND its tab bar with a spinner and
         // leave no way to pick another tab.
-        guard let group = selectedGroup, groupTitles.contains(group) else { return sourceChannels }
+        guard let group = selectedGroup, categories.contains(group) else { return sourceChannels }
 
         // Favourites is a view over the flags, not a group match, and it keeps
         // the user's arrangement instead of the merged channel-number sort
@@ -142,20 +146,25 @@ struct GuideLayoutView: View {
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        GeometryReader { geo in
+        // Both derived once per body pass: every focus move on the category
+        // pills and every 30 s tick used to recompute the tab list and the
+        // filtered lineup half a dozen times (RIVULET-77, RIVULET-78).
+        let categories = groupTitles
+        let visibleChannels = channels(for: categories)
+        return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 // No custom base: when the focused programme has no artwork the
                 // stock system background (the same one Settings uses) shows
                 // through. When artwork exists, `ambiance` paints it on top.
                 ambiance
 
-                if channels.isEmpty {
+                if visibleChannels.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     // The info bar, category pills and channel column all start
                     // `cellSpacing` into this, so they line up on the page margin.
-                    guideContent
+                    guideContent(channels: visibleChannels, categories: categories)
                         .padding(.leading, EPGTheme.pageMargin - EPGTheme.cellSpacing)
                 }
 
@@ -182,8 +191,8 @@ struct GuideLayoutView: View {
             seedFocus()
             await dataStore.refreshScheduledRecordings()
         }
-        .onChange(of: channels.count) { _, _ in seedFocus() }
-        .onChange(of: groupTitles) { _, titles in
+        .onChange(of: visibleChannels.count) { _, _ in seedFocus() }
+        .onChange(of: categories) { _, titles in
             // The tab went away (its last favorite removed): All Channels,
             // focus kept on the channel that was focused.
             guard let group = selectedGroup, !titles.contains(group) else { return }
@@ -209,7 +218,7 @@ struct GuideLayoutView: View {
 
     // MARK: - Guide (grid + info bar)
 
-    private var guideContent: some View {
+    private func guideContent(channels: [UnifiedChannel], categories: [String]) -> some View {
         ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that
@@ -225,9 +234,9 @@ struct GuideLayoutView: View {
                 timelineStart: timelineStart,
                 totalMinutes: totalMinutes,
                 now: now,
-                categoryTitles: groupTitles,
+                categoryTitles: categories,
                 // A tab that went away (the last favorite removed) shows All Channels.
-                selectedCategory: selectedGroup.flatMap { groupTitles.contains($0) ? $0 : nil },
+                selectedCategory: selectedGroup.flatMap { categories.contains($0) ? $0 : nil },
                 onCategorySelect: { group in
                     guard selectedGroup != group else { return }
                     selectedGroup = group

@@ -19,10 +19,14 @@ nonisolated enum LiveGroupOrder {
     /// Distinct group titles: sources in `sourceOrder`, then each source's own order.
     /// A name in several sources sits at its earliest place; no rank falls back to list position.
     static func titles(in channels: [UnifiedChannel], sourceOrder: [String] = []) -> [String] {
+        // Ranks by dictionary, not a firstIndex scan per channel: the scan cost
+        // seconds on a 100k-channel lineup (RIVULET-6U).
+        let sourceRanks = Dictionary(sourceOrder.enumerated().map { ($1, $0) },
+                                     uniquingKeysWith: min)
         var best: [String: [Int]] = [:]
         for (position, channel) in channels.enumerated() {
             guard let title = trimmed(channel.groupTitle) else { continue }
-            let key = [sourceOrder.firstIndex(of: channel.sourceId) ?? Int.max, channel.groupRank ?? Int.max, position]
+            let key = [sourceRanks[channel.sourceId] ?? Int.max, channel.groupRank ?? Int.max, position]
             if let old = best[title], old.lexicographicallyPrecedes(key) { continue }
             best[title] = key
         }

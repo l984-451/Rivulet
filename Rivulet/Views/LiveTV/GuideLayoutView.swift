@@ -80,12 +80,13 @@ struct GuideLayoutView: View {
     }
 
     /// Channels shown in the grid: source-filtered, then category-filtered.
-    private var channels: [UnifiedChannel] {
+    /// `titles` is the caller's `groupTitles`; one render computes it once.
+    private func channels(titles: [String]) -> [UnifiedChannel] {
         // A tab whose channels vanished on a refresh (favourites are best
         // effort, and a lineup can change) falls back to everything. Filtering
         // to nothing would replace the grid AND its tab bar with a spinner and
         // leave no way to pick another tab.
-        guard let group = selectedGroup, groupTitles.contains(group) else { return sourceChannels }
+        guard let group = selectedGroup, titles.contains(group) else { return sourceChannels }
 
         // Favourites is a view over the flags, not a group match, and it keeps
         // the user's arrangement instead of the merged channel-number sort
@@ -142,20 +143,26 @@ struct GuideLayoutView: View {
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        GeometryReader { geo in
+        // One pass over the lineup per render. Re-evaluating groupTitles and
+        // channels inside the body walked the whole lineup up to six times per
+        // render, which held the main thread for seconds on a big M3U
+        // (RIVULET-6U).
+        let titles = groupTitles
+        let shown = channels(titles: titles)
+        return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 // No custom base: when the focused programme has no artwork the
                 // stock system background (the same one Settings uses) shows
                 // through. When artwork exists, `ambiance` paints it on top.
                 ambiance
 
-                if channels.isEmpty {
+                if shown.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     // The info bar, category pills and channel column all start
                     // `cellSpacing` into this, so they line up on the page margin.
-                    guideContent
+                    guideContent(channels: shown, titles: titles)
                         .padding(.leading, EPGTheme.pageMargin - EPGTheme.cellSpacing)
                 }
 
@@ -182,8 +189,8 @@ struct GuideLayoutView: View {
             seedFocus()
             await dataStore.refreshScheduledRecordings()
         }
-        .onChange(of: channels.count) { _, _ in seedFocus() }
-        .onChange(of: groupTitles) { _, titles in
+        .onChange(of: shown.count) { _, _ in seedFocus() }
+        .onChange(of: titles) { _, titles in
             // The tab went away (its last favorite removed): All Channels,
             // focus kept on the channel that was focused.
             guard let group = selectedGroup, !titles.contains(group) else { return }
@@ -209,7 +216,7 @@ struct GuideLayoutView: View {
 
     // MARK: - Guide (grid + info bar)
 
-    private var guideContent: some View {
+    private func guideContent(channels shown: [UnifiedChannel], titles: [String]) -> some View {
         ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that
@@ -220,14 +227,14 @@ struct GuideLayoutView: View {
                 .allowsHitTesting(false)
 
             EPGGuide(
-                channels: channels,
+                channels: shown,
                 programsByChannel: dataStore.epg,
                 timelineStart: timelineStart,
                 totalMinutes: totalMinutes,
                 now: now,
-                categoryTitles: groupTitles,
+                categoryTitles: titles,
                 // A tab that went away (the last favorite removed) shows All Channels.
-                selectedCategory: selectedGroup.flatMap { groupTitles.contains($0) ? $0 : nil },
+                selectedCategory: selectedGroup.flatMap { titles.contains($0) ? $0 : nil },
                 onCategorySelect: { group in
                     guard selectedGroup != group else { return }
                     selectedGroup = group
@@ -441,7 +448,7 @@ struct GuideLayoutView: View {
         vc.onDismiss = { lastChannel in
             // The viewer may have changed channels in the player; land on the
             // one that was on screen, at the programme airing now.
-            if !channels.contains(where: { $0.id == lastChannel.id }) {
+            if !channels(titles: groupTitles).contains(where: { $0.id == lastChannel.id }) {
                 selectedGroup = nil
             }
             gridFocusRequest = EPGFocusRequest(channelId: lastChannel.id, token: UUID())
@@ -513,7 +520,7 @@ struct GuideLayoutView: View {
     }
 
     private func seedFocus() {
-        guard let first = channels.first else {
+        guard let first = channels(titles: groupTitles).first else {
             focusedChannel = nil
             focusedProgram = nil
             return

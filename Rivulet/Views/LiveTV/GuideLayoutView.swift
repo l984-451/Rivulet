@@ -142,6 +142,12 @@ struct GuideLayoutView: View {
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
+        // The lineup and tab titles are derived once per body pass and handed
+        // down: every read of `channels`/`groupTitles` is a full walk of the
+        // lineup, `onChange(of:)` re-reads its value each pass, and the guide's
+        // body re-runs on every focus move (RIVULET-76).
+        let channelList = channels
+        let tabTitles = groupTitles
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 // No custom base: when the focused programme has no artwork the
@@ -149,13 +155,13 @@ struct GuideLayoutView: View {
                 // through. When artwork exists, `ambiance` paints it on top.
                 ambiance
 
-                if channels.isEmpty {
+                if channelList.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     // The info bar, category pills and channel column all start
                     // `cellSpacing` into this, so they line up on the page margin.
-                    guideContent
+                    guideContent(channelList, categoryTitles: tabTitles)
                         .padding(.leading, EPGTheme.pageMargin - EPGTheme.cellSpacing)
                 }
 
@@ -182,8 +188,8 @@ struct GuideLayoutView: View {
             seedFocus()
             await dataStore.refreshScheduledRecordings()
         }
-        .onChange(of: channels.count) { _, _ in seedFocus() }
-        .onChange(of: groupTitles) { _, titles in
+        .onChange(of: channelList.count) { _, _ in seedFocus() }
+        .onChange(of: tabTitles) { _, titles in
             // The tab went away (its last favorite removed): All Channels,
             // focus kept on the channel that was focused.
             guard let group = selectedGroup, !titles.contains(group) else { return }
@@ -209,7 +215,7 @@ struct GuideLayoutView: View {
 
     // MARK: - Guide (grid + info bar)
 
-    private var guideContent: some View {
+    private func guideContent(_ channels: [UnifiedChannel], categoryTitles titles: [String]) -> some View {
         ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that
@@ -225,9 +231,9 @@ struct GuideLayoutView: View {
                 timelineStart: timelineStart,
                 totalMinutes: totalMinutes,
                 now: now,
-                categoryTitles: groupTitles,
+                categoryTitles: titles,
                 // A tab that went away (the last favorite removed) shows All Channels.
-                selectedCategory: selectedGroup.flatMap { groupTitles.contains($0) ? $0 : nil },
+                selectedCategory: selectedGroup.flatMap { titles.contains($0) ? $0 : nil },
                 onCategorySelect: { group in
                     guard selectedGroup != group else { return }
                     selectedGroup = group

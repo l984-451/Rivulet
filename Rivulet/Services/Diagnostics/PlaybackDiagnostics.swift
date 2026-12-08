@@ -32,6 +32,10 @@ final class PlaybackDiagnostics {
     /// What the HLS preflight actually observed, attempt by attempt.
     private var preflightObservations: [String] = []
 
+    /// The engine's own recent lines when the primary route failed (RIVULET-70):
+    /// the failure's cause is a line the error itself does not carry.
+    private var engineLogTail: [String] = []
+
     /// The server is reachable only through Plex's relay, which 500s raw part fetches,
     /// so these sessions go to a capped HLS transcode (#211).
     private var isRelay = false
@@ -187,8 +191,10 @@ final class PlaybackDiagnostics {
                               kind: DirectPlayFailureKind,
                               route: String,
                               engineKind: String? = nil,
-                              engineUnderlying: (domain: String?, code: Int?)? = nil) {
+                              engineUnderlying: (domain: String?, code: Int?)? = nil,
+                              engineLogTail: [String] = []) {
         let nsError = error as NSError
+        self.engineLogTail = engineLogTail
         rootCause = [
             "route": route,
             "kind": kind.rawValue,
@@ -322,6 +328,9 @@ final class PlaybackDiagnostics {
         }
         if !preflightObservations.isEmpty {
             context["hls_preflight"] = preflightObservations
+        }
+        if !engineLogTail.isEmpty {
+            context["engine_log_tail"] = engineLogTail
         }
         scope.setContext(value: context, key: Self.contextKey)
     }

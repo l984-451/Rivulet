@@ -1933,7 +1933,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                         // HLS fallback (or ending playback) over track labels.
                         if self.retryWithoutEnrichment() { break }
                         if playsOriginal {
-                            self.recoverFromTranscodeItemFailure(message)
+                            self.recoverFromTranscodeItemFailure()
                             break
                         }
                         if self.shouldAttemptRivuletFallbackOnItemFailure() {
@@ -3972,7 +3972,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     }
 
     /// The HLS item failed while playing; the file takes over at the playhead.
-    private func recoverFromTranscodeItemFailure(_ message: String) {
+    private func recoverFromTranscodeItemFailure() {
         let time = playheadForReload
         let tracks = currentPlexTrackIDs()
         updatePlaybackState(.loading)
@@ -3982,7 +3982,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 vm.activePlayer_play()
             } catch {
                 if isCancellationError(error) || Task.isCancelled { return }
-                vm.failPlayback(PlayerError.loadFailed(message), event: "quality_reload_failed",
+                // Report the file's own failure, the terminal one, not the transcode
+                // item's message this recovery started from.
+                vm.failPlayback(error, event: "quality_reload_failed",
                                 reason: "item_failed", player: "aether")
             }
         }

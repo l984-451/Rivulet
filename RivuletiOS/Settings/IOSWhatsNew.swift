@@ -12,6 +12,7 @@ enum IOSChangelog {
             "## Fixes",
             "Plex Live TV and HDHomeRun channels no longer hang when subtitles are on",
             "Subtitle and audio names match the right track on AIOStreams servers",
+            "Subtitle search no longer fails on servers that number tracks with text",
         ]),
         ("1.4.0 (138)", [
             "Remove from Continue Watching, in a title's menu",

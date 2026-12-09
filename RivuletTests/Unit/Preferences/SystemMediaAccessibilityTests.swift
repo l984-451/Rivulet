@@ -21,25 +21,30 @@ final class SystemMediaAccessibilityTests: XCTestCase {
         XCTAssertEqual(TrackIntentResolver.resolveAudio(intent: french, in: audio, prefersAudioDescription: true)?.id, 3)
     }
 
-    func test_captionsAlwaysOn_overridesTheStoredIntent() {
+    func test_captionsAlwaysOn_onlyFillsInTheDefault() {
         XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent(stored: .off, captionsAlwaysOn: false), .off)
-        XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent(stored: .off, captionsAlwaysOn: true),
-                       .track(language: TrackLanguage.device, forced: false, hearingImpaired: true, codec: nil))
+        // A stored pick outranks the system setting (#917).
+        XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent(stored: .off, captionsAlwaysOn: true), .off)
         XCTAssertEqual(
             TrackIntentStore.effectiveSubtitleIntent(
                 stored: .foreignAudio(language: "spa", hearingImpaired: false), captionsAlwaysOn: true),
-            .track(language: "spa", forced: false, hearingImpaired: true, codec: nil))
+            .foreignAudio(language: "spa", hearingImpaired: false))
+        // Nothing stored: the system setting is the default, full subtitles SDH first.
+        XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent(stored: nil, captionsAlwaysOn: true),
+                       .track(language: TrackLanguage.device, forced: false, hearingImpaired: true, codec: nil))
+        XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent(stored: nil, captionsAlwaysOn: false),
+                       .foreignAudio(language: TrackLanguage.device, hearingImpaired: false))
     }
 
     func test_captionsAlwaysOn_prefersSDH() {
+        // Nothing stored: the default asks for the device language, SDH first.
+        let device = TrackLanguage.device
         let subtitles = [
-            MediaTrack(id: 10, name: "English", languageCode: "eng", isForced: true),
-            MediaTrack(id: 11, name: "English", languageCode: "eng"),
-            MediaTrack(id: 12, name: "English", languageCode: "eng", isHearingImpaired: true),
+            MediaTrack(id: 10, name: "Subtitle", languageCode: device, isForced: true),
+            MediaTrack(id: 11, name: "Subtitle", languageCode: device),
+            MediaTrack(id: 12, name: "Subtitle", languageCode: device, isHearingImpaired: true),
         ]
-        let intent = TrackIntentStore.effectiveSubtitleIntent(stored: .track(language: "eng", forced: false,
-                                                                             hearingImpaired: false, codec: nil),
-                                                              captionsAlwaysOn: true)
+        let intent = TrackIntentStore.effectiveSubtitleIntent(stored: nil, captionsAlwaysOn: true)
         XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: subtitles)?.id, 12)
     }
 }

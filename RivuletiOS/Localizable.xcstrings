@@ -890,7 +890,14 @@
       }
     },
     "Couldn't Load Discover" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entdecken konnte nicht geladen werden"
+          }
+        }
+      }
     },
     "DECODE / STREAM" : {
       "localizations" : {
@@ -1025,7 +1032,14 @@
       }
     },
     "Discover" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entdecken"
+          }
+        }
+      }
     },
     "Dolby Vision, TV not confirmed" : {
       "localizations" : {
@@ -1688,7 +1702,14 @@
       }
     },
     "Recording in Progress" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufnahme läuft"
+          }
+        }
+      }
     },
     "Resolution" : {
       "localizations" : {
@@ -1909,7 +1930,14 @@
       }
     },
     "Start from Beginning" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Von vorne beginnen"
+          }
+        }
+      }
     },
     "Stereo with Subwoofer" : {
       "localizations" : {
@@ -2580,7 +2608,14 @@
       }
     },
     "Watch Live" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Live ansehen"
+          }
+        }
+      }
     },
     "Watched Only" : {
       "localizations" : {
@@ -3788,7 +3823,14 @@
       }
     },
     "+30 lives" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+30 Leben"
+          }
+        }
+      }
     },
     "100%" : {
       "localizations" : {
@@ -14007,7 +14049,14 @@
       }
     },
     "Seasonal surprises on Home, like Year in Review in December." : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisonale Überraschungen auf der Startseite, wie der Jahresrückblick im Dezember."
+          }
+        }
+      }
     },
     "See what you watched this year" : {
       "localizations" : {
@@ -19483,16 +19532,44 @@
       }
     },
     "Loading guide" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programm wird geladen"
+          }
+        }
+      }
     },
     "Loading channels" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender werden geladen"
+          }
+        }
+      }
     },
     "Processing…" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird verarbeitet …"
+          }
+        }
+      }
     },
     "Refresh Guide" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programm aktualisieren"
+          }
+        }
+      }
     },
     "Add another user of this server, for example a child's, to switch between users here. Each user has their own Continue Watching, watched state and favorites." : {
       "localizations" : {
@@ -19585,49 +19662,154 @@
       }
     },
     "Previous" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück"
+          }
+        }
+      }
     },
     "Lyrics" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Songtext"
+          }
+        }
+      }
     },
     "Repeat" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiederholen"
+          }
+        }
+      }
     },
     "%lld songs, %lld minutes" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld Titel, %lld Min."
+          }
+        }
+      }
     },
     "Disc %lld" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disc %lld"
+          }
+        }
+      }
     },
     "No Lyrics" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Songtext"
+          }
+        }
+      }
     },
     "Nothing Up Next" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine weiteren Titel"
+          }
+        }
+      }
     },
     "Loudness Leveling" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lautstärke angleichen"
+          }
+        }
+      }
     },
     "Plays every track at the same loudness, using the levels your Plex or Jellyfin server measured. Jellyfin measures them once its music library's LUFS scan is on. Emby measures none." : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spielt jeden Titel gleich laut ab, mit den Pegeln, die dein Plex- oder Jellyfin-Server gemessen hat. Jellyfin misst sie, sobald der LUFS-Scan seiner Musikmediathek aktiviert ist. Emby misst keine."
+          }
+        }
+      }
     },
     "Similar Artists" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ähnliche Künstler:innen"
+          }
+        }
+      }
     },
     "Play Next" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Nächstes wiedergeben"
+          }
+        }
+      }
     },
     "Play After" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danach wiedergeben"
+          }
+        }
+      }
     },
     "Nothing Here" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier ist nichts"
+          }
+        }
+      }
     },
     "Couldn't Load Music" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Musik konnte nicht geladen werden"
+          }
+        }
+      }
     },
     "Genres" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Genres"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

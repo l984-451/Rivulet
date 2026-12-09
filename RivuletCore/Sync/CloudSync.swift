@@ -33,6 +33,7 @@ final class CloudSync: ObservableObject {
     private var started = false
     private var mirror: PreferenceMirror?
     private var debounce: Task<Void, Never>?
+    private var mirrorTask: Task<Void, Never>?
     private var accountDebounce: Task<Void, Never>?
     private var accountsRunning = false
     private var accountsAgain = false
@@ -116,6 +117,7 @@ final class CloudSync: ObservableObject {
     private func deactivate() {
         identityKnown = false
         debounce?.cancel()
+        mirrorTask?.cancel()
         accountDebounce?.cancel()
         mirror = nil
         accountsReady = true
@@ -167,19 +169,27 @@ final class CloudSync: ObservableObject {
         reconcile()
     }
 
+    /// The store reads are synchronous XPC to `cloudd`, so the pass runs off the main actor and the
+    /// follow-ups hop back. A newer request replaces the pass in flight: each pass is self-contained,
+    /// and the latest sees the freshest state.
     private func reconcile() {
         guard isEnabled, let mirror else { return }
-        let applied = mirror.reconcile()
-        guard !applied.isEmpty else { return }
-        LiveTVDataStore.shared.syncedPreferencesChanged(applied)
-        PlexExtraServers.shared.syncedPreferencesChanged(applied)
-        if applied.contains(JellyfinLiveTVProvider.hiddenKey) {
-            _ = JellyfinLiveTVProvider.setHidden(defaults.bool(forKey: JellyfinLiveTVProvider.hiddenKey))
+        let defaults = self.defaults
+        mirrorTask = Task.detached(priority: .utility) {
+            let applied = mirror.reconcile()
+            guard !applied.isEmpty else { return }
+            await MainActor.run {
+                LiveTVDataStore.shared.syncedPreferencesChanged(applied)
+                PlexExtraServers.shared.syncedPreferencesChanged(applied)
+                if applied.contains(JellyfinLiveTVProvider.hiddenKey) {
+                    _ = JellyfinLiveTVProvider.setHidden(defaults.bool(forKey: JellyfinLiveTVProvider.hiddenKey))
+                }
+                if applied.contains(EmbyLiveTVProvider.hiddenKey) {
+                    _ = EmbyLiveTVProvider.setHidden(defaults.bool(forKey: EmbyLiveTVProvider.hiddenKey))
+                }
+                Self.onPreferencesApplied?(applied)
+            }
         }
-        if applied.contains(EmbyLiveTVProvider.hiddenKey) {
-            _ = EmbyLiveTVProvider.setHidden(defaults.bool(forKey: EmbyLiveTVProvider.hiddenKey))
-        }
-        Self.onPreferencesApplied?(applied)
     }
 
     private func scheduleReconcile() {

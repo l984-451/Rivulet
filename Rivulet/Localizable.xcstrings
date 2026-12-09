@@ -2268,7 +2268,14 @@
       }
     },
     "+30 lives" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+30 Leben"
+          }
+        }
+      }
     },
     "1 More Episode" : {
       "localizations" : {
@@ -5097,7 +5104,14 @@
       }
     },
     "Recording in Progress" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufnahme läuft"
+          }
+        }
+      }
     },
     "Rivulet is free and open source. A tip helps keep it going." : {
       "localizations" : {
@@ -15432,7 +15446,14 @@
       }
     },
     "Playback Options" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabeoptionen"
+          }
+        }
+      }
     },
     "Playback Stopped" : {
       "localizations" : {
@@ -16067,7 +16088,14 @@
       }
     },
     "Watch Live" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Live ansehen"
+          }
+        }
+      }
     },
     "Watched Only" : {
       "localizations" : {
@@ -26503,7 +26531,14 @@
       }
     },
     "Your year on Rivulet: what you watched most, your biggest day and when you watch." : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Jahr mit Rivulet: was du am meisten gesehen hast, dein stärkster Tag und wann du schaust."
+          }
+        }
+      }
     },
     "Your biggest day" : {
       "localizations" : {
@@ -27749,22 +27784,64 @@
       }
     },
     "Reloads the guide only, for when it stays empty or out of date." : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lädt nur das Programm neu, etwa wenn es leer bleibt oder veraltet ist."
+          }
+        }
+      }
     },
     "Refreshing Guide…" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programm wird aktualisiert …"
+          }
+        }
+      }
     },
     "Refresh Guide" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programm aktualisieren"
+          }
+        }
+      }
     },
     "Processing…" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird verarbeitet …"
+          }
+        }
+      }
     },
     "Loading guide" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programm wird geladen"
+          }
+        }
+      }
     },
     "Loading channels" : {
-
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender werden geladen"
+          }
+        }
+      }
     },
     "Add User" : {
       "localizations" : {

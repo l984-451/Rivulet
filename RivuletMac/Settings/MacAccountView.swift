@@ -18,6 +18,9 @@ struct MacAccountView: View {
     @State private var signInServer: OtherServerKind?
     /// Bumped when a server sheet closes, so the rows re-read their stored accounts.
     @State private var serverRevision = 0
+    /// Whether this account administers a server, which offers the Dashboard (#798).
+    @State private var offersDashboard = ServerActivity.dashboardAvailable
+    @State private var showingDashboard = false
 
     var body: some View {
         Form {
@@ -54,6 +57,19 @@ struct MacAccountView: View {
         .sheet(isPresented: $showingServers) { MacPlexServerPicker() }
         .sheet(item: $signInServer, onDismiss: { serverRevision += 1 }) { MacServerSignInSheet(server: $0) }
         .onAppear { serverRevision += 1 }
+        .task(id: serverRevision) {
+            _ = await ServerActivity.checkAccess(plex.browse.allProviders)
+            offersDashboard = ServerActivity.dashboardAvailable
+        }
+        .sheet(isPresented: $showingDashboard) {
+            NavigationStack {
+                ServerDashboardView(providers: { plex.browse.allProviders }) { MacImage(url: $0) }
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showingDashboard = false } }
+                    }
+            }
+            .frame(minWidth: 900, minHeight: 620)
+        }
         .toolbar {
             if showsDone { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -93,6 +109,11 @@ struct MacAccountView: View {
             ForEach(OtherServerKind.all, id: \.kind) { server in
                 LabeledContent("\(server.kind.displayName) Server") {
                     Button(server.account()?.name ?? String(localized: "Sign In…")) { signInServer = server }
+                }
+            }
+            if offersDashboard {
+                LabeledContent("Dashboard") {
+                    Button(String(localized: "Open…")) { showingDashboard = true }
                 }
             }
         }

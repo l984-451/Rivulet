@@ -638,6 +638,11 @@ enum SettingsDescriptorStore {
             description: "Sends a snapshot of Rivulet's setup and recent logs, and gives you a code to quote in a report. No titles, servers, addresses or passwords."
         ),
 
+        "serverDashboard": SettingDescriptor(
+            icon: "play.tv",
+            description: "Shows what your servers are playing right now and how busy they are. Select a playback to stop it."
+        ),
+
         // MARK: Content Filtering
         "cat_contentFilter": SettingDescriptor(
             icon: "hand.raised.fill",

@@ -6,7 +6,8 @@
 //
 //  The device's Accessibility settings that AVPlayer applies to track
 //  selection on its own: Closed Captions + SDH, and Audio Descriptions.
-//  They outrank Rivulet's own subtitle and audio settings, as they do in AVKit.
+//  Audio Descriptions outranks Rivulet's own pick; Closed Captions + SDH is
+//  the subtitle default only, a saved pick outranking it (#917).
 //
 
 import Foundation

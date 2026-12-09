@@ -553,13 +553,14 @@ enum TrackIntentStore {
         effectiveSubtitleIntent(stored: subtitleIntent, captionsAlwaysOn: SystemMediaAccessibility.captionsAlwaysOn)
     }
 
-    /// The system's Closed Captions + SDH turns full subtitles on, SDH first, in the saved language.
+    /// The system's Closed Captions + SDH is a default: full subtitles, SDH first, while nothing
+    /// is stored. A stored pick outranks it (#917); discarding the pick kept every setting on
+    /// Always + SDH, where the iPad's system captions turned them unchangeable.
     static func effectiveSubtitleIntent(stored: SubtitleIntent?, captionsAlwaysOn: Bool) -> SubtitleIntent {
-        guard captionsAlwaysOn else {
-            return stored ?? .foreignAudio(language: TrackLanguage.device, hearingImpaired: false)
-        }
-        return .track(language: stored?.language ?? TrackLanguage.device, forced: false,
-                      hearingImpaired: true, codec: nil)
+        if let stored { return stored }
+        return captionsAlwaysOn
+            ? .track(language: TrackLanguage.device, forced: false, hearingImpaired: true, codec: nil)
+            : .foreignAudio(language: TrackLanguage.device, hearingImpaired: false)
     }
 
     // MARK: Audio

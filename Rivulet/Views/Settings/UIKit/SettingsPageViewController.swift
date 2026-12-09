@@ -162,6 +162,10 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
         // (Connect → Sign Out) and refreshed values. Skip the first appear
         // (rows are already fresh from viewDidLoad).
         if hasAppeared { reloadRows() }
+        // A user switch in a server's page changes who may open the Dashboard.
+        if hasAppeared, page == .servers {
+            SettingsContent.prepareAsync(for: page) { [weak self] in self?.reloadRows() }
+        }
         hasAppeared = true
     }
 

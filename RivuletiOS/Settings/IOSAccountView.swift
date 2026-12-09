@@ -15,6 +15,8 @@ struct IOSAccountView: View {
     @State private var appIcon = AppIcon.current
     /// Bumped when the sheet shows again, so the server rows re-read their stored accounts.
     @State private var serverRevision = 0
+    /// Whether this account administers a server, which offers the Dashboard (#798).
+    @State private var offersDashboard = ServerActivity.dashboardAvailable
     @State private var yearInReview: YearInReviewSession?
     @AppStorage(EasterEggs.key) private var easterEggs = true
 
@@ -127,6 +129,10 @@ struct IOSAccountView: View {
                 }
             }
             .onAppear { serverRevision += 1 }
+            .task(id: serverRevision) {
+                _ = await ServerActivity.checkAccess(plex.browse.allProviders)
+                offersDashboard = ServerActivity.dashboardAvailable
+            }
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -192,6 +198,13 @@ struct IOSAccountView: View {
                     } label: {
                         Label("\(server.kind.displayName) Server", systemImage: "server.rack")
                     }
+                }
+            }
+            if offersDashboard {
+                NavigationLink {
+                    ServerDashboardView(providers: { plex.browse.allProviders }) { IOSPlexImage(url: $0) }
+                } label: {
+                    Label("Dashboard", systemImage: "play.tv")
                 }
             }
         }

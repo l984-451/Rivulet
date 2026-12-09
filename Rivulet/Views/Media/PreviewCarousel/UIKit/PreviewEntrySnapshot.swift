@@ -14,9 +14,12 @@ struct PreviewEntrySnapshot {
     var cornerRadius: CGFloat = 16
 
     /// Snapshot of a tile's artwork (the whole cell when it declares none),
-    /// framed in window space. `afterScreenUpdates` for a tile un-hidden just now.
+    /// framed in window space. No screen-update wait: the capture reads the layer
+    /// tree, so a tile un-hidden this same turn renders, and the window-wide
+    /// commit `afterScreenUpdates: true` waits for hung the main thread for
+    /// seconds on the carousel's dismiss (RIVULET-86).
     static func capture(
-        _ cell: UICollectionViewCell, itemIndex: Int, in window: UIWindow, afterScreenUpdates: Bool
+        _ cell: UICollectionViewCell, itemIndex: Int, in window: UIWindow
     ) -> PreviewEntrySnapshot? {
         let tile = cell as? PreviewSourceTile
         let art = tile?.previewArtworkView ?? cell
@@ -24,7 +27,7 @@ struct PreviewEntrySnapshot {
         guard tile?.previewArtworkLoaded != false, frame.width > 1, frame.height > 1,
               let snapshot = cell.resizableSnapshotView(
                 from: art.convert(art.bounds, to: cell),
-                afterScreenUpdates: afterScreenUpdates, withCapInsets: .zero)
+                afterScreenUpdates: false, withCapInsets: .zero)
         else { return nil }
         return PreviewEntrySnapshot(
             itemIndex: itemIndex, sourceFrame: frame, snapshotView: snapshot,

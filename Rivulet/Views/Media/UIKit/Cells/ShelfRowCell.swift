@@ -542,17 +542,13 @@ final class ShelfRowCell: UICollectionViewCell {
     /// Snapshots of every realized, visible source tile. The owning controller
     /// maps row item indices to preview item indices before presenting the
     /// carousel so the modal can animate the row into carousel geometry.
-    func visibleEntrySnapshots(itemIndexMap: [Int: Int]? = nil,
-                               afterScreenUpdates: Bool = false) -> [PreviewEntrySnapshot] {
+    func visibleEntrySnapshots(itemIndexMap: [Int: Int]? = nil) -> [PreviewEntrySnapshot] {
         guard let window else { return [] }
         rowCollectionView.layoutIfNeeded()
 
         let visible = rowCollectionView.indexPathsForVisibleItems.sorted { $0.item < $1.item }
 
         let visibleBounds = window.bounds.insetBy(dx: -80, dy: -80)
-        // One screen update puts every tile the caller un-hid on the render server; later captures
-        // read that state instead of each waiting for a screen update of its own.
-        var needsScreenUpdate = afterScreenUpdates
         return visible
             .compactMap { indexPath -> PreviewEntrySnapshot? in
                 let targetIndex: Int
@@ -566,10 +562,8 @@ final class ShelfRowCell: UICollectionViewCell {
                       let cell = rowCollectionView.cellForItem(at: indexPath),
                       cell.convert(cell.bounds, to: window).intersects(visibleBounds)
                 else { return nil }
-                let snapshot = PreviewEntrySnapshot.capture(
-                    cell, itemIndex: targetIndex, in: window, afterScreenUpdates: needsScreenUpdate)
-                if snapshot != nil { needsScreenUpdate = false }
-                return snapshot
+                return PreviewEntrySnapshot.capture(
+                    cell, itemIndex: targetIndex, in: window)
             }
     }
 

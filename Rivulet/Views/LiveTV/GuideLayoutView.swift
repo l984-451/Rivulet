@@ -80,12 +80,14 @@ struct GuideLayoutView: View {
     }
 
     /// Channels shown in the grid: source-filtered, then category-filtered.
-    private var channels: [UnifiedChannel] {
+    private var channels: [UnifiedChannel] { channels(for: groupTitles) }
+
+    private func channels(for titles: [String]) -> [UnifiedChannel] {
         // A tab whose channels vanished on a refresh (favourites are best
         // effort, and a lineup can change) falls back to everything. Filtering
         // to nothing would replace the grid AND its tab bar with a spinner and
         // leave no way to pick another tab.
-        guard let group = selectedGroup, groupTitles.contains(group) else { return sourceChannels }
+        guard let group = selectedGroup, titles.contains(group) else { return sourceChannels }
 
         // Favourites is a view over the flags, not a group match, and it keeps
         // the user's arrangement instead of the merged channel-number sort
@@ -142,20 +144,25 @@ struct GuideLayoutView: View {
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        GeometryReader { geo in
+        // Computed once per body pass: as properties, every use walked the
+        // whole lineup again, which hung the main thread on big IPTV lineups.
+        let groupTitles = self.groupTitles
+        let visibleChannels = channels(for: groupTitles)
+
+        return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 // No custom base: when the focused programme has no artwork the
                 // stock system background (the same one Settings uses) shows
                 // through. When artwork exists, `ambiance` paints it on top.
                 ambiance
 
-                if channels.isEmpty {
+                if visibleChannels.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     // The info bar, category pills and channel column all start
                     // `cellSpacing` into this, so they line up on the page margin.
-                    guideContent
+                    guideContent(channels: visibleChannels, groupTitles: groupTitles)
                         .padding(.leading, EPGTheme.pageMargin - EPGTheme.cellSpacing)
                 }
 
@@ -182,7 +189,7 @@ struct GuideLayoutView: View {
             seedFocus()
             await dataStore.refreshScheduledRecordings()
         }
-        .onChange(of: channels.count) { _, _ in seedFocus() }
+        .onChange(of: visibleChannels.count) { _, _ in seedFocus() }
         .onChange(of: groupTitles) { _, titles in
             // The tab went away (its last favorite removed): All Channels,
             // focus kept on the channel that was focused.
@@ -209,7 +216,7 @@ struct GuideLayoutView: View {
 
     // MARK: - Guide (grid + info bar)
 
-    private var guideContent: some View {
+    private func guideContent(channels: [UnifiedChannel], groupTitles: [String]) -> some View {
         ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that

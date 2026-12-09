@@ -165,11 +165,12 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             let error = PlexAPIError.httpError(statusCode: httpResponse.statusCode, data: data)
 
             // 404 is an item the server deleted or rematched, 421 a connection
-            // address now answered by another server (RIVULET-2): server state,
-            // so a log, as is a guid lookup every caller tolerates failing. Other 4xx can mean we
-            // sent a bad request, so capture.
+            // address now answered by another server (RIVULET-2), 429 a server
+            // or its proxy rate-limiting (RIVULET-7N): server state, so a log,
+            // as is a guid lookup every caller tolerates failing. Other 4xx can
+            // mean we sent a bad request, so capture.
             let status = httpResponse.statusCode
-            if status == 404 || status == 421 || Self.isGuidLookup(url) {
+            if status == 404 || status == 421 || status == 429 || Self.isGuidLookup(url) {
                 SentryBridge.log(.warn, "Plex request returned \(status)", attributes: [
                     "component": "plex_network",
                     "error_type": "http",

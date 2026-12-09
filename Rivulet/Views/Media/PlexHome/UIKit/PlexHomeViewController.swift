@@ -6608,8 +6608,7 @@ final class PlexHomeViewController: UIViewController {
             }
             let (hiddenRow, hiddenItem) = (self.previewHiddenRowID, self.previewHiddenItem)
             self.showPreviewTiles()
-            let fresh = self.previewEntrySnapshots(
-                at: path, itemIndexMap: indexMap, afterScreenUpdates: true)
+            let fresh = self.previewEntrySnapshots(at: path, itemIndexMap: indexMap)
             (self.previewHiddenRowID, self.previewHiddenItem) = (hiddenRow, hiddenItem)
             self.applyPreviewTileHiding()
             return fresh
@@ -6781,14 +6780,13 @@ final class PlexHomeViewController: UIViewController {
 
     private func previewEntrySnapshots(
         at indexPath: IndexPath,
-        itemIndexMap: [Int: Int]? = nil,
-        afterScreenUpdates: Bool = false
+        itemIndexMap: [Int: Int]? = nil
     ) -> [PreviewEntrySnapshot] {
         guard indexPath.section < sectionsSnapshot.count else { return [] }
         if isShelfKind(sectionsSnapshot[indexPath.section].kind) {
             let rowPath = IndexPath(item: 0, section: indexPath.section)
             guard let row = collectionView.cellForItem(at: rowPath) as? ShelfRowCell else { return [] }
-            return row.visibleEntrySnapshots(itemIndexMap: itemIndexMap, afterScreenUpdates: afterScreenUpdates)
+            return row.visibleEntrySnapshots(itemIndexMap: itemIndexMap)
         }
         guard let cell = collectionView.cellForItem(at: indexPath), let window = view.window else { return [] }
         let targetIndex: Int
@@ -6799,7 +6797,7 @@ final class PlexHomeViewController: UIViewController {
             targetIndex = indexPath.item
         }
         return [PreviewEntrySnapshot.capture(
-            cell, itemIndex: targetIndex, in: window, afterScreenUpdates: afterScreenUpdates)].compactMap { $0 }
+            cell, itemIndex: targetIndex, in: window)].compactMap { $0 }
     }
 
     private func sourceItemIDs(for section: HomeSectionData) -> [String] {

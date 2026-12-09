@@ -4597,6 +4597,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     // MARK: - Active Player Helpers
 
     private func activePlayer_play() {
+        // Starting from a pause buffers by design, like a seek: a few quick Play/Pause
+        // presses must not read as repeated stalls and step Auto down to a transcode.
+        stallTracker.noteSeekOrLoad(at: Date())
         if let ap = aetherPlayer {
             ap.play()
             return

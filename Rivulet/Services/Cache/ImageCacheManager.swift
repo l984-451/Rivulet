@@ -398,8 +398,8 @@ actor ImageCacheManager: NSObject {
                         return data
                     }
 
-                    // 5xx is transient (retry); 4xx and other statuses are terminal.
-                    if (500...599).contains(status), !isLastAttempt {
+                    // 5xx and 429 are transient (retry); other 4xx are terminal.
+                    if (500...599).contains(status) || status == 429, !isLastAttempt {
                         print("💾 ImageCacheManager: HTTP \(status) for \(url.lastPathComponent), retrying (attempt \(attempt + 1)/\(maxAttempts))")
                         try? await Task.sleep(nanoseconds: backoff[attempt])
                         continue

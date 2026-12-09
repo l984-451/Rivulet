@@ -83,6 +83,16 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         }.value
     }
 
+    /// Backoff before a 429 retry: the server's own Retry-After when it names a
+    /// wait we can afford, else the image cache's 500 ms / 1.5 s schedule.
+    nonisolated static func rateLimitBackoffNs(_ response: HTTPURLResponse?, attempt: Int) -> UInt64 {
+        if let value = response?.value(forHTTPHeaderField: "Retry-After"),
+           let seconds = Double(value), seconds > 0, seconds <= 5 {
+            return UInt64(seconds * 1_000_000_000)
+        }
+        return attempt <= 1 ? 500_000_000 : 1_500_000_000
+    }
+
     /// PMS can echo a file path holding a non-UTF-8 byte (a Latin-1 "é"), and
     /// JSONDecoder then rejects the whole response, so a Home row goes blank
     /// (RIVULET-18). On that failure only, swap bad bytes for U+FFFD and retry.
@@ -124,7 +134,17 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await (timeout == nil ? session : longHoldSession).data(for: request)
+            // A server behind a rate-limiting proxy answers a home rebuild's
+            // burst with 429 (RIVULET-7O/7N). Retry it a bounded couple of
+            // times; a limit that persists still surfaces.
+            var rateLimitAttempt = 0
+            while true {
+                (data, response) = try await (timeout == nil ? session : longHoldSession).data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+                guard status == 429, rateLimitAttempt < 2, !Task.isCancelled else { break }
+                rateLimitAttempt += 1
+                try? await Task.sleep(nanoseconds: Self.rateLimitBackoffNs(response as? HTTPURLResponse, attempt: rateLimitAttempt))
+            }
         } catch {
             // Transport failures (-1001, -1004, -1005): attach the request identity,
             // which Sentry's auto-capture leaves out.

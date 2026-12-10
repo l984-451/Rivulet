@@ -286,6 +286,14 @@ struct TVSidebarView: View {
                 // No Plex account, so no Plex gate: a Jellyfin or Emby link may
                 // open now (#763), and the return picker has nothing to check (#929).
                 hasCheckedProfilePicker = true
+                // Jellyfin and Emby users are asked for at launch too, as Plex Home users are.
+                if profileManager.shouldAskWhoIsWatching(), ServerUserProfiles.canSwitch {
+                    isAwaitingProfileSelection = true
+                    profileManager.isPresentingLaunchPicker = true
+                    profileChosen = false
+                    showProfilePicker = true
+                    return
+                }
                 deepLinkHandler.isShellReady = true
                 return
             }
@@ -303,7 +311,7 @@ struct TVSidebarView: View {
                 if authManager.isContentWithheld {
                     // `needsProfileSelection` presents the picker; content loads after it.
                     return
-                } else if wantsPicker && profileManager.hasMultipleProfiles {
+                } else if wantsPicker && (profileManager.hasMultipleProfiles || ServerUserProfiles.canSwitch) {
                     // Stand the launch splash down so the picker is the top
                     // surface (otherwise it renders under the splash, which
                     // rides its 15s safety timeout because hubs, and thus
@@ -391,17 +399,16 @@ struct TVSidebarView: View {
         // lands on the closing picker and leaves with it.
         .fullScreenCover(isPresented: $showProfilePicker, onDismiss: checkAndShowWhatsNew) {
             // Plex Home profiles first; Jellyfin and Emby users when Plex has none to switch to.
-            if profileManager.hasMultipleProfiles {
-                ProfilePickerOverlay(isPresented: $showProfilePicker, onSelected: { profileChosen = true })
-            } else {
-                ServerProfileSwitcherPopup(isPresented: $showProfilePicker, onSwitched: {
+            ProfilePickerOverlay(
+                isPresented: $showProfilePicker,
+                onSelected: { profileChosen = true },
+                showsServerUsers: !profileManager.hasMultipleProfiles,
+                onServerUserSwitched: {
                     // A switch to another user arrives at Home, as a Plex one does.
                     selectedTab = .home
                     sidebarCollapseRequest += 1
-                    profileChosen = true
-                })
-                .presentationBackground(.clear)
-            }
+                }
+            )
         }
         .onChange(of: showProfilePicker) { _, isShowing in
             if !isShowing {

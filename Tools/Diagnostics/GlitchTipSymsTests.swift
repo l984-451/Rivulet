@@ -17,6 +17,16 @@ private func dgImageHeader(_ index: Int32) -> UnsafeRawPointer?
 @_silgen_name("_dyld_get_image_vmaddr_slide")
 private func dgImageSlide(_ index: Int32) -> Int
 
+private struct DLInfo {
+    var dli_fname: UnsafePointer<CChar>?
+    var dli_fbase: UnsafeMutableRawPointer?
+    var dli_sname: UnsafePointer<CChar>?
+    var dli_saddr: UnsafeMutableRawPointer?
+}
+
+@_silgen_name("dladdr")
+private func myDladdr(_ addr: UnsafeRawPointer?, _ info: UnsafeMutablePointer<DLInfo>) -> Int32
+
 final class GlitchTipSymsTests: XCTestCase {
     private func imageBases(endingWith suffix: String) -> [UInt] {
         var bases: [UInt] = []
@@ -25,15 +35,25 @@ final class GlitchTipSymsTests: XCTestCase {
             guard let name = dgImageName(i).map({ String(cString: $0) }),
                   name.hasSuffix(suffix),
                   let header = dgImageHeader(Int32(i)) else { continue }
-            let vmaddr = header.assumingMemoryBound(to: mach_header_64.self).pointee.vmaddr
-            bases.append(UInt(vmaddr) + UInt(bitPattern: dgImageSlide(Int32(i))))
+            let hdr = header.assumingMemoryBound(to: mach_header_64.self).pointee
+            var cmdPtr = header.advanced(by: MemoryLayout<mach_header_64>.size)
+            for _ in 0..<Int(hdr.nccmds) {
+                let cmd = cmdPtr.assumingMemoryBound(to: load_command.self).pointee
+                if cmd.cmd == LC_SEGMENT_64 {
+                    let seg = cmdPtr.advanced(by: MemoryLayout<load_command>.size)
+                        .assumingMemoryBound(to: segment_command_64.self).pointee
+                    bases.append(UInt(seg.vmaddr) + UInt(bitPattern: dgImageSlide(Int32(i))))
+                    break
+                }
+                cmdPtr = cmdPtr.advanced(by: Int(cmd.cmdsize))
+            }
         }
         return bases
     }
 
     private func symbol(_ address: UInt) -> String {
-        var info = dlinfo()
-        guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0 else { return "? +0" }
+        var info = DLInfo()
+        guard myDladdr(UnsafeRawPointer(bitPattern: address), &info) != 0 else { return "? +0" }
         let name = info.dli_sname.flatMap { String(cString: $0) } ?? "?"
         let delta = Int(address) - Int(UInt(bitPattern: info.dli_saddr))
         return "\(name) +\(delta)"

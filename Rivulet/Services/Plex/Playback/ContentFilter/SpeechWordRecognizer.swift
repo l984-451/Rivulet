@@ -73,7 +73,16 @@ final class SpeechModelStore: ObservableObject {
     private var download: Task<Void, Never>?
 
     private init() {
-        state = AsrModels.modelsExist(at: Self.directory, version: Self.version) ? .ready : .absent
+        // The first access rides the first play. The model check is disk I/O
+        // (AssetPackManager's first load included) and blocked the main thread
+        // for seconds (RIVULET-8A), so it runs off-main now.
+        state = .absent
+        Task.detached(priority: .utility) {
+            let ready = AsrModels.modelsExist(at: Self.directory, version: Self.version)
+            await MainActor.run {
+                if ready, case .absent = self.state { self.state = .ready }
+            }
+        }
     }
 
     var statusText: String {

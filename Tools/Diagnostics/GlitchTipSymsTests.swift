@@ -42,8 +42,10 @@ final class GlitchTipSymsTests: XCTestCase {
                 if cmd.cmd == LC_SEGMENT_64 {
                     let seg = cmdPtr.advanced(by: MemoryLayout<load_command>.size)
                         .assumingMemoryBound(to: segment_command_64.self).pointee
-                    bases.append(UInt(seg.vmaddr) + UInt(bitPattern: dgImageSlide(Int32(i))))
-                    break
+                    if seg.vmaddr != 0 { // skip __PAGEZERO; __TEXT is the one we want
+                        bases.append(UInt(seg.vmaddr) + UInt(bitPattern: dgImageSlide(Int32(i))))
+                        break
+                    }
                 }
                 cmdPtr = cmdPtr.advanced(by: Int(cmd.cmdsize))
             }

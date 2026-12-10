@@ -22,25 +22,6 @@
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
-      <PostActions>
-         <ExecutionAction
-            ActionID = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
-            <ActionContent
-               title = "Symbolicate GlitchTip frames"
-               scriptText = "{&#10;echo GLITCHTIP-SYMS sw_vers=$(sw_vers -productVersion) build=$(sw_vers -buildVersion)&#10;AK=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit&#10;UK=/System/iOSSupport/System/Library/Frameworks/UIKit.framework/UIKit&#10;SF=/System/iOSSupport/System/Library/Frameworks/SwiftUI.framework/SwiftUI&#10;UH=/System/iOSSupport/System/Library/PrivateFrameworks/UIKitMacHelper.framework/UIKitMacHelper&#10;sym() { b=$1; shift; v=$(otool -l &quot;$b&quot; | awk '/segname __TEXT/{f=1} f&amp;&amp;/vmaddr/{print $2; exit}'); addrs=&quot;&quot;; for o in &quot;$@&quot;; do addrs=&quot;$addrs $(printf '0x%x' $((v + o)))&quot;; done; echo &quot;$b:&quot;; xcrun atos -o &quot;$b&quot; -arch arm64 $addrs; }&#10;sym $AK 0x24f420 0x4c4c 0x2c9f4 0x30a1f4 0x3d9dd8&#10;sym $AK 0x24f014 0x4cec 0x2ca08 0x3086c8 0x3d5e7c&#10;sym $UH 0x44c4&#10;sym $UK 0x43cc&#10;sym $SF 0x7d69e4 0xb427c8 0xb4297c&#10;sym $SF 0x847424 0xb803fc 0xb805b0&#10;sym /usr/lib/dyld 0x31e80&#10;} 2>&amp;1 | awk '{print $0 &quot; failed&quot;}' "
-               environmentBuildable = "YES">
-               <EnvironmentBuildable>
-                  <BuildableReference
-                     BuildableIdentifier = "primary"
-                     BlueprintIdentifier = "B30000040000000000000004"
-                     BuildableName = "Rivulet iOS.app"
-                     BlueprintName = "Rivulet iOS"
-                     ReferencedContainer = "container:Rivulet.xcodeproj">
-                  </BuildableReference>
-               </EnvironmentBuildable>
-            </ActionContent>
-         </ExecutionAction>
-      </PostActions>
    </BuildAction>
    <TestAction
       buildConfiguration = "Debug"

@@ -81,9 +81,9 @@ final class GlitchTipSymsTests: XCTestCase {
             ("SwiftUI", [0x7d69e4, 0xb427c8, 0xb4297c, 0x847424, 0xb803fc, 0xb805b0]),
             ("dyld", [0x31e80]),
         ]
-        let sym = dlsym(RTLD_DEFAULT, "NSApplicationMain")
-        print("GLITCHTIP-SYMS NSApplicationMain at \(sym.map { String(format: "%p", $0) } ?? "nil")")
-        if let sym { print("GLITCHTIP-SYMS dladdr(self) -> \(symbol(UInt(UInt(bitPattern: sym))))") }
+        let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "NSApplicationMain")
+        print("GLITCHTIP-SYMS NSApplicationMain at \(String(describing: sym))")
+        if let sym { print("GLITCHTIP-SYMS dladdr(self) -> \(symbol(UInt(bitPattern: sym)))") }
 
         for (suffix, offsets) in chains {
             let bases = imageBases(endingWith: "/" + suffix)

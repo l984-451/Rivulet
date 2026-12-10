@@ -364,7 +364,6 @@
 				B30000050000000000000005 /* Sources */,
 				B30000030000000000000003 /* Frameworks */,
 				B30000060000000000000006 /* Resources */,
-				D7A900010000000000000001 /* Symbolicate GlitchTip frames */,
 			);
 			buildRules = (
 			);
@@ -554,13 +553,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		D7A900010000000000000001 /* Symbolicate GlitchTip frames */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			name = "Symbolicate GlitchTip frames";
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/Scripts/glitchtip-syms.sh\"\n";
-		};
 		F14974A8D7DB440F9A22ACBF /* Upload dSYMs to Sentry */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

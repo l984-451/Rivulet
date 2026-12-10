@@ -37,7 +37,7 @@ final class GlitchTipSymsTests: XCTestCase {
                   let header = dgImageHeader(Int32(i)) else { continue }
             let hdr = header.assumingMemoryBound(to: mach_header_64.self).pointee
             var cmdPtr = header.advanced(by: MemoryLayout<mach_header_64>.size)
-            for _ in 0..<Int(hdr.nccmds) {
+            for _ in 0..<Int(hdr.ncmds) {
                 let cmd = cmdPtr.assumingMemoryBound(to: load_command.self).pointee
                 if cmd.cmd == LC_SEGMENT_64 {
                     let seg = cmdPtr.advanced(by: MemoryLayout<load_command>.size)

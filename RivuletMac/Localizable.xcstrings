@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ (Default)" : {
+
+    },
     "%@ joined" : {
       "localizations" : {
         "de" : {
@@ -50,6 +53,9 @@
           }
         }
       }
+    },
+    "%@ · 4K" : {
+
     },
     "%lld albums" : {
       "localizations" : {
@@ -533,6 +539,9 @@
         }
       }
     },
+    "API Key" : {
+
+    },
     "AUDIO" : {
       "localizations" : {
         "de" : {
@@ -642,6 +651,9 @@
           }
         }
       }
+    },
+    "Available" : {
+
     },
     "Avg Bitrate" : {
       "localizations" : {
@@ -861,6 +873,9 @@
         }
       }
     },
+    "Check Connection" : {
+
+    },
     "Codec" : {
       "localizations" : {
         "de" : {
@@ -976,6 +991,9 @@
           }
         }
       }
+    },
+    "Couldn’t Request" : {
+
     },
     "DECODE / STREAM" : {
       "localizations" : {
@@ -1263,6 +1281,9 @@
         }
       }
     },
+    "Enter the server address and an API key first." : {
+
+    },
     "Episode %lld" : {
       "localizations" : {
         "de" : {
@@ -1324,6 +1345,9 @@
           }
         }
       }
+    },
+    "Find the API key in Seerr under Settings > General. Requests are made as Seerr's admin and approved automatically. Restricted profiles can't request." : {
+
     },
     "Format" : {
       "localizations" : {
@@ -1839,6 +1863,9 @@
         }
       }
     },
+    "Partially Available" : {
+
+    },
     "Photos from %@" : {
       "localizations" : {
         "de" : {
@@ -1940,6 +1967,9 @@
           }
         }
       }
+    },
+    "Processing" : {
+
     },
     "Producer Restarts" : {
       "localizations" : {
@@ -2062,6 +2092,18 @@
     "Recording in Progress" : {
 
     },
+    "Remove Seerr" : {
+
+    },
+    "Request" : {
+
+    },
+    "Request All Seasons" : {
+
+    },
+    "Requested" : {
+
+    },
     "Resolution" : {
       "localizations" : {
         "de" : {
@@ -2125,6 +2167,31 @@
           }
         }
       }
+    },
+    "Seerr" : {
+
+    },
+    "Seerr %@, signed in as %@. Search now shows titles you can request." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Seerr %1$@, signed in as %2$@. Search now shows titles you can request."
+          }
+        }
+      }
+    },
+    "Seerr answered with an error (%lld)." : {
+
+    },
+    "Seerr didn’t accept the API key." : {
+
+    },
+    "Seerr isn’t set up. Add it in Settings > Servers." : {
+
+    },
+    "Server Address" : {
+
     },
     "Server Can't Play This" : {
       "localizations" : {
@@ -2213,6 +2280,9 @@
           }
         }
       }
+    },
+    "Set Up…" : {
+
     },
     "Sit This One Out" : {
       "localizations" : {
@@ -2440,6 +2510,9 @@
           }
         }
       }
+    },
+    "That address didn’t answer like a Seerr server." : {
+
     },
     "That room is full or locked." : {
       "localizations" : {
@@ -2868,6 +2941,9 @@
           }
         }
       }
+    },
+    "Unavailable" : {
+
     },
     "Unfavorite" : {
       "localizations" : {

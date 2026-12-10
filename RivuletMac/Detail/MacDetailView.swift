@@ -75,8 +75,8 @@ struct MacDetailView: View {
         if detail != nil || shown.overview != nil {
             summaryView.padding(.horizontal, MacMetrics.pageMargin)
         }
-        // A catalog title (TMDB) has no seasons of its own to list.
-        if isSeries, !item.isMetadataOnly { episodesSection }
+        // A title not in the library has no seasons to browse; Request lists them.
+        if isSeries, !shown.isMetadataOnly { episodesSection }
         MacDetailExtras(detail: detail?.adding(extras: seasonExtras))
         if !members.isEmpty {
             MacRail(title: String(localized: "In This Collection"), kind: .poster, items: members) { member, width in
@@ -195,20 +195,8 @@ struct MacDetailView: View {
     // MARK: - Loading
 
     private func load() async {
+        if item.isMetadataOnly { return await loadCatalogTitle() }
         do {
-            // A title on no server, from a catalog (TMDB), is that catalog's detail alone, as on tvOS.
-            if browse.provider(for: item.ref.providerID) == nil,
-               let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) {
-                // TMDB answers every failure, a cancelled request included, with "not found".
-                guard let loaded = try? await source.itemDetail(item.ref) else {
-                    if !Task.isCancelled { error = String(localized: "Try again in a moment.") }
-                    return
-                }
-                detail = loaded
-                error = nil
-                loadedRevision = browse.watchStateRevision
-                return
-            }
             let provider = try browse.provider(for: item.ref)
             let loaded = try await provider.fullDetail(for: item.ref)
             detail = loaded
@@ -231,6 +219,25 @@ struct MacDetailView: View {
                 related = (try? await provider.moreLikeThis(for: loaded.item.ref, kind: loaded.item.kind)) ?? []
             }
         } catch let error where isCancellationError(error) {
+            return
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page reads
+    /// the catalog's detail (Plex Discover, then Seerr, then TMDB) and its recommendations.
+    private func loadCatalogTitle() async {
+        guard let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) else { return }
+        async let recs = related.isEmpty ? SeerrCatalog.related(to: item) : related
+        do {
+            detail = try await source.itemDetail(item.ref)
+            guard !Task.isCancelled else { return }
+            error = nil
+            loadedRevision = browse.watchStateRevision
+            let loadedRelated = await recs
+            if !Task.isCancelled, related.isEmpty { related = loadedRelated }
+        } catch let error where Task.isCancelled || isCancellationError(error) {
             return
         } catch {
             self.error = error.localizedDescription

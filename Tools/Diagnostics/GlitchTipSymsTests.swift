@@ -43,7 +43,7 @@ final class GlitchTipSymsTests: XCTestCase {
         print("GLITCHTIP-SYMS AppKit base=0x\(String(appKitBase, radix: 16))")
 
         // SwiftUI anchor: type metadata for a SwiftUI type lives in the image.
-        let textMeta = unsafeBitCast(Text.init("x") as Any.Type, to: UInt.self)
+        let textMeta = unsafeBitCast(Text.self as Any.Type, to: UInt.self)
         print("GLITCHTIP-SYMS Text metadata=0x\(String(textMeta, radix: 16)) \(symbol(textMeta))")
         let swiftUIBase = fbase(of: UnsafeMutableRawPointer(bitPattern: textMeta))
 

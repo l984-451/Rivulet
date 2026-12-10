@@ -25,13 +25,14 @@ struct GuideLayoutView: View {
     /// Selected category tab. nil = "All Channels"; otherwise an M3U group title.
     @State private var selectedGroup: String?
 
-    /// Channels for the current source, before category filtering.
-    private var sourceChannels: [UnifiedChannel] {
-        if let sourceId = sourceIdFilter {
-            return dataStore.channels.filter { $0.sourceId == sourceId }
-        }
-        return dataStore.channels
-    }
+    /// The guide's derived data, memoized. `channels`/`groupTitles` walk the
+    /// whole lineup, and one body pass (a focus move, the 30 s tick, any store
+    /// publish) evaluates them three or four times; on a thousands-of-channels
+    /// lineup those walks held the main thread for seconds (RIVULET-89 and the
+    /// live_tv hang family). The box is a reference type: syncing it in place
+    /// needs no SwiftUI notification, and every getter reads it after
+    /// `syncGuideData`, so it is never stale.
+    @State private var guideData = GuideData()
 
     /// Tab title for favourites: Rivulet's, from any source, then the source's
     /// own (Plex account favourites). Not a `groupTitle`: a favourite keeps
@@ -44,27 +45,13 @@ struct GuideLayoutView: View {
     /// under F is the kind of correctness that reads as a bug.
     private static let pinnedGroups = [favouritesTab]
 
-    /// Source tabs, by name, for a combined guide of two or more sources.
-    /// Sources that share a name share a tab.
-    private var sourceTabs: [String: Set<String>] {
-        guard sourceIdFilter == nil else { return [:] }
-        let present = Set(dataStore.channels.map(\.sourceId))
-        let tabs = dataStore.sources
-            .filter { present.contains($0.id) }
-            .reduce(into: [String: Set<String>]()) { $0[$1.displayName, default: []].insert($1.id) }
-        return tabs.count > 1 ? tabs : [:]
-    }
-
     /// Category tabs: Favorites, then each source by name (#377),
     /// then group titles in the source's own order (#568). Groups come from an M3U's
     /// `group-title` and, for Plex, the DVR's tuner name. A source wins a name
     /// it shares with a group.
     private var groupTitles: [String] {
-        Self.tabTitles(
-            groups: LiveGroupOrder.titles(in: sourceChannels, sourceOrder: dataStore.sources.map(\.id)),
-            sourceNames: dataStore.sources.map(\.displayName).filter { sourceTabs[$0] != nil },
-            // Offered only when there are favourites, so no empty tab.
-            hasFavorites: !dataStore.favorites(in: sourceChannels).isEmpty)
+        syncGuideData()
+        return guideData.groupTitles
     }
 
     nonisolated static func tabTitles(groups: [String], sourceNames: [String], hasFavorites: Bool) -> [String] {
@@ -81,24 +68,95 @@ struct GuideLayoutView: View {
 
     /// Channels shown in the grid: source-filtered, then category-filtered.
     private var channels: [UnifiedChannel] {
+        syncGuideData()
+        return guideData.channels
+    }
+
+    // MARK: - Memoized guide data
+
+    /// Brings `guideData` up to date. A reference box, so the sync is in place
+    /// and reads inside one body pass are cheap; every getter calls this first.
+    private func syncGuideData() {
+        let g = guideData
+        let storeChannels = dataStore.channels
+        let storeSources = dataStore.sources
+        if !g.built
+            || !Self.sharesStorage(g.channelsRef, storeChannels)
+            || !Self.sharesStorage(g.sourcesRef, storeSources)
+            || g.favoriteIds != dataStore.favoriteIds
+            || g.unfavoritedIds != dataStore.unfavoritedIds
+            || g.sourceIdFilter != sourceIdFilter {
+            g.channelsRef = storeChannels
+            g.sourcesRef = storeSources
+            g.favoriteIds = dataStore.favoriteIds
+            g.unfavoritedIds = dataStore.unfavoritedIds
+            g.sourceIdFilter = sourceIdFilter
+            g.built = true
+            g.channelsBuilt = false
+            buildSourceData(g)
+        }
+        if g.channelsBuilt, g.selectedGroup == selectedGroup { return }
+        g.selectedGroup = selectedGroup
+        g.channelsBuilt = true
+        g.channels = buildSelectionChannels(g)
+    }
+
+    /// The source-level derivation: `sourceChannels` (the source filter),
+    /// `sourceTabs`, and `groupTitles`, whose order rules
+    /// (LiveGroupOrder, source names winning group names) live there.
+    private func buildSourceData(_ g: GuideData) {
+        if let sourceId = g.sourceIdFilter {
+            g.sourceChannels = g.channelsRef.filter { $0.sourceId == sourceId }
+            g.sourceTabs = [:]
+        } else {
+            g.sourceChannels = g.channelsRef
+            // Source tabs, by name, for a combined guide of two or more
+            // sources. Sources that share a name share a tab.
+            let present = Set(g.channelsRef.map(\.sourceId))
+            let tabs = g.sourcesRef
+                .filter { present.contains($0.id) }
+                .reduce(into: [String: Set<String>]()) { $0[$1.displayName, default: []].insert($1.id) }
+            g.sourceTabs = tabs.count > 1 ? tabs : [:]
+        }
+
+        g.groupTitles = Self.tabTitles(
+            groups: LiveGroupOrder.titles(in: g.sourceChannels, sourceOrder: g.sourcesRef.map(\.id)),
+            sourceNames: g.sourcesRef.map(\.displayName).filter { g.sourceTabs[$0] != nil },
+            // Offered only when there are favourites, so no empty tab.
+            hasFavorites: !dataStore.favorites(in: g.sourceChannels).isEmpty)
+    }
+
+    /// The category selection over `g.sourceChannels`.
+    private func buildSelectionChannels(_ g: GuideData) -> [UnifiedChannel] {
         // A tab whose channels vanished on a refresh (favourites are best
         // effort, and a lineup can change) falls back to everything. Filtering
         // to nothing would replace the grid AND its tab bar with a spinner and
         // leave no way to pick another tab.
-        guard let group = selectedGroup, groupTitles.contains(group) else { return sourceChannels }
+        guard let group = selectedGroup, g.groupTitles.contains(group) else { return g.sourceChannels }
 
         // Favourites is a view over the flags, not a group match, and it keeps
         // the user's arrangement instead of the merged channel-number sort
         // every other tab inherits.
         if group == Self.favouritesTab {
-            return dataStore.favorites(in: sourceChannels)
+            return dataStore.favorites(in: g.sourceChannels)
         }
-        if let ids = sourceTabs[group] {
-            return sourceChannels.filter { ids.contains($0.sourceId) }
+        if let ids = g.sourceTabs[group] {
+            return g.sourceChannels.filter { ids.contains($0.sourceId) }
         }
 
-        return sourceChannels.filter {
+        return g.sourceChannels.filter {
             $0.groupTitle?.trimmingCharacters(in: .whitespacesAndNewlines) == group
+        }
+    }
+
+    /// True while two arrays share one storage buffer. The box holds a
+    /// reference, so any in-place store write copies on write and the address
+    /// changes: same address means unchanged contents, in O(1).
+    private static func sharesStorage<Element>(_ a: [Element], _ b: [Element]) -> Bool {
+        a.withUnsafeBufferPointer { lhs in
+            b.withUnsafeBufferPointer { rhs in
+                lhs.baseAddress == rhs.baseAddress
+            }
         }
     }
 
@@ -567,4 +625,28 @@ private struct EPGIssueBanner: View {
                 .strokeBorder(.white.opacity(0.08), lineWidth: 1)
         )
     }
+}
+
+/// The memoized inputs and outputs of `GuideLayoutView`'s derived data. A
+/// reference type so `syncGuideData` can refresh it in place; see the
+/// `guideData` state there for why it exists.
+private final class GuideData {
+    // Identity of the inputs the data was built from. The channels and
+    // sources references are also the buffers the derived data was computed
+    // over; see `sharesStorage`.
+    var channelsRef: [UnifiedChannel] = []
+    var sourcesRef: [LiveTVDataStore.LiveTVSourceInfo] = []
+    var favoriteIds: [String] = []
+    var unfavoritedIds: Set<String> = []
+    var sourceIdFilter: String?
+    var built = false
+
+    // The selection `channels` was built for.
+    var selectedGroup: String?
+    var channelsBuilt = false
+
+    var sourceChannels: [UnifiedChannel] = []
+    var sourceTabs: [String: Set<String>] = [:]
+    var groupTitles: [String] = []
+    var channels: [UnifiedChannel] = []
 }

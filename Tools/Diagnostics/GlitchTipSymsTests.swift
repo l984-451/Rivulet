@@ -53,10 +53,11 @@ final class GlitchTipSymsTests: XCTestCase {
 
     private func symbol(_ address: UInt) -> String {
         var info = DLInfo()
-        guard myDladdr(UnsafeRawPointer(bitPattern: address), &info) != 0 else { return "? +0" }
+        let rc = myDladdr(UnsafeRawPointer(bitPattern: address), &info)
+        let fname = info.dli_fname.flatMap { String(cString: $0) } ?? "?"
         let name = info.dli_sname.flatMap { String(cString: $0) } ?? "?"
         let delta = Int(address) - Int(UInt(bitPattern: info.dli_saddr))
-        return "\(name) +\(delta)"
+        return "rc=\(rc) fname=\(fname) \(name) +\(delta)"
     }
 
     func testDump() {
@@ -80,6 +81,10 @@ final class GlitchTipSymsTests: XCTestCase {
             ("SwiftUI", [0x7d69e4, 0xb427c8, 0xb4297c, 0x847424, 0xb803fc, 0xb805b0]),
             ("dyld", [0x31e80]),
         ]
+        let sym = dlsym(RTLD_DEFAULT, "NSApplicationMain")
+        print("GLITCHTIP-SYMS NSApplicationMain at \(sym.map { String(format: "%p", $0) } ?? "nil")")
+        if let sym { print("GLITCHTIP-SYMS dladdr(self) -> \(symbol(UInt(UInt(bitPattern: sym))))") }
+
         for (suffix, offsets) in chains {
             let bases = imageBases(endingWith: "/" + suffix)
             if bases.isEmpty {

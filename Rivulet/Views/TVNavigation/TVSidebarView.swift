@@ -283,7 +283,9 @@ struct TVSidebarView: View {
         .task(id: authManager.hasCredentials) {
             StartupTimer.mark("TVSidebar .task entry")
             guard authManager.hasCredentials else {
-                // No Plex account, so no profile gate: a Jellyfin or Emby link may open now (#763).
+                // No Plex account, so no Plex gate: a Jellyfin or Emby link may
+                // open now (#763), and the return picker has nothing to check (#929).
+                hasCheckedProfilePicker = true
                 deepLinkHandler.isShellReady = true
                 return
             }
@@ -388,7 +390,18 @@ struct TVSidebarView: View {
         // What's New waits for the dismissal to finish: presented any sooner it
         // lands on the closing picker and leaves with it.
         .fullScreenCover(isPresented: $showProfilePicker, onDismiss: checkAndShowWhatsNew) {
-            ProfilePickerOverlay(isPresented: $showProfilePicker, onSelected: { profileChosen = true })
+            // Plex Home profiles first; Jellyfin and Emby users when Plex has none to switch to.
+            if profileManager.hasMultipleProfiles {
+                ProfilePickerOverlay(isPresented: $showProfilePicker, onSelected: { profileChosen = true })
+            } else {
+                ServerProfileSwitcherPopup(isPresented: $showProfilePicker, onSwitched: {
+                    // A switch to another user arrives at Home, as a Plex one does.
+                    selectedTab = .home
+                    sidebarCollapseRequest += 1
+                    profileChosen = true
+                })
+                .presentationBackground(.clear)
+            }
         }
         .onChange(of: showProfilePicker) { _, isShowing in
             if !isShowing {
@@ -470,17 +483,18 @@ struct TVSidebarView: View {
     /// a profile is entered, and backing out re-presents the picker.
     private func presentProfilePickerOnReturn() {
         guard profileManager.profilePickerAfter != nil,
-              authManager.hasCredentials,
+              isSignedInToAnyServer,
               hasCheckedProfilePicker,
               !showProfilePicker,
               !profileManager.needsProfileSelection else { return }
 
         Task {
             // Home users are fetched late at launch; a quick return may beat them.
-            if !profileManager.hasLoadedProfiles {
+            if authManager.hasCredentials, !profileManager.hasLoadedProfiles {
                 await profileManager.fetchHomeUsers()
             }
-            guard profileManager.hasMultipleProfiles,
+            // Plex Home profiles, or the Jellyfin and Emby users the panel offers (#929).
+            guard profileManager.hasMultipleProfiles || ServerUserProfiles.canSwitch,
                   !showProfilePicker,
                   !profileManager.needsProfileSelection else { return }
 

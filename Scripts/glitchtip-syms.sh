@@ -21,7 +21,12 @@ echo "GLITCHTIP-SYMS sw_vers=$(sw_vers -productVersion) build=$(sw_vers -buildVe
 echo "GLITCHTIP-SYMS pwd=$(pwd) uname=$(uname -a)"
 ls -ld /System /System/Library/Frameworks/AppKit.framework /System/iOSSupport /usr/lib/dyld 2>&1
 ls /System/Library/Frameworks/AppKit.framework/Versions 2>&1
-ls /System/Library/Frameworks/AppKit.framework/Versions/C 2>&1 | head -5
+ls -la /System/Library/Frameworks/AppKit.framework/ 2>&1
+ls -la /System/Library/Frameworks/AppKit.framework/Versions/ 2>&1
+ls /System/Library/Frameworks/AppKit.framework/Versions/C/ 2>&1 | head -8
+ls /System/iOSSupport/System/Library/ 2>&1
+ls /System/iOSSupport/System/Library/Frameworks/ 2>&1 | head -8
+ls /System/iOSSupport/System/Library/PrivateFrameworks/ 2>&1 | grep -i -E "uikit|UIKit" 
 echo "== 27.0 chain (issues 258/260/262/270/271) =="
 sym $AK 0x24f420 0x4c4c 0x2c9f4 0x30a1f4 0x3d9dd8
 echo "== 27.2 chain (issues 240/252/115?) =="

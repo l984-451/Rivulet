@@ -229,6 +229,10 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// session keeps buffering, and the timeline stays up while paused.
     private var isUserPaused = false
 
+    /// A live-only source (no rewind window) resumes at its edge once a pause
+    /// has left it this far behind. Matches the engine's old snap rule (#926).
+    private static let liveOnlyResumeSnapSeconds: TimeInterval = 45
+
     /// Scrubbing the rewind window, on the engine's session axis. Same model as VOD's.
     private let scrub = PlayerScrubSession()
     private var scrubObservation: AnyCancellable?
@@ -454,20 +458,6 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         aether.liveSourceResets
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.rejoinAfterSourceReset() }
-            .store(in: &cancellables)
-
-        // A pause that outlasted the rewind window resumes at its oldest point
-        // rather than where it stopped. Say so, or it looks like a skip.
-        aether.liveResumeSkips
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] skipped in
-                guard skipped >= 1 else { return }
-                let minutes = Int((skipped / 60).rounded())
-                let seconds = Int(skipped.rounded())
-                self?.noticeView.show(minutes >= 1
-                    ? String(localized: "Jumped ahead \(minutes) min. The pause ran past what the rewind buffer holds.")
-                    : String(localized: "Jumped ahead \(seconds) sec. The pause ran past what the rewind buffer holds."))
-            }
             .store(in: &cancellables)
 
         // Keep the rail's audio meta line current as the engine reports tracks.
@@ -2185,16 +2175,33 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         flashTimeline()
     }
 
+    /// The engine defers the live resume clamp to the host (#926), so only a
+    /// resume from a real pause runs it; a tune's first play() moves nothing.
     private func resumePlayback() {
         guard isUserPaused else { return }
         isUserPaused = false
         if let lastResortPlayer {
             lastResortPlayer.play()
         } else {
-            // Direct HLS: a long pause can outlast the oldest segments it sat
-            // on, and the engine's own resume clamp cannot see that window.
-            windowSeeker.clampResumeIntoWindow()
+            // A pause can outlast the rewind window: a position it evicted
+            // moves to the oldest retained point, and a live-only source
+            // resumes at its edge when far enough behind. Say so, or the move
+            // reads as a skip that nobody asked for.
+            var skipped = windowSeeker.clampResumeIntoWindow()
+            if skipped == 0, let shift = aetherPlayer?.liveTimeshift,
+               shift.seekableRange == nil,
+               shift.behindLiveSeconds > Self.liveOnlyResumeSnapSeconds {
+                skipped = shift.behindLiveSeconds
+                Task { @MainActor [weak self] in await self?.seekToLiveEdge() }
+            }
             aetherPlayer?.play()
+            if skipped >= 1 {
+                let minutes = Int((skipped / 60).rounded())
+                let seconds = Int(skipped.rounded())
+                noticeView.show(minutes >= 1
+                    ? String(localized: "Jumped ahead \(minutes) min. The pause ran past what the rewind buffer holds.")
+                    : String(localized: "Jumped ahead \(seconds) sec. The pause ran past what the rewind buffer holds."))
+            }
         }
         flashTimeline()
     }

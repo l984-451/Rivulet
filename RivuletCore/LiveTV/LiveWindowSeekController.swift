@@ -153,12 +153,16 @@ final class LiveWindowSeekController {
     }
 
     /// A resume after a long pause must land inside the window: the oldest
-    /// segments the pause sat on may have been evicted meanwhile.
-    func clampResumeIntoWindow() {
-        guard let window, let player, pendingRequest == nil else { return }
-        if player.position() < window.seekTarget(window.lowerBound) {
-            stage(window.lowerBound, in: window)
-        }
+    /// segments the pause sat on may have been evicted meanwhile. Returns the
+    /// seconds the resume moves; 0 when the paused position still holds.
+    @discardableResult
+    func clampResumeIntoWindow() -> TimeInterval {
+        guard let window, let player, pendingRequest == nil else { return 0 }
+        let floor = window.seekTarget(window.lowerBound)
+        let position = player.position()
+        guard position < floor else { return 0 }
+        stage(window.lowerBound, in: window)
+        return floor - position
     }
 
     /// Where `requested` lands: in the window, or in the reach the player offers past it.

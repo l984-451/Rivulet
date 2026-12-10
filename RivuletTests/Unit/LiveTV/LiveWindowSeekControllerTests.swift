@@ -208,9 +208,22 @@ final class LiveWindowSeekControllerTests: XCTestCase {
         let controller = LiveWindowSeekController()
         controller.attach(fake.makePlayer())
 
-        controller.clampResumeIntoWindow()
+        XCTAssertEqual(controller.clampResumeIntoWindow(), 56)
         try await settle()
         XCTAssertEqual(fake.seeks, [206])
+    }
+
+    /// #926: a resume whose position the window still holds moves nothing,
+    /// and reports 0, so the player can stay quiet about it.
+    func testResumeInsideTheWindowReportsNoSkip() async throws {
+        let fake = FakePlayer()
+        fake.position = 210
+        let controller = LiveWindowSeekController()
+        controller.attach(fake.makePlayer())
+
+        XCTAssertEqual(controller.clampResumeIntoWindow(), 0)
+        try await settle()
+        XCTAssertEqual(fake.seeks, [])
     }
 
     func testPauseCountsAsTimeShiftUntilBackAtTheEdge() throws {

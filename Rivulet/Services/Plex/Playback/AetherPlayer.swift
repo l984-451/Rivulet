@@ -909,6 +909,10 @@ final class AetherPlayer: PlayerProtocol {
                 isLive: true,
                 // ~30-minute DVR rewind window (engine retains it disk-backed).
                 dvrWindowSeconds: role == .fullscreen ? 1800 : 120,
+                // The host owns the resume clamp (#926): a tune's first play()
+                // must not move the playhead; only a resume after a real pause
+                // clamps, in the player's resume path.
+                clampsLiveResumeToWindow: false,
                 nativeRemoteHLS: nativeRemoteHLS,
                 preserveASSMarkup: true,
                 probesize: 5 * 1024 * 1024,
@@ -1666,12 +1670,6 @@ final class AetherPlayer: PlayerProtocol {
     /// slow forever.
     var liveSourceResets: AnyPublisher<Void, Never> {
         engine.liveSourceReset.eraseToAnyPublisher()
-    }
-
-    /// Seconds skipped when resuming a paused live session whose rewind window
-    /// had already dropped the paused position.
-    var liveResumeSkips: AnyPublisher<Double, Never> {
-        engine.liveResumeClamped.map(\.skippedSeconds).eraseToAnyPublisher()
     }
 
     /// The DVB teletext page captions come from; nil means the engine's

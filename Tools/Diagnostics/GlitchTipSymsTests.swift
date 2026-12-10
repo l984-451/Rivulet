@@ -43,7 +43,9 @@ final class GlitchTipSymsTests: XCTestCase {
                     let seg = cmdPtr.advanced(by: MemoryLayout<load_command>.size)
                         .assumingMemoryBound(to: segment_command_64.self).pointee
                     if seg.vmaddr != 0 { // skip __PAGEZERO; __TEXT is the one we want
-                        bases.append(UInt(seg.vmaddr) + UInt(bitPattern: dgImageSlide(Int32(i))))
+                        let slide = dgImageSlide(Int32(i))
+                        print("GLITCHTIP-SYMS image \(name) slide=\(slide) vmaddr=\(String(seg.vmaddr, radix: 16))")
+                        bases.append(UInt(seg.vmaddr) + UInt(bitPattern: slide))
                         break
                     }
                 }
@@ -85,7 +87,11 @@ final class GlitchTipSymsTests: XCTestCase {
         ]
         let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "NSApplicationMain")
         print("GLITCHTIP-SYMS NSApplicationMain at \(String(describing: sym))")
-        if let sym { print("GLITCHTIP-SYMS dladdr(self) -> \(symbol(UInt(bitPattern: sym)))") }
+        if let sym {
+            var info = DLInfo()
+            _ = myDladdr(UnsafeRawPointer(sym), &info)
+            print("GLITCHTIP-SYMS fbase=\(String(describing: info.dli_fbase))")
+        }
 
         for (suffix, offsets) in chains {
             let bases = imageBases(endingWith: "/" + suffix)

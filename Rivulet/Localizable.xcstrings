@@ -23,6 +23,9 @@
         }
       }
     },
+    "%@ (Default)" : {
+
+    },
     "%@ + %lld more" : {
       "localizations" : {
         "de" : {
@@ -288,6 +291,9 @@
           }
         }
       }
+    },
+    "%@ · 4K" : {
+
     },
     "%@ · Collection" : {
       "localizations" : {
@@ -2538,6 +2544,31 @@
         }
       }
     },
+    "Advanced" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erweitert"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Για προχωρημένους"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avancé"
+          }
+        }
+      }
+    },
+    "API Key" : {
+
+    },
     "Artwork" : {
       "localizations" : {
         "de" : {
@@ -3812,6 +3843,9 @@
         }
       }
     },
+    "Available" : {
+
+    },
     "Average rating" : {
       "localizations" : {
         "de" : {
@@ -4614,6 +4648,9 @@
         }
       }
     },
+    "Check Connection" : {
+
+    },
     "Check the connection to your server and try again." : {
       "localizations" : {
         "de" : {
@@ -4676,6 +4713,31 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vérification…"
+          }
+        }
+      }
+    },
+    "Checks the address and the API key." : {
+
+    },
+    "Checks the address and the sign-in." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüft die Adresse und die Anmeldung."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ελέγχει τη διεύθυνση και τη σύνδεση."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifie l’adresse et la connexion."
           }
         }
       }
@@ -4848,6 +4910,144 @@
         }
       }
     },
+    "Couldn’t Connect" : {
+
+    },
+    "Couldn’t Request" : {
+
+    },
+    "Couldn’t Sign In" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmeldung fehlgeschlagen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η σύνδεση απέτυχε"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connexion impossible"
+          }
+        }
+      }
+    },
+    "Use Password" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passwort verwenden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Χρήση κωδικού πρόσβασης"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser le mot de passe"
+          }
+        }
+      }
+    },
+    "Quick Connect Not Available" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Connect nicht verfügbar"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Quick Connect δεν είναι διαθέσιμο"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Connect indisponible"
+          }
+        }
+      }
+    },
+    "Enter Seerr’s address first, such as 192.168.1.10:5055." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib zuerst die Adresse von Seerr ein, zum Beispiel 192.168.1.10:5055."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισάγε πρώτα τη διεύθυνση του Seerr, π.χ. 192.168.1.10:5055."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis d’abord l’adresse de Seerr, par exemple 192.168.1.10:5055."
+          }
+        }
+      }
+    },
+    "Enter the password for %@ and select Sign In." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib das Passwort für %@ ein und wähle „Anmelden“."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισάγε τον κωδικό για %@ και επίλεξε Σύνδεση."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis le mot de passe de %@ et sélectionne Se connecter."
+          }
+        }
+      }
+    },
+    "Enter the Server Address" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveradresse eingeben"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισαγωγή διεύθυνσης διακομιστή"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis l’adresse du serveur"
+          }
+        }
+      }
+    },
     "Dual Layer" : {
       "localizations" : {
         "de" : {
@@ -4864,6 +5064,75 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zwei Ebenen (FEL)"
+          }
+        }
+      }
+    },
+    "Enter the server address and an API key first." : {
+
+    },
+    "Enter the server address, then sign in or add an API key." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib die Serveradresse ein und melde dich dann an oder füge einen API-Schlüssel hinzu."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισάγε τη διεύθυνση του διακομιστή και μετά συνδέσου ή πρόσθεσε κλειδί API."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis l’adresse du serveur, puis connecte-toi ou ajoute une clé d’API."
+          }
+        }
+      }
+    },
+    "Enter this code in Jellyfin > Settings > Quick Connect on a device that’s already signed in." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib diesen Code in Jellyfin unter Einstellungen > Quick Connect auf einem bereits angemeldeten Gerät ein."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Πληκτρολόγησε αυτόν τον κωδικό στο Jellyfin > Ρυθμίσεις > Quick Connect σε μια συσκευή που είναι ήδη συνδεδεμένη."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis ce code dans Jellyfin > Réglages > Quick Connect sur un appareil déjà connecté."
+          }
+        }
+      }
+    },
+    "Enter your Jellyfin or Emby user name and select Continue." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib deinen Jellyfin- oder Emby-Benutzernamen ein und wähle „Weiter“."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισάγε το όνομα χρήστη Jellyfin ή Emby και επίλεξε Συνέχεια."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis ton nom d’utilisateur Jellyfin ou Emby et sélectionne Continuer."
           }
         }
       }
@@ -4910,6 +5179,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "FEL-Kurven fügt Profil 7 die Helligkeit der Erweiterungsebene hinzu, Standard spielt es als Profil 8.1 ab, und HDR10 spielt jeden Dolby-Vision-Titel als HDR10 ab."
+          }
+        }
+      }
+    },
+    "Find the API key in Seerr under Settings > General. Requests are made as Seerr's admin and approved automatically. Restricted profiles can't request." : {
+
+    },
+    "Forgets the address and API key on this Apple TV." : {
+
+    },
+    "Forgets the address, the session and the API key on this Apple TV." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vergisst Adresse, Sitzung und API-Schlüssel auf diesem Apple TV."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Διαγράφει τη διεύθυνση, τη συνεδρία και το κλειδί API από αυτό το Apple TV."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oublie l’adresse, la session et la clé d’API sur cette Apple TV."
+          }
+        }
+      }
+    },
+    "Forgets the Seerr session on this Apple TV. An API key, if set, is used instead." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vergisst die Seerr-Sitzung auf diesem Apple TV. Ein gesetzter API-Schlüssel wird stattdessen verwendet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Διαγράφει τη συνεδρία Seerr από αυτό το Apple TV. Αν υπάρχει κλειδί API, χρησιμοποιείται αυτό."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oublie la session Seerr sur cette Apple TV. Une clé d’API, si elle est renseignée, prend le relais."
+          }
+        }
+      }
+    },
+    "Instead of signing in: find the API key in Seerr under Settings > General. Requests are made as Seerr's admin and approved automatically. Restricted profiles can't request." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statt einer Anmeldung: Den API-Schlüssel findest du in Seerr unter Einstellungen > Allgemein. Anfragen erfolgen als Seerr-Administrator und werden automatisch freigegeben. Eingeschränkte Profile können nicht anfragen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αντί για σύνδεση: βρες το κλειδί API στο Seerr στις Ρυθμίσεις > Γενικά. Τα αιτήματα γίνονται ως διαχειριστής του Seerr και εγκρίνονται αυτόματα. Τα περιορισμένα προφίλ δεν μπορούν να κάνουν αιτήματα."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "À la place d’une connexion : la clé d’API se trouve dans Seerr sous Réglages > Général. Les demandes sont faites en tant qu’administrateur de Seerr et approuvées automatiquement. Les profils restreints ne peuvent pas demander."
           }
         }
       }
@@ -5022,6 +5363,9 @@
         }
       }
     },
+    "Partially Available" : {
+
+    },
     "Playing away from home needs a Plex Pass or Remote Watch Pass." : {
       "localizations" : {
         "de" : {
@@ -5064,6 +5408,9 @@
         }
       }
     },
+    "Processing" : {
+
+    },
     "Profile 7 Mode" : {
       "localizations" : {
         "de" : {
@@ -5098,6 +5445,49 @@
     },
     "Recording in Progress" : {
 
+    },
+    "Remove Seerr" : {
+
+    },
+    "Remove Seerr?" : {
+
+    },
+    "Request" : {
+
+    },
+    "Request %@" : {
+
+    },
+    "Request All Seasons" : {
+
+    },
+    "Request movies and shows through your Seerr server. Search then shows a Request row for titles you don't have, and their detail pages a Request button." : {
+
+    },
+    "Requested" : {
+
+    },
+    "Search now shows titles you can request." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Suche zeigt jetzt Titel, die du anfragen kannst."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η αναζήτηση δείχνει τώρα τίτλους που μπορείς να ζητήσεις."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La recherche affiche maintenant les titres que tu peux demander."
+          }
+        }
+      }
     },
     "Rivulet is free and open source. A tip helps keep it going." : {
       "localizations" : {
@@ -5143,6 +5533,9 @@
         }
       }
     },
+    "Search stops showing titles to request. Seerr itself is unchanged." : {
+
+    },
     "Season %lld · %@" : {
       "localizations" : {
         "de" : {
@@ -5187,6 +5580,298 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "Season %1$lld, Episode %2$lld · %3$@"
+          }
+        }
+      }
+    },
+    "Seerr" : {
+
+    },
+    "Seerr %@, signed in as %@. Search now shows titles you can request." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Seerr %1$@, signed in as %2$@. Search now shows titles you can request."
+          }
+        }
+      }
+    },
+    "Seerr accepted the sign-in but didn’t start a session." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seerr hat die Anmeldung angenommen, aber keine Sitzung gestartet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Seerr δέχτηκε τη σύνδεση αλλά δεν ξεκίνησε συνεδρία."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seerr a accepté la connexion mais n’a pas ouvert de session."
+          }
+        }
+      }
+    },
+    "Seerr answered with an error (%lld)." : {
+
+    },
+    "Seerr didn’t accept the API key." : {
+
+    },
+    "Seerr Isn’t Set Up" : {
+
+    },
+    "Seerr isn’t set up. Add it in Settings > Servers." : {
+
+    },
+    "Seerr's address, such as 192.168.1.10:5055 or https://seerr.example.com." : {
+
+    },
+    "Session Expired" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitzung abgelaufen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η συνεδρία έληξε"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session expirée"
+          }
+        }
+      }
+    },
+    "Shows a code to enter in Jellyfin > Settings > Quick Connect on a device that's already signed in. No password to type." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt einen Code, den du in Jellyfin unter Einstellungen > Quick Connect auf einem bereits angemeldeten Gerät eingibst. Kein Passwort nötig."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εμφανίζει έναν κωδικό για το Jellyfin > Ρυθμίσεις > Quick Connect σε συσκευή που είναι ήδη συνδεδεμένη. Χωρίς κωδικό πρόσβασης."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche un code à saisir dans Jellyfin > Réglages > Quick Connect sur un appareil déjà connecté. Aucun mot de passe à taper."
+          }
+        }
+      }
+    },
+    "Sign In Again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση ξανά"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se reconnecter"
+          }
+        }
+      }
+    },
+    "Sign In to Seerr Again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut bei Seerr anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδέσου ξανά στο Seerr"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnecte-toi à Seerr"
+          }
+        }
+      }
+    },
+    "Sign In with Jellyfin or Emby" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Jellyfin oder Emby anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση με Jellyfin ή Emby"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter avec Jellyfin ou Emby"
+          }
+        }
+      }
+    },
+    "Sign In with Jellyfin Quick Connect" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Jellyfin Quick Connect anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση με Jellyfin Quick Connect"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter avec Jellyfin Quick Connect"
+          }
+        }
+      }
+    },
+    "Sign In with Plex" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Plex anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση με Plex"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter avec Plex"
+          }
+        }
+      }
+    },
+    "Signed In" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Angemeldet"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδεδεμένος"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté"
+          }
+        }
+      }
+    },
+    "Signed in as %@. Search now shows titles you can request." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Angemeldet als %@. Die Suche zeigt jetzt Titel, die du anfragen kannst."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδέθηκες ως %@. Η αναζήτηση δείχνει τώρα τίτλους που μπορείς να ζητήσεις."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté en tant que %@. La recherche affiche maintenant les titres que tu peux demander."
+          }
+        }
+      }
+    },
+    "Signs in to Seerr with a Jellyfin or Emby user name and password. The password is sent once and never kept; only the session stays on this Apple TV." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldet dich mit Jellyfin- oder Emby-Benutzername und Passwort bei Seerr an. Das Passwort wird einmal gesendet und nie gespeichert; nur die Sitzung bleibt auf diesem Apple TV."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδέεται στο Seerr με όνομα χρήστη και κωδικό Jellyfin ή Emby. Ο κωδικός στέλνεται μία φορά και δεν αποθηκεύεται· μόνο η συνεδρία μένει σε αυτό το Apple TV."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecte Seerr avec un nom d’utilisateur et un mot de passe Jellyfin ou Emby. Le mot de passe est envoyé une fois et jamais conservé ; seule la session reste sur cette Apple TV."
+          }
+        }
+      }
+    },
+    "Signs in to Seerr with the Plex account in use, with nothing to type. Requests follow that user's rights in Seerr and may wait for approval." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldet dich mit dem verwendeten Plex-Konto bei Seerr an, ohne Eingabe. Anfragen folgen den Rechten dieses Benutzers in Seerr und warten eventuell auf Freigabe."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδέεται στο Seerr με τον λογαριασμό Plex που χρησιμοποιείται, χωρίς πληκτρολόγηση. Τα αιτήματα ακολουθούν τα δικαιώματα του χρήστη στο Seerr και μπορεί να περιμένουν έγκριση."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecte Seerr avec le compte Plex utilisé, sans rien saisir. Les demandes suivent les droits de cet utilisateur dans Seerr et peuvent attendre une approbation."
           }
         }
       }
@@ -5283,6 +5968,97 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "En attente du serveur"
+          }
+        }
+      }
+    },
+    "That address didn’t answer like a Seerr server." : {
+
+    },
+    "The Seerr user requests are made as. They follow that user's rights and may wait for approval." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Seerr-Benutzer, in dessen Namen angefragt wird. Anfragen folgen seinen Rechten und warten eventuell auf Freigabe."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ο χρήστης Seerr για λογαριασμό του οποίου γίνονται τα αιτήματα. Ακολουθούν τα δικαιώματά του και μπορεί να περιμένουν έγκριση."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’utilisateur Seerr au nom duquel les demandes sont faites. Elles suivent ses droits et peuvent attendre une approbation."
+          }
+        }
+      }
+    },
+    "This Seerr server doesn’t offer Quick Connect. Sign in with your user name and password instead." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Seerr-Server bietet kein Quick Connect. Melde dich stattdessen mit Benutzername und Passwort an."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αυτός ο διακομιστής Seerr δεν προσφέρει Quick Connect. Συνδέσου με το όνομα χρήστη και τον κωδικό σου."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce serveur Seerr ne propose pas Quick Connect. Connecte-toi plutôt avec ton nom d’utilisateur et ton mot de passe."
+          }
+        }
+      }
+    },
+    "User Name" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benutzername"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όνομα χρήστη"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nom d’utilisateur"
+          }
+        }
+      }
+    },
+    "Waiting for the code…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf den Code …"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αναμονή για τον κωδικό…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente du code…"
           }
         }
       }
@@ -16044,6 +16820,9 @@
         }
       }
     },
+    "Unavailable" : {
+
+    },
     "Video" : {
       "localizations" : {
         "de" : {
@@ -26366,6 +27145,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Votre serveur Plex a arrêté ce flux."
+          }
+        }
+      }
+    },
+    "Your request is waiting for approval in Seerr." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Anfrage wartet in Seerr auf Freigabe."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το αίτημά σου περιμένει έγκριση στο Seerr."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta demande attend une approbation dans Seerr."
+          }
+        }
+      }
+    },
+    "Your Seerr session has expired. Sign in again in Settings > Servers > Seerr." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Seerr-Sitzung ist abgelaufen. Melde dich unter Einstellungen > Server > Seerr erneut an."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η συνεδρία σου στο Seerr έληξε. Συνδέσου ξανά από Ρυθμίσεις > Διακομιστές > Seerr."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta session Seerr a expiré. Reconnecte-toi dans Réglages > Serveurs > Seerr."
           }
         }
       }

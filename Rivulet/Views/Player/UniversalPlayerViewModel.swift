@@ -715,6 +715,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var pausedPosterTimers: [Timer] = []
     private static let pauseScreenSchedule: [(delay: TimeInterval, tier: PausePresentation)] =
         [(10, .info), (30, .art), (120, .dimmed)]
+    /// Settings > Playback > Pause Screen. Off leaves the paused frame on screen.
+    static let pauseScreenKey = "pauseScreen"
+    static var pauseScreenEnabled: Bool { SettingsStore.bool(pauseScreenKey, default: true) }
     /// True while a rail panel is presented, so the pause screen stays off.
     /// Set by `PlayerContainerViewController`.
     var isRailPanelOpen = false {
@@ -2061,8 +2064,14 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             startControlsHideTimer()
             UIApplication.shared.isIdleTimerDisabled = true
             cancelPausedPosterTimer()
+        } else if state == .paused && !Self.pauseScreenEnabled {
+            // Without the pause screen the controls leave after 8 s paused, as in
+            // the Apple TV app, and the paused frame stays until the screensaver.
+            startControlsHideTimer()
         } else {
             controlsTimer?.invalidate()
+        }
+        if state != .playing {
             if state == .paused || state == .ended || state == .idle {
                 UIApplication.shared.isIdleTimerDisabled = false
             }
@@ -5487,9 +5496,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         controlsTimer?.invalidate()
         controlsTimer = Timer.scheduledTimer(withTimeInterval: controlsHideDelay, repeats: false) { [weak self] _ in
             guard let self else { return }
-            let isPlaying = self.playbackState == .playing
+            let mayHide = self.playbackState == .playing
+                || (self.playbackState == .paused && !Self.pauseScreenEnabled && !self.isScrubbing)
             Task { @MainActor [weak self] in
-                guard let self, isPlaying else { return }
+                guard let self, mayHide else { return }
                 // Re-check at FIRE time: a panel can open after the timer was
                 // already armed. The arm-time guard alone leaves that timer running.
                 guard !self.isRailPanelOpen else { return }
@@ -5522,7 +5532,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// panel is open (`isRailPanelOpen`): the pause screen is full-screen and
     /// would show through/around the panel.
     private func startPausedPosterTimer() {
-        guard !isRailPanelOpen else { return }
+        guard !isRailPanelOpen, Self.pauseScreenEnabled else { return }
         pausedPosterTimers.forEach { $0.invalidate() }
         pausedPosterTimers = Self.pauseScreenSchedule.map { step in
             Timer.scheduledTimer(withTimeInterval: step.delay, repeats: false) { [weak self] _ in

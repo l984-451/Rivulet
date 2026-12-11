@@ -1674,7 +1674,9 @@ class PlayerContainerViewController: UIViewController {
         // lasts one visit (an open panel still counts as in the rail).
         if railVisible && !railWasVisible { rail?.resetFocusMemory() }
         railWasVisible = railVisible
-        let paused = vm.playbackState == .paused && !ambient && hasPlayedSinceLoad
+        // Without the pause screen a pause keeps the picture at full brightness, as in the Apple TV app.
+        let pausedDim = vm.playbackState == .paused && !ambient && hasPlayedSinceLoad
+            && UniversalPlayerViewModel.pauseScreenEnabled
         // The pause screen carries the title and the time left, so nothing of
         // the chrome stays up under it.
         let scrubberVisible = chromeVisible
@@ -1739,7 +1741,7 @@ class PlayerContainerViewController: UIViewController {
             (progressBar, scrubberVisible && !paneOpen ? 1 : 0),
             (rail, railAlpha),
             (skipPill, skipVisible ? 1 : 0),
-            (pausedDimView, paused ? 1 : 0),
+            (pausedDimView, pausedDim ? 1 : 0),
             // The pause screen covers the frame the captions belong to (#428).
             (captionOverlay, ambient ? 0 : 1),
         ]

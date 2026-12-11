@@ -14785,6 +14785,50 @@
         }
       }
     },
+    "Pause" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Παύση"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause"
+          }
+        }
+      }
+    },
+    "Pause Screen" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausenbildschirm"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Οθόνη παύσης"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écran de pause"
+          }
+        }
+      }
+    },
     "Pause for This Title" : {
       "localizations" : {
         "de" : {
@@ -25872,6 +25916,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quand vous regardez"
+          }
+        }
+      }
+    },
+    "While paused, dims the picture and shows the title's details, then its artwork." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dunkelt das Bild bei pausierter Wiedergabe ab und zeigt Details zum Titel, danach sein Artwork."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σε παύση, χαμηλώνει τη φωτεινότητα της εικόνας και εμφανίζει τις λεπτομέρειες του τίτλου, έπειτα το εξώφυλλό του."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pause, assombrit l’image et affiche les détails du titre, puis son visuel."
           }
         }
       }

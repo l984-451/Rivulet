@@ -71,12 +71,13 @@ struct IOSRootView: View {
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
-            if showsDiscover {
-                Tab("Discover", systemImage: "sparkles", value: "discover") {
-                    tabStack(discoverZoom) { IOSDiscoverView() }
-                }
-                .customizationID("discover")
+            // Hidden, never inserted: adding a tab after launch made SwiftUI share one
+            // view controller between two UITabs and crash (RIVULET-38).
+            Tab("Discover", systemImage: "sparkles", value: "discover") {
+                tabStack(discoverZoom) { IOSDiscoverView() }
             }
+            .customizationID("discover")
+            .hidden(!showsDiscover)
             // iPhone flattens sections into the tab bar, so libraries live only in the iPad sidebar.
             TabSection("Library") {
                 // First in the section, so the iPad top bar's Library opens the list, not the last page picked.
@@ -101,13 +102,12 @@ struct IOSRootView: View {
                     .iosSessionObjects(plex)
             }
             // Only with a source, as tvOS's sidebar: adding the first one is under Account > Live TV.
-            if showsLiveTV {
-                Tab("Live TV", systemImage: "play.tv", value: "live-tv") {
-                    NavigationStack { IOSLiveTVView() }
-                        .reportsTabBarPlacement($tabBarPlacement)
-                }
-                .customizationID("live-tv")
+            Tab("Live TV", systemImage: "play.tv", value: "live-tv") {
+                NavigationStack { IOSLiveTVView() }
+                    .reportsTabBarPlacement($tabBarPlacement)
             }
+            .customizationID("live-tv")
+            .hidden(!showsLiveTV)
             Tab(value: "search", role: .search) {
                 tabStack(searchZoom) { IOSPlexSearchView() }
             }

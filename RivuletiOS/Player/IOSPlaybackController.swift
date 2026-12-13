@@ -43,6 +43,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     /// The engine surface, kept here so it survives the view while PiP runs.
     private(set) var surface: UIView?
     private var pip: AVPictureInPictureController?
+    private var pipUsesSampleBuffer = false
     private var pipPossibleObservation: AnyCancellable?
     private var isRestoring = false
     private let nowPlaying = IOSNowPlaying()
@@ -178,10 +179,24 @@ final class IOSPlaybackController: NSObject, ObservableObject {
 
     private func updatePictureInPicture(_ source: AVPictureInPictureController.ContentSource?) {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        applyPictureInPictureSource(source)
+    }
+
+    /// AVKit's layer view is fixed by the first source's kind, so a kind change builds a new controller.
+    private func applyPictureInPictureSource(_ source: AVPictureInPictureController.ContentSource?) {
+        let isSampleBuffer = source?.sampleBufferDisplayLayer != nil
         if let pip {
-            // Keep a live window through the teardown's transient nil; a new layer replaces a dead one.
-            if source != nil || !pip.isPictureInPictureActive { pip.contentSource = source }
-            return
+            if source != nil, isSampleBuffer != pipUsesSampleBuffer {
+                // Mid-PiP the swap waits for DidStop, which applies the current source again.
+                guard !isPictureInPictureActive, !pip.isPictureInPictureActive else { return }
+                pip.delegate = nil
+                pipPossibleObservation = nil
+                self.pip = nil
+            } else {
+                // Keep a live window through the teardown's transient nil; a new layer replaces a dead one.
+                if source != nil || !pip.isPictureInPictureActive { pip.contentSource = source }
+                return
+            }
         }
         guard let source else { return }
         let controller = AVPictureInPictureController(contentSource: source)
@@ -191,6 +206,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.isPictureInPicturePossible = $0 }
         pip = controller
+        pipUsesSampleBuffer = isSampleBuffer
     }
 }
 
@@ -222,7 +238,7 @@ extension IOSPlaybackController: AVPictureInPictureControllerDelegate {
         isPictureInPictureActive = false
         session?.player.setPictureInPictureActive(false)
         // Re-apply anything withheld while the window was up.
-        controller.contentSource = session?.player.pictureInPictureSource
+        applyPictureInPictureSource(session?.player.pictureInPictureSource)
         defer { isRestoring = false }
         guard !isRestoring else { return }
         // The window's close button: end playback, or pause if the player is still on screen.

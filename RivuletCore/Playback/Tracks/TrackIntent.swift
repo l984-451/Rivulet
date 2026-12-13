@@ -536,7 +536,7 @@ enum TrackIntentStore {
 
     /// Saves what a player pick leaves behind (the intent and any Foreign Audio it displaced).
     static func savePick(_ track: MediaTrack?, audioLanguage: String?) {
-        let saved = SubtitleIntent.afterPick(track, replacing: effectiveSubtitleIntent, resuming: subtitleResume,
+        let saved = SubtitleIntent.afterPick(track, replacing: storedSubtitleIntent, resuming: subtitleResume,
                                              audioLanguage: audioLanguage)
         subtitleIntent = saved.intent
         subtitleResume = saved.resume
@@ -545,6 +545,11 @@ enum TrackIntentStore {
     /// Whether the user has ever explicitly expressed a subtitle intent.
     static var hasSubtitleIntent: Bool {
         storedData(subtitleKey)?.isEmpty == false
+    }
+
+    /// What Settings and picks read and write: the stored intent, without the system captions override.
+    static var storedSubtitleIntent: SubtitleIntent {
+        subtitleIntent ?? .foreignAudio(language: TrackLanguage.device, hearingImpaired: false)
     }
 
     /// What playback resolves against: Foreign Audio in the device's
@@ -754,7 +759,7 @@ enum SubtitleMode: String, CaseIterable {
         [.off, .foreignAudio, .always] + (current == .forcedOnly ? [.forcedOnly] : [])
     }
 
-    static var current: SubtitleMode { SubtitleMode(TrackIntentStore.effectiveSubtitleIntent) }
+    static var current: SubtitleMode { SubtitleMode(TrackIntentStore.storedSubtitleIntent) }
 
     var title: String {
         switch self {
@@ -769,11 +774,11 @@ enum SubtitleMode: String, CaseIterable {
 extension TrackIntentStore {
     /// The subtitle language Settings shows, the device's when nothing names one.
     static var subtitleLanguage: String {
-        effectiveSubtitleIntent.language ?? TrackLanguage.device
+        storedSubtitleIntent.language ?? TrackLanguage.device
     }
 
     static var subtitleSDH: Bool {
-        switch effectiveSubtitleIntent {
+        switch storedSubtitleIntent {
         case .off: return false
         case .track(_, _, let hi, _), .foreignAudio(_, let hi): return hi
         }

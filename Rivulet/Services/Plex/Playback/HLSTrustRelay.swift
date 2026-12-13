@@ -10,6 +10,10 @@ import Network
 nonisolated final class HLSTrustRelay: @unchecked Sendable {
     /// `scheme://host:port`, no trailing slash.
     private let origin: String
+    /// A random first path segment every relayed URL carries. The listener is on loopback,
+    /// but any app on the device can reach it; a request without this segment is refused,
+    /// so only the player handed the URL can use the relay. Relative URIs resolve under it.
+    let pathSecret = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     private let listener: NWListener
     private let session = URLSession(
         configuration: .ephemeral, delegate: PlexCertificateDelegate(), delegateQueue: nil)
@@ -81,15 +85,16 @@ nonisolated final class HLSTrustRelay: @unchecked Sendable {
     /// `url` re-pointed at the relay, or nil when it is not on this relay's origin.
     func localURL(for url: URL) -> URL? {
         guard let port = listener.port?.rawValue, url.absoluteString.hasPrefix(origin + "/") else { return nil }
-        return URL(string: "http://127.0.0.1:\(port)" + url.absoluteString.dropFirst(origin.count))
+        return URL(string: "http://127.0.0.1:\(port)/\(pathSecret)" + url.absoluteString.dropFirst(origin.count))
     }
 
     /// The origin request for one relayed HTTP request head (no trailing blank line).
     func originRequest(head: String) -> URLRequest? {
         var lines = head.components(separatedBy: "\r\n")
         let parts = lines.removeFirst().split(separator: " ")
-        guard parts.count == 3, parts[1].hasPrefix("/"),
-              let url = URL(string: origin + parts[1]) else { return nil }
+        let prefix = "/\(pathSecret)/"
+        guard parts.count == 3, parts[1].hasPrefix(prefix),
+              let url = URL(string: origin + parts[1].dropFirst(prefix.count - 1)) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = String(parts[0])
         for line in lines {

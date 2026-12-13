@@ -13,7 +13,7 @@ final class HLSTrustRelayTests: XCTestCase {
         let local = try XCTUnwrap(relay.localURL(for: origin))
         XCTAssertEqual(local.scheme, "http")
         XCTAssertEqual(local.host, "127.0.0.1")
-        XCTAssertEqual(local.path, "/video/:/transcode/universal/start.m3u8")
+        XCTAssertEqual(local.path, "/\(relay.pathSecret)/video/:/transcode/universal/start.m3u8")
         XCTAssertEqual(local.query, "session=a")
         XCTAssertNil(relay.localURL(for: URL(string: "https://192.168.50.6:32400/a.m3u8")!))
         XCTAssertNil(relay.localURL(for: URL(string: "https://192.168.50.5:324000/a.m3u8")!))
@@ -21,7 +21,7 @@ final class HLSTrustRelayTests: XCTestCase {
 
     func testOriginRequestMapsTargetAndDropsHopHeaders() throws {
         let relay = try XCTUnwrap(HLSTrustRelay(origin: origin))
-        let head = "GET /session/1/base/00001.ts?x=1 HTTP/1.1\r\nHost: 127.0.0.1:5000\r\n"
+        let head = "GET /\(relay.pathSecret)/session/1/base/00001.ts?x=1 HTTP/1.1\r\nHost: 127.0.0.1:5000\r\n"
             + "X-Plex-Token: t\r\nRange: bytes=0-99\r\nConnection: keep-alive\r\nAccept-Encoding: gzip"
         let request = try XCTUnwrap(relay.originRequest(head: head))
         XCTAssertEqual(request.url?.absoluteString, "https://192.168.50.5:32400/session/1/base/00001.ts?x=1")
@@ -32,5 +32,8 @@ final class HLSTrustRelayTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "Accept-Encoding"))
         XCTAssertNil(relay.originRequest(head: "GET http://evil.example/ HTTP/1.1"))
         XCTAssertNil(relay.originRequest(head: "garbage"))
+        // A request without the relay's secret segment is refused.
+        XCTAssertNil(relay.originRequest(head: "GET /session/1/base/00001.ts HTTP/1.1"))
+        XCTAssertNotEqual(relay.pathSecret, try XCTUnwrap(HLSTrustRelay(origin: origin)).pathSecret)
     }
 }

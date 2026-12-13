@@ -62,11 +62,12 @@ enum TopShelfComposer {
                           let logoURL = URL(string: logoURLString),
                           let backdrop = await ImageCacheManager.shared.image(for: backdropURL, quality: .full),
                           let logo = await ImageCacheManager.shared.image(for: logoURL, quality: .full),
-                          let data = await ContinueWatchingCardCompositor.offPool({
-                              TopShelfImageCompositor.compose(backdrop: backdrop, logo: logo)
-                                  .jpegData(compressionQuality: 0.9)
-                          }),
-                          TopShelfCache.shared.writeComposite(data, fileName: fileName) {
+                          // The write goes to the shared container: off the main actor too.
+                          await ContinueWatchingCardCompositor.offPool({
+                              guard let data = TopShelfImageCompositor.compose(backdrop: backdrop, logo: logo)
+                                  .jpegData(compressionQuality: 0.9) else { return false }
+                              return TopShelfCache.shared.writeComposite(data, fileName: fileName)
+                          }) {
                     compositeFileName = fileName
                 }
                 if let compositeFileName { keptFiles.insert(compositeFileName) }
@@ -90,7 +91,8 @@ enum TopShelfComposer {
         }
 
         // 3. Prune any composite files not in the current set.
-        TopShelfCache.shared.pruneComposites(keeping: keptFiles)
+        let kept = keptFiles
+        await ContinueWatchingCardCompositor.offPool { TopShelfCache.shared.pruneComposites(keeping: kept) }
         return result
     }
 

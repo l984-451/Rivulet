@@ -208,8 +208,8 @@ final class PlaybackDiagnostics {
         noteError("\(route)/\(kind.rawValue): \(error.localizedDescription)")
         step("primary_failed", detail: "\(route)/\(kind.rawValue): \(error.localizedDescription)")
 
-        // The origin answered 404 or 503: the server's file or load, not ours. A log, not an error.
-        if engineKind == "sourceRefused" || engineKind == "sourceRateLimited" {
+        // The user's server or network said no: a log, not an error.
+        if Self.isServerCondition(error: error, engineKind: engineKind) {
             SentryBridge.log(.warn, "Primary route refused by origin", attributes: [
                 "component": "playback",
                 "playback_event": "primary_route_failed",
@@ -295,6 +295,16 @@ final class PlaybackDiagnostics {
             ])
             return
         }
+        if Self.isServerCondition(error: error, engineKind: (error as? PlayerError)?.engineKind) {
+            step(event, detail: "server condition")
+            SentryBridge.log(.warn, "Playback failed on a server condition", attributes: [
+                "component": "playback",
+                "playback_event": event,
+                "engine_failure_kind": (error as? PlayerError)?.engineKind ?? "none",
+                "is_relay": isRelay,
+            ])
+            return
+        }
         SentryBridge.capture(error: error) { scope in
             scope.setTag(value: "playback", key: "component")
             scope.setTag(value: event, key: "playback_event")
@@ -312,6 +322,26 @@ final class PlaybackDiagnostics {
     nonisolated static func isServerRefusal(_ error: Error) -> Bool {
         if case PlayerError.serverRefused = error { return true }
         return ServerRefusal(error: error) != nil
+    }
+
+    /// The user's server or network refused or dropped us: not an app bug.
+    nonisolated static func isServerCondition(error: Error, engineKind: String?) -> Bool {
+        switch engineKind {
+        case EngineFailureKind.sourceRefused, EngineFailureKind.sourceRateLimited,
+             EngineFailureKind.sourceCertificateRejected:
+            return true
+        default: break
+        }
+        if let provider = error as? MediaProviderError {
+            switch provider {
+            case .notFound, .unreachable: return true
+            default: return false
+            }
+        }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain
+            && [NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                NSURLErrorNotConnectedToInternet].contains(ns.code)
     }
 
     /// Attach the accumulated chain to a scope.

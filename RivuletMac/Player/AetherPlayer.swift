@@ -621,6 +621,7 @@ final class AetherPlayer: ObservableObject {
             },
             teletextPage: Self.regionTeletextPage()
         )
+        options.sourceOpenPolicy = SourceOpenBudget.policy
         options.autoplay = userIntendsToPlay
         options.audioDelaySeconds = AudioSync.seconds()
         options.audioShaping = Self.audioShaping()

@@ -7458,7 +7458,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         plexStopDelivery = nil
         let mediaIndex: Int?
         if case .aether = activeRoute {
-            plexPlaybackSessionIdentifier = UUID().uuidString
+            // The same session: the engine's file reads still name it, and under a new id they
+            // were an untracked session Plex timed out every few minutes (#880, PMS 1.43.6).
             rivuletFallbackURL = nil
             rivuletFallbackHeaders = [:]
             mediaIndex = playingMediaServerIndex

@@ -94,6 +94,7 @@ final class PauseScreenView: UIView {
 
     private var clockTimer: Timer?
     private var artTask: Task<Void, Never>?
+    private var synopsisFitTask: Task<Void, Never>?
     private var loadedArtURL: URL?
     private var isDrifting = false
 
@@ -109,14 +110,17 @@ final class PauseScreenView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// Off the window (the player dismissed with the pause screen up) nothing
-    /// repeating may run on: the timers, the art load and the drift all stop.
-    /// Not `deinit`: it is nonisolated, and these are main-actor state.
+    /// repeating may run on: the timers, the art and synopsis loads and the
+    /// drift all stop. Not `deinit`: it is nonisolated, and these are
+    /// main-actor state.
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         guard newWindow == nil else { return }
         stopTimers()
         artTask?.cancel()
         artTask = nil
+        synopsisFitTask?.cancel()
+        synopsisFitTask = nil
         stopDrift()
     }
 
@@ -224,6 +228,8 @@ final class PauseScreenView: UIView {
         stopTimers()
         artTask?.cancel()
         artTask = nil
+        synopsisFitTask?.cancel()
+        synopsisFitTask = nil
         UIView.animate(withDuration: 0.5, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
             for view in [self.artView, self.dimView, self.scrimView, self.clockLabel] {
                 view.alpha = 0
@@ -271,11 +277,20 @@ final class PauseScreenView: UIView {
     private func configureContent() {
         configureTitle()
         detailLabel.text = content.detailLine
-        synopsisLabel.attributedText = content.synopsis.map { synopsis in
-            let fitted = PauseScreenText.fittedSynopsis(synopsis) { Self.synopsisFits(Self.synopsisText($0)) }
-            return Self.synopsisText(fitted)
-        }
+        // The full text shows at once, truncated; the sentence fit measures once
+        // per candidate and blocked the main thread for seconds on a slow tvOS
+        // (GlitchTip 290), so it runs off-thread and swaps in when it lands.
+        synopsisFitTask?.cancel()
+        synopsisFitTask = nil
+        synopsisLabel.attributedText = content.synopsis.map(Self.synopsisText)
         synopsisLabel.lineBreakMode = .byTruncatingTail
+        guard let synopsis = content.synopsis else { return }
+        synopsisFitTask = Task { [weak self] in
+            let fitted = await Self.fitSynopsis(synopsis)
+            guard let self, !Task.isCancelled, self.isShowing,
+                  self.content.synopsis == synopsis else { return }
+            self.synopsisLabel.attributedText = Self.synopsisText(fitted)
+        }
     }
 
     /// The logo when there is one, else the title in large bold type.
@@ -382,6 +397,13 @@ final class PauseScreenView: UIView {
 
     private static func synopsisText(_ string: String) -> NSAttributedString {
         text(string, size: 28, weight: .regular, color: UIColor(white: 1, alpha: 0.82), lineHeight: 40)
+    }
+
+    /// The whole-sentence fit, measured off the main thread.
+    private static func fitSynopsis(_ synopsis: String) async -> String {
+        await Task.detached {
+            PauseScreenText.fittedSynopsis(synopsis) { synopsisFits(synopsisText($0)) }
+        }.value
     }
 
     /// Whether `text` sets in `Metrics.synopsisLines` lines of the info column.

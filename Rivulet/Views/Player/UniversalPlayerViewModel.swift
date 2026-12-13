@@ -2540,7 +2540,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         case .aether(let url, let headers):
             // False once the item's one switch is spent, so the file's own error is what surfaces.
             let canFallBack = planHasHLSFallback(plan) && !hasSwitchedRoute && !isStacked
-            let aetherURL = streamURL ?? url
+            let aetherURL = plexSessionTagged(streamURL ?? url)
             let aetherHeaders = streamHeaders.isEmpty ? (headers ?? rivuletDirectPlayHeaders()) : streamHeaders
             // And from a transcode back to the file.
             releaseAVPlayer()
@@ -2696,6 +2696,12 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
     }
 
+    /// The file URL naming this play's session, which the timeline keeps alive (`PlexPlaySessionURL`).
+    private func plexSessionTagged(_ url: URL) -> URL {
+        guard case .plex = source, !isPlayingCinemaExtra else { return url }
+        return PlexPlaySessionURL.tag(url, session: plexPlaybackSessionIdentifier)
+    }
+
     /// True when Plex stacks the playing version from several files (#399).
     /// Only the Aether route plays those through; a transcode would play the first file.
     private var isStacked: Bool {
@@ -2710,7 +2716,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         for part in parts {
             guard let key = part.key,
                   let url = ContentRouter.directPlayURL(partKey: key, serverURL: base, authToken: authToken) else { return nil }
-            files.append((AetherPlayer.PartFile(url: url, externalSubtitles: aetherExternalSubtitles(in: part)),
+            files.append((AetherPlayer.PartFile(url: plexSessionTagged(url), externalSubtitles: aetherExternalSubtitles(in: part)),
                           part.duration.map { TimeInterval($0) / 1000 }))
         }
         return StackedParts(files)

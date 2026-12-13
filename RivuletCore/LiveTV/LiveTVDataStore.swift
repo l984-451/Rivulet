@@ -1315,6 +1315,8 @@ class LiveTVDataStore: ObservableObject {
             }
         }
 
+        if error is BoundedDownload.TooLarge { return String(localized: "EPG data is too large") }
+
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {

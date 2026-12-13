@@ -29,4 +29,12 @@ final class IPTVErrorCaptureTests: XCTestCase {
         struct Boom: Error {}
         XCTAssertTrue(IPTVProvider.shouldCaptureEPGError(Boom()))
     }
+
+    func test_userSourceFailures_areNotCaptured() {
+        XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(XMLTVParseError.tooLarge))
+        XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(BoundedDownload.TooLarge()))
+        XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(M3UParseError.invalidFormat("Missing #EXTM3U header")))
+        XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(M3UParseError.httpError(404)))
+        XCTAssertTrue(IPTVProvider.shouldCaptureEPGError(XMLTVParseError.parseFailed))
+    }
 }

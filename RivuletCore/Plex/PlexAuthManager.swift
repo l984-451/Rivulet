@@ -226,10 +226,19 @@ class PlexAuthManager: ObservableObject {
             state = .error(message: String(localized: "Failed to get PIN: \(error.localizedDescription)"))
             scheduleErrorDismissal()
 
-            // Capture PIN request failure to Sentry
-            SentryBridge.capture(error: error) { scope in
-                scope.setTag(value: "plex_auth", key: "component")
-                scope.setTag(value: "pin_request", key: "auth_step")
+            // Connectivity and plex.tv refusals are not ours: log them, capture the rest.
+            let ns = error as NSError
+            var refused = false
+            if case PlexAPIError.authenticationFailed = error { refused = true }
+            if refused || ns.domain == NSURLErrorDomain || ns.domain == kCFErrorDomainCFNetwork as String {
+                SentryBridge.log(.warn, "Plex PIN request failed", attributes: [
+                    "component": "plex_auth", "auth_step": "pin_request",
+                    "error_domain": ns.domain, "error_code": ns.code])
+            } else {
+                SentryBridge.capture(error: error) { scope in
+                    scope.setTag(value: "plex_auth", key: "component")
+                    scope.setTag(value: "pin_request", key: "auth_step")
+                }
             }
         }
     }

@@ -155,6 +155,16 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.1 (141)", [
+            "## Fixes",
+            "Plex videos playing directly no longer stall a few minutes in",
+            "Playback that stops by itself now restarts or plays through the server",
+            "Auto quality measures fast connections correctly and plays them directly",
+            "Pausing and resuming quickly no longer switches Auto quality to a transcode",
+            "Closing a preview on Home no longer hangs for a few seconds",
+            "Every actor in the player's cast panel shows their Known For titles",
+            "Subtitle tracks with no language read Undefined Language",
+        ]),
         ("1.4.1 (140)", [
             "## Fixes",
             "Playback waits longer for a hard drive that is still spinning up",

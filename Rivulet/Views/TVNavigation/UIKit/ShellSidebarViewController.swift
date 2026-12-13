@@ -639,6 +639,8 @@ final class ShellSidebarViewController: UIViewController {
     private var pillHidden = false
     /// The remote gesture that last moved focus between rows (see `stopsUpwardRun`).
     private var lastFocusMoveGesture = -1
+    /// The remote gesture that brought focus into the sidebar from outside it.
+    private var focusEntryGesture = -1
     /// While the profile panel is up the pill reads "Switch Profile", not the tab.
     private var pillShowsProfile = false
     /// Move from a row's long-press menu: the held row's key, and the order to put back on Menu.
@@ -1212,7 +1214,8 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
             from: context.previouslyFocusedIndexPath.flatMap(tab(at:)),
             to: context.nextFocusedIndexPath.flatMap(tab(at:)),
             headingUp: context.focusHeading.contains(.up),
-            gestureAlreadyMoved: lastFocusMoveGesture == MenuPressInterceptor.remoteGestures.count) {
+            gestureAlreadyMoved: lastFocusMoveGesture == MenuPressInterceptor.remoteGestures.count,
+            gestureOpenedSidebar: focusEntryGesture == MenuPressInterceptor.remoteGestures.count) {
             return false
         }
         // Containment: while expanded, focus stays inside the sidebar; the
@@ -1230,6 +1233,9 @@ extension ShellSidebarViewController: UICollectionViewDataSource, UICollectionVi
                         with coordinator: UIFocusAnimationCoordinator) {
         if context.nextFocusedIndexPath != nil {
             lastFocusMoveGesture = MenuPressInterceptor.remoteGestures.count
+            if context.previouslyFocusedIndexPath == nil {
+                focusEntryGesture = MenuPressInterceptor.remoteGestures.count
+            }
         }
     }
 

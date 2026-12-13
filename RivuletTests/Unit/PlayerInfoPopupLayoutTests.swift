@@ -107,6 +107,17 @@ final class PlayerInfoPopupLayoutTests: XCTestCase {
         XCTAssertEqual(track("Signs & Songs", forced: true).subtitleMenuSubtitle, "Forced • Signs & Songs • SRT")
     }
 
+    /// A track without a language reads "Undefined Language", whatever the server called it.
+    func testSubtitleMenu_undefinedLanguage_title() {
+        let undefined = String(localized: "Undefined Language")
+        XCTAssertEqual(MediaTrack(id: 1, name: "Undefined - Default - ASS", language: nil, languageCode: nil,
+                                  codec: "ass").subtitleMenuTitle, undefined)
+        XCTAssertEqual(MediaTrack(id: 2, name: "Undefined - Default - SubRip", language: "und", languageCode: "und",
+                                  codec: "subrip").subtitleMenuTitle, undefined)
+        XCTAssertEqual(MediaTrack(id: 3, name: "English (SRT)", language: "English", languageCode: "eng",
+                                  codec: "srt").subtitleMenuTitle, "English")
+    }
+
     func testDetailsMediaSectionsCarryEveryVideoFact() {
         var movie = PlexMetadata()
         movie.type = "movie"

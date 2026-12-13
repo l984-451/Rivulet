@@ -2673,7 +2673,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                     audioStreamIndex: audioStreamIndex,
                     preferredSubtitleLanguages: subtitleLanguages,
                     externalSubtitles: externalSubtitles,
-                    stackedParts: stackedParts
+                    stackedParts: stackedParts,
+                    declaredDuration: metadata.duration.map { TimeInterval($0) / 1000 }
                 )
             }
             group.addTask {

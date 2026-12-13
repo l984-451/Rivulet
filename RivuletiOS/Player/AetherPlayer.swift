@@ -172,6 +172,9 @@ final class AetherPlayer: ObservableObject {
     private var partStart: TimeInterval { stack?.starts[partIndex] ?? 0 }
     /// True while the next file loads: the engine's idle/ended states and zeroed clock belong to the swap.
     private var isSwitchingPart = false
+    /// Seconds of duration for the file about to load, from item metadata; used for the
+    /// engine's one-shot `sequentialOrigin` retry (RIVULET-94). nil when unknown.
+    private var declaredFileDuration: TimeInterval?
 
     private enum LoadRequest {
         case vod(url: URL, headers: [String: String], subtitles: [SidecarSubtitle])
@@ -552,10 +555,12 @@ final class AetherPlayer: ObservableObject {
         externalSubtitles: [SidecarSubtitle] = [],
         audioStreamIndex: Int? = nil,
         keepingTransport: Bool = false,
-        stackedParts: StackedParts<StackedPartFile>? = nil
+        stackedParts: StackedParts<StackedPartFile>? = nil,
+        declaredDuration: TimeInterval? = nil
     ) async throws {
         stack = stackedParts
         isSwitchingPart = false
+        declaredFileDuration = stackedParts == nil ? declaredDuration : nil
         guard let stackedParts else {
             partIndex = 0
             lastLoad = .vod(url: url, headers: headers ?? [:], subtitles: externalSubtitles)
@@ -612,6 +617,17 @@ final class AetherPlayer: ObservableObject {
            subtitle.map({ id in engine.subtitleTracks.contains { $0.id == id } }) ?? true {
             selectSubtitleTrack(id: subtitle)
         }
+    }
+
+    /// RIVULET-94 retry duration: the file being loaded, derived from the stack when the
+    /// title is stacked, else the metadata's declared duration. nil when unknown.
+    private func fileDurationForRetry() -> TimeInterval? {
+        if let stack, stack.files.indices.contains(partIndex) {
+            let end = partIndex + 1 < stack.files.count ? stack.starts[partIndex + 1] : stack.duration
+            let duration = end - stack.starts[partIndex]
+            return duration > 0 ? duration : nil
+        }
+        return declaredFileDuration
     }
 
     private func performVODLoad(
@@ -678,13 +694,29 @@ final class AetherPlayer: ObservableObject {
             // its HDR10 base (#627).
             try await engine.load(url: url, startPosition: startTime, options: options,
                                   audioSourceStreamIndex: audioStreamIndex.flatMap { Int32(exactly: $0) })
-            if userIntendsToPlay, rate != 1 { engine.setRate(rate) }
-            if engine.sourceDVProfile == 7 { probeEnhancementLayer(url: url, headers: headers) }
-            seedVideoSize()
         } catch {
-            failLoad(error)
-            throw error
+            // RIVULET-94: the origin answered a byte range with other bytes. The engine's remedy
+            // is a different load, not a retry: one unranged sequential GET from the start.
+            guard !Self.isCancellation(error),
+                  engine.errorInfo?.kind == .sourceFabricatesRanges,
+                  let duration = fileDurationForRetry(), duration > 0 else {
+                failLoad(error)
+                throw error
+            }
+            options.sequentialOrigin = true
+            options.declaredDurationSeconds = duration
+            pendingSeekTarget = nil
+            do {
+                try await engine.load(url: url, startPosition: nil, options: options,
+                                      audioSourceStreamIndex: audioStreamIndex.flatMap { Int32(exactly: $0) })
+            } catch {
+                failLoad(error)
+                throw error
+            }
         }
+        if userIntendsToPlay, rate != 1 { engine.setRate(rate) }
+        if engine.sourceDVProfile == 7 { probeEnhancementLayer(url: url, headers: headers) }
+        seedVideoSize()
     }
 
     /// Reloads the last source: VOD at the last position, live at the edge.

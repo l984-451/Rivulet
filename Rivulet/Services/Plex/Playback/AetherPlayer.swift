@@ -167,6 +167,9 @@ final class AetherPlayer: PlayerProtocol {
     /// zeroed clock belong to the swap, not to the title.
     private var isSwitchingPart = false
     private var prewarmedPart: Int?
+    /// Seconds of duration for the file about to load, from item metadata; used for the
+    /// engine's one-shot `sequentialOrigin` retry (RIVULET-94). nil when unknown.
+    private var declaredFileDuration: TimeInterval?
 
     /// Warms a source's opening bytes so a later `load()` skips the cold open's round trips.
     /// URL and headers must be byte-identical to the load's, or the bytes are never adopted.
@@ -1124,10 +1127,12 @@ final class AetherPlayer: PlayerProtocol {
         preferredSubtitleLanguages: [String] = [],
         externalSubtitles: [SidecarSubtitle] = [],
         isLive: Bool = false,
-        stackedParts: StackedParts<PartFile>? = nil
+        stackedParts: StackedParts<PartFile>? = nil,
+        declaredDuration: TimeInterval? = nil
     ) async throws {
         stack = stackedParts
         prewarmedPart = nil
+        declaredFileDuration = stackedParts == nil ? declaredDuration : nil
         guard let stackedParts else {
             partIndex = 0
             partLoad = nil
@@ -1188,6 +1193,17 @@ final class AetherPlayer: PlayerProtocol {
         prewarmedPart = partIndex + 1
         let url = stack.files[partIndex + 1].url
         Task.detached { await Self.prewarm(url: url, headers: headers) }
+    }
+
+    /// RIVULET-94 retry duration: the file being loaded, derived from the stack when the
+    /// title is stacked, else the metadata's declared duration. nil when unknown.
+    private func fileDurationForRetry() -> TimeInterval? {
+        if let stack, stack.files.indices.contains(partIndex) {
+            let end = partIndex + 1 < stack.files.count ? stack.starts[partIndex + 1] : stack.duration
+            let duration = end - stack.starts[partIndex]
+            return duration > 0 ? duration : nil
+        }
+        return declaredFileDuration
     }
 
     private func loadFile(
@@ -1289,9 +1305,27 @@ final class AetherPlayer: PlayerProtocol {
             // destroys the type, so downstream can no longer tell a
             // cancellation from a genuine startup failure (RIVULET-19).
             if isCancellationError(error) { throw error }
-            let pe = loadFailure(from: error)
-            errorSubject.send(pe)
-            throw pe
+            var failure: Error? = error
+            // RIVULET-94: the origin answered a byte range with other bytes. The engine's
+            // remedy is a different load, not a retry: one unranged sequential GET from the start.
+            if !isLive, engine.errorInfo?.kind == .sourceFabricatesRanges,
+               let duration = fileDurationForRetry(), duration > 0 {
+                options.sequentialOrigin = true
+                options.declaredDurationSeconds = duration
+                do {
+                    try await engine.load(url: url, startPosition: nil, options: options,
+                                          audioSourceStreamIndex: audioStreamIndex.flatMap { Int32(exactly: $0) })
+                    failure = nil
+                } catch {
+                    if isCancellationError(error) { throw error }
+                    failure = error
+                }
+            }
+            if let failure {
+                let pe = loadFailure(from: failure)
+                errorSubject.send(pe)
+                throw pe
+            }
         }
         if engine.sourceDVProfile == 7 { probeEnhancementLayer(url: url, headers: headers ?? [:]) }
         assFonts = engine.fontAttachments.map { LibassRenderer.Font(name: $0.filename, data: $0.data) }

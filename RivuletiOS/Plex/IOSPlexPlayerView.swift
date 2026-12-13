@@ -76,7 +76,8 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
          loadPlayer: @escaping (AetherPlayer, PlexPlaybackRequest, Bool, Int?) async throws -> Void = { player, request, keepingTransport, audioStreamIndex in
              try await player.load(url: request.url, headers: request.headers, startTime: request.startTime,
                                    externalSubtitles: request.sidecarSubtitles, audioStreamIndex: audioStreamIndex,
-                                   keepingTransport: keepingTransport, stackedParts: request.stackedParts)
+                                   keepingTransport: keepingTransport, stackedParts: request.stackedParts,
+                                   declaredDuration: request.item.duration.map { TimeInterval($0) / 1000 })
          }) {
         self.request = request
         self.plex = plex

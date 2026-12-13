@@ -218,6 +218,8 @@ nonisolated struct JFPlaybackInfoResponse: Decodable, Sendable {
 nonisolated struct JFMediaSource: Decodable, Sendable {
     let id: String?
     let name: String?
+    /// Set when the server knows the file is 3D (HalfSideBySide, FullTopAndBottom, MVC, ...).
+    let video3DFormat: String?
     let container: String?
     let size: Int64?
     let bitrate: Int?

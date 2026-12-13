@@ -98,9 +98,12 @@ body:
 
         A diagnostics report is the fastest way to get a bug fixed. It holds Rivulet's settings, the device and server types, recent playback sessions, and the app's log from this launch and the one before, so it shows what the app was doing when the problem happened. It holds no titles, server names, addresses, tokens or passwords.
 
-        **To send one:** right after the problem happens (after a crash too), open Settings > About > Send Diagnostics on the Apple TV. You'll get a short code like `ACDE-3479`. Put it in the box below.
+        **To send one:** right after the problem happens (after a crash too), open Send Diagnostics. You'll get a short code like `ACDE-3479`. Put it in the box below.
+        - Apple TV: Settings > About > Send Diagnostics
+        - iPhone and iPad: Account > About > Send Diagnostics
+        - Mac: Settings > General > Diagnostics
 
-        Send Diagnostics is on Apple TV only for now. If the bug is on iPhone, iPad or Mac, say so below.
+        iPhone, iPad and Mac get Send Diagnostics in the next update. On an older version, pick that option below.
 
   - type: dropdown
     id: diagnostics
@@ -109,7 +112,7 @@ body:
       options:
         - I sent diagnostics, the code is below
         - Diagnostics would not help this issue
-        - The bug is on iPhone, iPad or Mac, which can't send diagnostics yet
+        - My version of Rivulet has no Send Diagnostics
     validations:
       required: true
 

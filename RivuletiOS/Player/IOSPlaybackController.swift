@@ -46,6 +46,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     private var pipUsesSampleBuffer = false
     private var pipPossibleObservation: AnyCancellable?
     private var isRestoring = false
+    private let history = PlaybackHistoryRecorder()
     private let nowPlaying = IOSNowPlaying()
     private var cancellables = Set<AnyCancellable>()
 
@@ -64,11 +65,17 @@ final class IOSPlaybackController: NSObject, ObservableObject {
         // Music yields to a film and does not start over one (`MusicQueue.videoOwnsNowPlaying`).
         NotificationCenter.default.post(name: .plexPlaybackStarted, object: nil)
         session = newSession
+        history.begin(kind: Self.historyKind(newSession))
         let player = newSession.player
         let surface = AetherPlayer.makeRenderSurface()
         player.bind(surface: surface)
         self.surface = surface
-        newSession.onItemChange = { [weak self] in self?.startNowPlaying() }
+        // A Live session's item changes with each programme; only Plex's next item is a new play.
+        let itemIsPlay = newSession is IOSPlexPlayback
+        newSession.onItemChange = { [weak self] in
+            if itemIsPlay { self?.history.begin(kind: "vod") }
+            self?.startNowPlaying()
+        }
         observe(player)
         (newSession as? IOSPlexPlayback)?.$nextEpisode
             .sink { [weak self] in self?.nowPlaying.hasNext = $0 != nil }
@@ -101,6 +108,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     func end() {
         guard let session else { return }
         NotificationCenter.default.post(name: .plexPlaybackStopped, object: nil)
+        history.end(.userExit, position: session.player.currentTime)
         session.end()
         if let surface { session.player.unbind(surface: surface) }
         session.player.stop()
@@ -124,7 +132,30 @@ final class IOSPlaybackController: NSObject, ObservableObject {
 
     // MARK: - Observation
 
+    private static func historyKind(_ session: any IOSPlaybackSession) -> String {
+        session is IOSLivePlayback ? "live" : "vod"
+    }
+
     private func observe(_ player: AetherPlayer) {
+        player.$state
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak player = player] state in
+                guard let self, let player else { return }
+                switch state {
+                case .playing: self.history.started(player.detailsHost)
+                case .failed(let reason): self.history.failed(reason, position: player.currentTime)
+                case .ended: self.history.end(.ended, position: player.currentTime)
+                default: break
+                }
+            }
+            .store(in: &cancellables)
+        player.$isStalled
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.history.stalled($0) }
+            .store(in: &cancellables)
+
         player.$pictureInPictureSource
             .sink { [weak self] source in self?.updatePictureInPicture(source) }
             .store(in: &cancellables)

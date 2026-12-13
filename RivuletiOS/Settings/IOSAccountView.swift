@@ -106,6 +106,7 @@ struct IOSAccountView: View {
                     }
                     NavigationLink("Licenses") { IOSLicensesView() }
                     NavigationLink("Leave a Tip") { IOSTipJarView() }
+                    IOSSendDiagnosticsRow()
                 }
 
                 if plex.isSignedIn, !profiles.isRestrictedProfile {

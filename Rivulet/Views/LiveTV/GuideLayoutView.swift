@@ -80,12 +80,14 @@ struct GuideLayoutView: View {
     }
 
     /// Channels shown in the grid: source-filtered, then category-filtered.
-    private var channels: [UnifiedChannel] {
+    private var channels: [UnifiedChannel] { resolvedChannels(titles: groupTitles) }
+
+    private func resolvedChannels(titles: [String]) -> [UnifiedChannel] {
         // A tab whose channels vanished on a refresh (favourites are best
         // effort, and a lineup can change) falls back to everything. Filtering
         // to nothing would replace the grid AND its tab bar with a spinner and
         // leave no way to pick another tab.
-        guard let group = selectedGroup, groupTitles.contains(group) else { return sourceChannels }
+        guard let group = selectedGroup, titles.contains(group) else { return sourceChannels }
 
         // Favourites is a view over the flags, not a group match, and it keeps
         // the user's arrangement instead of the merged channel-number sort
@@ -142,7 +144,14 @@ struct GuideLayoutView: View {
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        GeometryReader { geo in
+        // One scan per evaluation. The tab check, the grid and the two onChange
+        // comparisons below each read these, and each read would otherwise walk
+        // the whole lineup again: four scans per pass hung the launch of a
+        // large IPTV source (issue #291).
+        let groupTitles = self.groupTitles
+        let channels = self.resolvedChannels(titles: groupTitles)
+
+        return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 // No custom base: when the focused programme has no artwork the
                 // stock system background (the same one Settings uses) shows
@@ -155,7 +164,7 @@ struct GuideLayoutView: View {
                 } else {
                     // The info bar, category pills and channel column all start
                     // `cellSpacing` into this, so they line up on the page margin.
-                    guideContent
+                    guideContent(channels: channels, groupTitles: groupTitles)
                         .padding(.leading, EPGTheme.pageMargin - EPGTheme.cellSpacing)
                 }
 
@@ -209,7 +218,7 @@ struct GuideLayoutView: View {
 
     // MARK: - Guide (grid + info bar)
 
-    private var guideContent: some View {
+    private func guideContent(channels: [UnifiedChannel], groupTitles: [String]) -> some View {
         ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that

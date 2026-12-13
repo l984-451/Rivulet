@@ -43,17 +43,16 @@ struct PosterViewCornerTests {
             #expect(abs(overlay.frame.width - host.bounds.width) < 0.01)
             #expect(abs(overlay.frame.height - host.bounds.height) < 0.01)
             #expect(poster.imageView.clipsToBounds == originalClipping)
-            #expect(poster.imageView.masksFocusEffectToContents == false)
             if !isMusic {
                 let band = try #require(overlay.subviews.compactMap { $0 as? BottomInfoBlurView }.first)
                 #expect(band.isHidden == false)
                 #expect(abs(band.frame.width - overlay.bounds.width) < 0.01)
                 #expect(abs(band.frame.maxY - overlay.bounds.maxY) < 0.01)
             }
-            for view in [poster.imageView, overlay] {
-                for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
-                    #expect(abs(view.effectiveRadius(corner: corner) - RoundedPoster.cornerRadius) < 0.01)
-                }
+            // The overlay carries the corner; the image view keeps TVPosterView's defaults
+            // and the corner drawn into the artwork (RoundedPosterTests).
+            for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
+                #expect(abs(overlay.effectiveRadius(corner: corner) - RoundedPoster.cornerRadius) < 0.01)
             }
         }
     }
@@ -77,14 +76,5 @@ struct PosterViewCornerTests {
         #expect(host.transform.isIdentity)
         #expect(cell.previewArtworkView.transform.isIdentity)
         #expect(content.transform == contentTransform)
-    }
-
-    @Test func watchlistUsesTheSameViewCorners() throws {
-        let cell = WatchlistPosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
-        cell.layoutIfNeeded()
-        let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
-        for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
-            #expect(abs(poster.imageView.effectiveRadius(corner: corner) - RoundedPoster.cornerRadius) < 0.01)
-        }
     }
 }

@@ -34,19 +34,31 @@ enum SettingsUsageTelemetry {
         let last = UserDefaults.standard.object(forKey: lastSentKey) as? Date ?? .distantPast
         guard now.timeIntervalSince(last) >= 24 * 60 * 60 else { return }
         UserDefaults.standard.set(now, forKey: lastSentKey)
-        SentryBridge.log(.info, "Settings snapshot", attributes: snapshot())
+        // The MediaAccessibility read can block, so it stays off the main actor.
+        Task.detached {
+            let captions = SystemMediaAccessibility.captionsAlwaysOn
+            await MainActor.run {
+                SentryBridge.log(.info, "Settings snapshot", attributes: snapshot(captionsAlwaysOn: captions))
+            }
+        }
     }
 
     /// "default" for a key never written. Lists report their length, never their contents.
-    static func snapshot(defaults: UserDefaults = .standard) -> [String: String] {
+    static func snapshot(defaults: UserDefaults = .standard,
+                         captionsAlwaysOn: Bool = SystemMediaAccessibility.captionsAlwaysOn) -> [String: String] {
         var values = ["schema": schema]
         for key in keys {
             values[key] = value(defaults.object(forKey: key), freeText: freeTextKeys.contains(key))
         }
         // Stored per profile and as JSON: the effective choice instead.
-        values["track.subtitleMode"] = SubtitleMode.current.rawValue
-        values["track.subtitleLanguage"] = TrackIntentStore.subtitleLanguage
-        values["track.subtitleSDH"] = String(TrackIntentStore.subtitleSDH)
+        let intent = TrackIntentStore.effectiveSubtitleIntent(stored: TrackIntentStore.subtitleIntent,
+                                                              captionsAlwaysOn: captionsAlwaysOn)
+        values["track.subtitleMode"] = SubtitleMode(intent).rawValue
+        values["track.subtitleLanguage"] = intent.language ?? TrackLanguage.device
+        switch intent {
+        case .off: values["track.subtitleSDH"] = "false"
+        case .track(_, _, let hi, _), .foreignAudio(_, let hi): values["track.subtitleSDH"] = String(hi)
+        }
         values["track.audioLanguage"] = TrackIntentStore.audioIntent.map { TrackLanguage.normalize($0.language) } ?? "default"
         values["streaming.home"] = StreamingQuality.setting(home: true, defaults: defaults).rawValue
         values["streaming.away"] = StreamingQuality.setting(home: false, defaults: defaults).rawValue

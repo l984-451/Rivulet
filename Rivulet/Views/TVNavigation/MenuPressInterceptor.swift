@@ -197,14 +197,16 @@ enum MenuPressInterceptor {
                 let began = menuPresses.contains { $0.phase == .began }
                 let finished = menuPresses.contains { $0.phase == .ended || $0.phase == .cancelled }
                 let press = menuPresses.first
-                let wasPending = swallowState.isSwallowing
-                var asked = false
-                let withhold = swallowState.shouldWithhold(
+                // Mutate a copy: a handler's layout can deliver a nested event
+                // through this block, and a static held mid-mutation aborts.
+                var state = swallowState
+                let withhold = state.shouldWithhold(
                     press: press,
                     began: began,
                     finished: finished,
-                    handle: { asked = true; return offerToHandlers() }
+                    handle: { offerToHandlers() }
                 )
+                swallowState = state
                 return withhold
             }
             guard !withhold else { return }

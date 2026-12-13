@@ -846,15 +846,29 @@ final class AetherPlayer: PlayerProtocol {
     private var avCapture: LiveAVCapture?
     private var avCaptureTask: Task<Void, Never>?
     /// Which capture holds the engine's global log handler.
-    private static var engineLogCapture: LiveAVCapture?
+    nonisolated(unsafe) private static var engineLogCapture: LiveAVCapture?
+    /// The current VOD session's engine log tail, attached to the failure event
+    /// so the engine's own line names the failing arm (RIVULET-70). Both feeds
+    /// are @unchecked Sendable with internal locks; replaced per VOD load.
+    nonisolated(unsafe) private static var engineLogTail: EngineLogTail?
+
+    /// One router for the single global handler, so a live capture and a VOD
+    /// tail never clobber each other.
+    private static func installEngineLogHandler() {
+        EngineLog.handler = { @Sendable line in
+            engineLogCapture?.ingest(line: line)
+            engineLogTail?.ingest(line)
+        }
+    }
+
+    /// The engine's recent lines from the current VOD load, for diagnostics.
+    var engineLogTailLines: [String] { Self.engineLogTail?.tail ?? [] }
 
     private func startAVCapture(url: URL) {
         let capture = LiveAVCapture(url: url)
         avCapture = capture
         Self.engineLogCapture = capture
-        // @Sendable, so neither closure is inferred main-actor: the engine
-        // calls both on its own threads.
-        EngineLog.handler = { @Sendable line in capture.ingest(line: line) }
+        Self.installEngineLogHandler()
         engine.setSoftwareVideoFrameTimeObserver { @Sendable time in
             capture.frame(pts: time.presentation.seconds)
         }
@@ -869,9 +883,11 @@ final class AetherPlayer: PlayerProtocol {
         avCapture = nil
         engine.setSoftwareVideoFrameTimeObserver(nil)
         if Self.engineLogCapture === capture {
-            // ponytail: one global handler; a second fullscreen join replaces it.
-            EngineLog.handler = nil
             Self.engineLogCapture = nil
+        }
+        // The handler outlives the capture while a VOD tail still reads it.
+        if Self.engineLogCapture == nil, Self.engineLogTail == nil {
+            EngineLog.handler = nil
         }
         if let sample = capture.sample() { LiveAVTelemetry.report(sample) }
     }
@@ -909,6 +925,10 @@ final class AetherPlayer: PlayerProtocol {
                 isLive: true,
                 // ~30-minute DVR rewind window (engine retains it disk-backed).
                 dvrWindowSeconds: role == .fullscreen ? 1800 : 120,
+                // The host owns the resume clamp (#926): a tune's first play()
+                // must not move the playhead; only a resume after a real pause
+                // clamps, in the player's resume path.
+                clampsLiveResumeToWindow: false,
                 nativeRemoteHLS: nativeRemoteHLS,
                 preserveASSMarkup: true,
                 probesize: 5 * 1024 * 1024,
@@ -1020,7 +1040,7 @@ final class AetherPlayer: PlayerProtocol {
 
     /// Whether audio is leaving this device for an AirPlay receiver.
     private static func isWirelessAudioRoute() -> Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        AudioRouteCache.current.isAirPlay
     }
 
     /// How long a software-route live join holds for a wireless receiver: the
@@ -1028,7 +1048,7 @@ final class AetherPlayer: PlayerProtocol {
     /// useful still gets the typical two seconds and a bad reading cannot
     /// stall the join.
     private static func wirelessAudioPrimeSeconds() -> Double {
-        let reported = AVAudioSession.sharedInstance().outputLatency
+        let reported = AudioRouteCache.current.outputLatency
         guard reported > 0.2 else { return 2.0 }
         return min(max(reported, 1.0), 3.0)
     }
@@ -1234,6 +1254,7 @@ final class AetherPlayer: PlayerProtocol {
             // way whichever surface plays it (VOD recordings/rips included).
             teletextPage: Self.regionTeletextPage()
         )
+        options.sourceOpenPolicy = SourceOpenBudget.policy
         // Settings → Playback → Height Speakers: TrueHD Atmos and DTS:X keep their heights as a
         // rendered bed (lossless PCM, APAC on AirPlay) instead of 7.1 without them.
         if Self.buildsHeightAudio,
@@ -1277,6 +1298,10 @@ final class AetherPlayer: PlayerProtocol {
         dropFrameExtractor()
         userIntendsToPlay = true
         pendingReloadSince = nil
+        // Fresh per load: the engine's lines name the failing arm of a later
+        // failure, which the error itself does not carry (RIVULET-70).
+        Self.engineLogTail = EngineLogTail()
+        Self.installEngineLogHandler()
         do {
             // Opens on the host's audio pick. Switching once the engine lists its tracks rebuilds
             // the load before its display handshake ends, and the rebuild serves Dolby Vision as
@@ -1666,12 +1691,6 @@ final class AetherPlayer: PlayerProtocol {
     /// slow forever.
     var liveSourceResets: AnyPublisher<Void, Never> {
         engine.liveSourceReset.eraseToAnyPublisher()
-    }
-
-    /// Seconds skipped when resuming a paused live session whose rewind window
-    /// had already dropped the paused position.
-    var liveResumeSkips: AnyPublisher<Double, Never> {
-        engine.liveResumeClamped.map(\.skippedSeconds).eraseToAnyPublisher()
     }
 
     /// The DVB teletext page captions come from; nil means the engine's

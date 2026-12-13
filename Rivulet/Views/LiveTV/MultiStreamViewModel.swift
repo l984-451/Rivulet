@@ -261,7 +261,9 @@ final class MultiStreamViewModel: ObservableObject {
 
         // Start playback (resolve = Plex tune step for cloud-EPG/DVB channels)
         let loadStartTime = Date()
-        let resolved = try? await LiveTVDataStore.shared.resolveStreamURL(for: channel)
+        var resolved: URL?
+        var tuneThrew = false
+        do { resolved = try await LiveTVDataStore.shared.resolveStreamURL(for: channel) } catch { tuneThrew = true }
         // A slow tune can outlive its tile (closed, or multiview dismissed).
         // Release what it tuned instead of playing it where nobody sees it.
         guard !intentionallyStoppedSlots.contains(slot.id),
@@ -333,21 +335,25 @@ final class MultiStreamViewModel: ObservableObject {
                 print("📺 [MultiStreamVM \(debugId)] addChannel FAILED id=\(channel.id), slotIndex=\(slotIndex), error=\(error)")
 
                 // Capture playback failure with detailed context
-                SentryBridge.capture(error: error) { scope in
-                    scope.setTag(value: "livetv_playback", key: "component")
-                    scope.setTag(value: "stream_load", key: "operation")
-                    scope.setTag(value: String(describing: channel.sourceType), key: "source_type")
-                    scope.setTag(value: url.path.contains("/transcode/") ? "plex_transcode" : "direct", key: "stream_type")
-                    scope.setExtra(value: channel.name, key: "channel_name")
-                    scope.setExtra(value: channel.id, key: "channel_id")
-                    scope.setExtra(value: channel.channelNumber?.description ?? "none", key: "channel_number")
-                    // Plex transcode URLs carry X-Plex-Token in the query, and an
-                    // IPTV stream URL can carry the provider username/password.
-                    // Keep the query's key names (that's what diagnoses a bad
-                    // client profile) and drop every value.
-                    scope.setExtra(value: SensitiveDataRedactor.safeURLString(url), key: "stream_url")
-                    scope.setExtra(value: url.host ?? "unknown", key: "stream_host")
-                    scope.setExtra(value: SensitiveDataRedactor.redact(url.query ?? ""), key: "stream_query_params")
+                if Self.isSourceCondition(error) {
+                    Self.logSourceCondition(error, operation: "stream_load")
+                } else {
+                    SentryBridge.capture(error: error) { scope in
+                        scope.setTag(value: "livetv_playback", key: "component")
+                        scope.setTag(value: "stream_load", key: "operation")
+                        scope.setTag(value: String(describing: channel.sourceType), key: "source_type")
+                        scope.setTag(value: url.path.contains("/transcode/") ? "plex_transcode" : "direct", key: "stream_type")
+                        scope.setExtra(value: channel.name, key: "channel_name")
+                        scope.setExtra(value: channel.id, key: "channel_id")
+                        scope.setExtra(value: channel.channelNumber?.description ?? "none", key: "channel_number")
+                        // Plex transcode URLs carry X-Plex-Token in the query, and an
+                        // IPTV stream URL can carry the provider username/password.
+                        // Keep the query's key names (that's what diagnoses a bad
+                        // client profile) and drop every value.
+                        scope.setExtra(value: SensitiveDataRedactor.safeURLString(url), key: "stream_url")
+                        scope.setExtra(value: url.host ?? "unknown", key: "stream_host")
+                        scope.setExtra(value: SensitiveDataRedactor.redact(url.query ?? ""), key: "stream_query_params")
+                    }
                 }
 
                 scheduleAutoRecovery(for: slot.id, channel: channel, reason: "initial-load-failed")
@@ -355,25 +361,47 @@ final class MultiStreamViewModel: ObservableObject {
         } else {
             print("MultiStream: No stream URL available for channel '\(channel.name)' (id: \(channel.id))")
 
-            // Capture missing stream URL as error
-            let event = Event(level: .error)
-            event.message = SentryMessage(formatted: "No stream URL available for Live TV channel")
-            event.extra = [
-                "channel_name": channel.name,
-                "channel_id": channel.id,
-                "channel_number": channel.channelNumber?.description ?? "none",
-                "source_type": String(describing: channel.sourceType),
-                "source_id": channel.sourceId,
-                "tvg_id": channel.tvgId ?? "none"
-            ]
-            event.tags = [
-                "component": "livetv_playback",
-                "operation": "get_stream_url",
-                "source_type": String(describing: channel.sourceType)
-            ]
-            event.fingerprint = ["livetv", "no_stream_url", String(describing: channel.sourceType)]
-            SentryBridge.capture(event: event)
+            // A tune that threw is the server's answer, already logged; only a genuine nil is ours.
+            if !tuneThrew {
+                let event = Event(level: .error)
+                event.message = SentryMessage(formatted: "No stream URL available for Live TV channel")
+                event.extra = [
+                    "channel_name": channel.name,
+                    "channel_id": channel.id,
+                    "channel_number": channel.channelNumber?.description ?? "none",
+                    "source_type": String(describing: channel.sourceType),
+                    "source_id": channel.sourceId,
+                    "tvg_id": channel.tvgId ?? "none"
+                ]
+                event.tags = [
+                    "component": "livetv_playback",
+                    "operation": "get_stream_url",
+                    "source_type": String(describing: channel.sourceType)
+                ]
+                event.fingerprint = ["livetv", "no_stream_url", String(describing: channel.sourceType)]
+                SentryBridge.capture(event: event)
+            }
+            scheduleAutoRecovery(for: slot.id, channel: channel, reason: "no-url")
         }
+    }
+
+    /// The source dropped or refused the channel: the server's state, not an app bug.
+    nonisolated static func isSourceCondition(_ error: Error) -> Bool {
+        switch (error as? PlayerError)?.engineKind {
+        case EngineFailureKind.liveSourceUnavailable, EngineFailureKind.sourceRefused,
+             EngineFailureKind.sourceRateLimited:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func logSourceCondition(_ error: Error, operation: String) {
+        SentryBridge.log(.warn, "Live TV load failed on the source", attributes: [
+            "component": "livetv_playback",
+            "operation": operation,
+            "engine_failure_kind": (error as? PlayerError)?.engineKind ?? "none"
+        ])
     }
 
     func removeStream(at index: Int) {
@@ -569,7 +597,9 @@ final class MultiStreamViewModel: ObservableObject {
         }
 
         // Start playback (resolve = Plex tune step for cloud-EPG/DVB channels)
-        let resolved = try? await LiveTVDataStore.shared.resolveStreamURL(for: channel)
+        var resolved: URL?
+        var tuneThrew = false
+        do { resolved = try await LiveTVDataStore.shared.resolveStreamURL(for: channel) } catch { tuneThrew = true }
         // Same as addChannel: a tile gone during the tune releases its tune,
         // and the stall clock waits for the tune to finish.
         guard !intentionallyStoppedSlots.contains(newSlot.id),
@@ -601,13 +631,17 @@ final class MultiStreamViewModel: ObservableObject {
                 print("MultiStream: Failed to load replacement '\(channel.name)': \(error)")
 
                 // Capture replacement failure with context
-                SentryBridge.capture(error: error) { scope in
-                    scope.setTag(value: "livetv_playback", key: "component")
-                    scope.setTag(value: "stream_replace", key: "operation")
-                    scope.setTag(value: String(describing: channel.sourceType), key: "source_type")
-                    scope.setExtra(value: channel.name, key: "channel_name")
-                    scope.setExtra(value: channel.id, key: "channel_id")
-                    scope.setExtra(value: SensitiveDataRedactor.safeURLString(url), key: "stream_url")
+                if Self.isSourceCondition(error) {
+                    Self.logSourceCondition(error, operation: "stream_replace")
+                } else {
+                    SentryBridge.capture(error: error) { scope in
+                        scope.setTag(value: "livetv_playback", key: "component")
+                        scope.setTag(value: "stream_replace", key: "operation")
+                        scope.setTag(value: String(describing: channel.sourceType), key: "source_type")
+                        scope.setExtra(value: channel.name, key: "channel_name")
+                        scope.setExtra(value: channel.id, key: "channel_id")
+                        scope.setExtra(value: SensitiveDataRedactor.safeURLString(url), key: "stream_url")
+                    }
                 }
 
                 scheduleAutoRecovery(for: newSlot.id, channel: channel, reason: "replace-load-failed")
@@ -615,20 +649,22 @@ final class MultiStreamViewModel: ObservableObject {
         } else {
             print("MultiStream: No stream URL available for replacement channel '\(channel.name)' (id: \(channel.id))")
 
-            // Capture missing stream URL error
-            let event = Event(level: .error)
-            event.message = SentryMessage(formatted: "No stream URL for replacement Live TV channel")
-            event.extra = [
-                "channel_name": channel.name,
-                "channel_id": channel.id,
-                "source_type": String(describing: channel.sourceType)
-            ]
-            event.tags = [
-                "component": "livetv_playback",
-                "operation": "replace_stream_url"
-            ]
-            event.fingerprint = ["livetv", "no_stream_url", "replace"]
-            SentryBridge.capture(event: event)
+            if !tuneThrew {
+                let event = Event(level: .error)
+                event.message = SentryMessage(formatted: "No stream URL for replacement Live TV channel")
+                event.extra = [
+                    "channel_name": channel.name,
+                    "channel_id": channel.id,
+                    "source_type": String(describing: channel.sourceType)
+                ]
+                event.tags = [
+                    "component": "livetv_playback",
+                    "operation": "replace_stream_url"
+                ]
+                event.fingerprint = ["livetv", "no_stream_url", "replace"]
+                SentryBridge.capture(event: event)
+            }
+            scheduleAutoRecovery(for: newSlot.id, channel: channel, reason: "no-url")
         }
     }
 
@@ -673,6 +709,12 @@ final class MultiStreamViewModel: ObservableObject {
 
     // MARK: - Auto Recovery
 
+    /// A new player reports idle twice before its first load. Recovering from either
+    /// tunes the channel again, and closing one tune kills the other on Emby.
+    static func isUnexpectedIdle(after previous: UniversalPlaybackState) -> Bool {
+        previous != .loading && previous != .idle
+    }
+
     private func handlePlaybackStateChange(
         slotId: UUID,
         channel: UnifiedChannel,
@@ -702,10 +744,7 @@ final class MultiStreamViewModel: ObservableObject {
             scheduleAutoRecovery(for: slotId, channel: channel, reason: "ended")
 
         case .idle:
-            // Ignore initial idle emission from CurrentValueSubject before first load.
-            if previousState == .loading {
-                return
-            }
+            guard Self.isUnexpectedIdle(after: previousState) else { return }
             scheduleAutoRecovery(for: slotId, channel: channel, reason: "unexpected-idle")
 
         case .paused:
@@ -845,6 +884,10 @@ final class MultiStreamViewModel: ObservableObject {
                 return nil
             }
             print("📺 [MultiStreamVM \(debugId)] auto-recovery failed channel=\(channel.name) slotId=\(slotId) error=\(error)")
+            if Self.isSourceCondition(error) {
+                Self.logSourceCondition(error, operation: "auto_recovery")
+                return "load-error"
+            }
             SentryBridge.capture(error: error) { scope in
                 scope.setTag(value: "livetv_playback", key: "component")
                 scope.setTag(value: "auto_recovery", key: "operation")

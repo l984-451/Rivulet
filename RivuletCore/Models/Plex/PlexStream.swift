@@ -16,8 +16,9 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     /// Plex-assigned stream id. `nil` for streams embedded in the video
     /// container (e.g., EIA-608 closed captions with `embeddedInVideo: "1"`),
     /// which Plex omits because they're baked into their parent stream.
+    /// Lenient: some answers (the subtitle search) send it as a string.
     /// Use `id` (computed below) as the stable public identifier.
-    let _id: Int?
+    let _id: PlexNumber?
     let streamType: Int
     /// Stream index within the containing part. Used to synthesize a stable
     /// `id` when Plex omits one.
@@ -49,7 +50,7 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     let DOVIProfile: Int?
     let DOVIRPUPresent: Bool?
     let DOVIVersion: String?
-    let HDR10PlusPresent: Bool?
+    let HDR10PlusPresent: PlexBool?
     let frameRate: Double?
     let height: Int?
     let width: Int?
@@ -81,7 +82,7 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     /// streams (e.g., closed captions baked into the video) still participate
     /// in `Identifiable` / `ForEach` without colliding with real Plex ids.
     var id: Int {
-        if let _id { return _id }
+        if let value = _id?.value, let id = Int(exactly: value) { return id }
         return -((streamType * 1_000_000) + (index ?? 0) + 1)
     }
 
@@ -148,11 +149,41 @@ nonisolated struct PlexStream: Codable, Identifiable, Sendable {
     }
 }
 
+/// A flag PMS may send as a JSON bool, a 0/1 number, or a "1"/"true" string.
+/// Anything else is nil, so one odd attribute cannot fail the whole read.
+nonisolated struct PlexBool: Codable, Sendable {
+    let value: Bool?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let flag = try? c.decode(Bool.self) {
+            value = flag
+            return
+        }
+        if let text = try? c.decode(String.self) {
+            switch text.lowercased() {
+            case "1", "true": value = true
+            case "0", "false": value = false
+            default: value = nil
+            }
+            return
+        }
+        value = (try? c.decode(Int.self)).map { $0 == 1 }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
 /// `/library/metadata/<key>/subtitles` answer: `MediaContainer.Stream[]`.
 /// A number PMS may send as a string or a number. Anything else is nil, so one odd
 /// attribute cannot fail the whole metadata read.
 nonisolated struct PlexNumber: Codable, Sendable {
     let value: Double?
+
+    init(value: Double?) { self.value = value }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()

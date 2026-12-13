@@ -14,20 +14,18 @@ enum StallWatchdogPolicy {
 
     /// Whether the watchdog may arm at all.
     ///
-    /// Buffering reported for a paused session is not a stall — there is
-    /// nothing to recover, because nobody asked for playback. Arming anyway
-    /// leaves a 20s timer pointed at a session the user deliberately parked.
+    /// A session the user paused is not stalled: nobody asked for playback (#247).
+    /// `.paused` while the user still wants playback is the engine giving up on a
+    /// stall by itself, and that is exactly what needs recovering (#572).
     static func shouldArm(
         userIntendsToPlay: Bool,
         playbackState: UniversalPlaybackState
     ) -> Bool {
         guard userIntendsToPlay else { return false }
-        // `.buffering` is the state that arms the watchdog in the first place;
-        // `.playing` covers the buffering-flag-set-before-state-flip ordering.
         switch playbackState {
-        case .playing, .buffering, .loading, .ready:
+        case .playing, .buffering, .loading, .ready, .paused:
             return true
-        case .idle, .paused, .ended, .failed:
+        case .idle, .ended, .failed:
             return false
         }
     }

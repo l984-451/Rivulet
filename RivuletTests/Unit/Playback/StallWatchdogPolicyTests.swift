@@ -43,6 +43,14 @@ final class StallWatchdogPolicyTests: XCTestCase {
         )
     }
 
+    /// #572: the engine paused itself after a failed segment while the user
+    /// still wants playback. That is a stall, not a parked session.
+    func testArmsWhenTheEnginePausedWithoutTheUser() {
+        XCTAssertTrue(
+            StallWatchdogPolicy.shouldArm(userIntendsToPlay: true, playbackState: .paused)
+        )
+    }
+
     /// Intent is the authority, not engine state: tvOS auto-pauses the inner
     /// AVPlayer on resign-active, so a watching user's state can read .paused
     /// while intent is still true — and conversely a stale .buffering state

@@ -69,21 +69,24 @@ final class NowPlayingService: ObservableObject {
         )
     }
 
+    /// Our last write to the center. Reading the getter back is a synchronous
+    /// media-services hop that blocked the main thread for seconds (RIVULET-7M).
+    private var lastWrittenNowPlayingInfo: [String: Any]?
+
     private func setNowPlayingInfoOnAllCenters(_ nowPlayingInfo: [String: Any]?) {
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo?.merging(languageOptionInfo) { _, new in new }
+        let info = nowPlayingInfo?.merging(languageOptionInfo) { _, new in new }
+        lastWrittenNowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private func withNowPlayingInfoOnAllCenters(_ update: (inout [String: Any]) -> Void) {
-        var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        var nowPlayingInfo = lastWrittenNowPlayingInfo ?? [:]
         update(&nowPlayingInfo)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
+        setNowPlayingInfoOnAllCenters(nowPlayingInfo)
     }
 
     private func firstAvailableNowPlayingInfo() -> [String: Any]? {
-        guard let info = MPNowPlayingInfoCenter.default().nowPlayingInfo, !info.isEmpty else {
-            return nil
-        }
-        return info
+        lastWrittenNowPlayingInfo
     }
 
     // MARK: - Audio Session Interruption Handling

@@ -32,6 +32,10 @@ final class PlaybackDiagnostics {
     /// What the HLS preflight actually observed, attempt by attempt.
     private var preflightObservations: [String] = []
 
+    /// The engine's own recent lines when the primary route failed (RIVULET-70):
+    /// the failure's cause is a line the error itself does not carry.
+    private var engineLogTail: [String] = []
+
     /// The server is reachable only through Plex's relay, which 500s raw part fetches,
     /// so these sessions go to a capped HLS transcode (#211).
     private var isRelay = false
@@ -187,8 +191,10 @@ final class PlaybackDiagnostics {
                               kind: DirectPlayFailureKind,
                               route: String,
                               engineKind: String? = nil,
-                              engineUnderlying: (domain: String?, code: Int?)? = nil) {
+                              engineUnderlying: (domain: String?, code: Int?)? = nil,
+                              engineLogTail: [String] = []) {
         let nsError = error as NSError
+        self.engineLogTail = engineLogTail
         rootCause = [
             "route": route,
             "kind": kind.rawValue,
@@ -202,8 +208,8 @@ final class PlaybackDiagnostics {
         noteError("\(route)/\(kind.rawValue): \(error.localizedDescription)")
         step("primary_failed", detail: "\(route)/\(kind.rawValue): \(error.localizedDescription)")
 
-        // The origin answered 404 or 503: the server's file or load, not ours. A log, not an error.
-        if engineKind == "sourceRefused" || engineKind == "sourceRateLimited" {
+        // The user's server or network said no: a log, not an error.
+        if Self.isServerCondition(error: error, engineKind: engineKind) {
             SentryBridge.log(.warn, "Primary route refused by origin", attributes: [
                 "component": "playback",
                 "playback_event": "primary_route_failed",
@@ -289,6 +295,16 @@ final class PlaybackDiagnostics {
             ])
             return
         }
+        if Self.isServerCondition(error: error, engineKind: (error as? PlayerError)?.engineKind) {
+            step(event, detail: "server condition")
+            SentryBridge.log(.warn, "Playback failed on a server condition", attributes: [
+                "component": "playback",
+                "playback_event": event,
+                "engine_failure_kind": (error as? PlayerError)?.engineKind ?? "none",
+                "is_relay": isRelay,
+            ])
+            return
+        }
         SentryBridge.capture(error: error) { scope in
             scope.setTag(value: "playback", key: "component")
             scope.setTag(value: event, key: "playback_event")
@@ -308,6 +324,26 @@ final class PlaybackDiagnostics {
         return ServerRefusal(error: error) != nil
     }
 
+    /// The user's server or network refused or dropped us: not an app bug.
+    nonisolated static func isServerCondition(error: Error, engineKind: String?) -> Bool {
+        switch engineKind {
+        case EngineFailureKind.sourceRefused, EngineFailureKind.sourceRateLimited,
+             EngineFailureKind.sourceCertificateRejected:
+            return true
+        default: break
+        }
+        if let provider = error as? MediaProviderError {
+            switch provider {
+            case .notFound, .unreachable: return true
+            default: return false
+            }
+        }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain
+            && [NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                NSURLErrorNotConnectedToInternet].contains(ns.code)
+    }
+
     /// Attach the accumulated chain to a scope.
     private func apply(to scope: Scope) {
         // A tag so relay failures are filterable (`is_relay:true`).
@@ -322,6 +358,9 @@ final class PlaybackDiagnostics {
         }
         if !preflightObservations.isEmpty {
             context["hls_preflight"] = preflightObservations
+        }
+        if !engineLogTail.isEmpty {
+            context["engine_log_tail"] = engineLogTail
         }
         scope.setContext(value: context, key: Self.contextKey)
     }

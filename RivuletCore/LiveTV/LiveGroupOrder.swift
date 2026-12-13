@@ -19,14 +19,33 @@ nonisolated enum LiveGroupOrder {
     /// Distinct group titles: sources in `sourceOrder`, then each source's own order.
     /// A name in several sources sits at its earliest place; no rank falls back to list position.
     static func titles(in channels: [UnifiedChannel], sourceOrder: [String] = []) -> [String] {
-        var best: [String: [Int]] = [:]
+        var best: [String: (source: Int, rank: Int, position: Int)] = [:]
+        var sourceIndex: [String: Int] = [:]
+        var trimCache: [String: String?] = [:]
         for (position, channel) in channels.enumerated() {
-            guard let title = trimmed(channel.groupTitle) else { continue }
-            let key = [sourceOrder.firstIndex(of: channel.sourceId) ?? Int.max, channel.groupRank ?? Int.max, position]
-            if let old = best[title], old.lexicographicallyPrecedes(key) { continue }
+            guard let raw = channel.groupTitle else { continue }
+            let title: String
+            if let cached = trimCache[raw] {
+                guard let value = cached else { continue }
+                title = value
+            } else {
+                let value = trimmed(raw)
+                trimCache[raw] = .some(value)
+                guard let value else { continue }
+                title = value
+            }
+            let source: Int
+            if let known = sourceIndex[channel.sourceId] {
+                source = known
+            } else {
+                source = sourceOrder.firstIndex(of: channel.sourceId) ?? Int.max
+                sourceIndex[channel.sourceId] = source
+            }
+            let key = (source: source, rank: channel.groupRank ?? Int.max, position: position)
+            if let old = best[title], old <= key { continue }
             best[title] = key
         }
-        return best.sorted { $0.value.lexicographicallyPrecedes($1.value) }.map(\.key)
+        return best.sorted { $0.value < $1.value }.map(\.key)
     }
 
     static func trimmed(_ title: String?) -> String? {

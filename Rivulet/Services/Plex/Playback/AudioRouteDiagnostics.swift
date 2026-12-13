@@ -64,20 +64,24 @@ final class AudioRouteDiagnostics {
         }
         recentLogByKey[key] = now
 
-        let session = AVAudioSession.sharedInstance()
-        let outputs = routeSummary(for: session.currentRoute.outputs)
-        let inputs = routeSummary(for: session.currentRoute.inputs)
-        let isAirPlay = session.currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+        // AVAudioSession reads can block, so they stay off main.
+        DispatchQueue.global(qos: .utility).async {
+            let session = AVAudioSession.sharedInstance()
+            let route = session.currentRoute
+            let outputs = Self.routeSummary(for: route.outputs)
+            let inputs = Self.routeSummary(for: route.inputs)
+            let isAirPlay = route.outputs.contains(where: { $0.portType == .airPlay })
 
-        playerDebugLog(
-            "🎵 [AudioRoute] owner=\(owner) reason=\(reason) " +
-            "outputs=[\(outputs)] inputs=[\(inputs)] " +
-            "sampleRate=\(String(format: "%.0f", session.sampleRate))Hz " +
-            "preferredSampleRate=\(String(format: "%.0f", session.preferredSampleRate))Hz " +
-            "ioBuffer=\(String(format: "%.4f", session.ioBufferDuration))s " +
-            "category=\(session.category.rawValue) mode=\(session.mode.rawValue) " +
-            "airPlay=\(isAirPlay)"
-        )
+            playerDebugLog(
+                "🎵 [AudioRoute] owner=\(owner) reason=\(reason) " +
+                "outputs=[\(outputs)] inputs=[\(inputs)] " +
+                "sampleRate=\(String(format: "%.0f", session.sampleRate))Hz " +
+                "preferredSampleRate=\(String(format: "%.0f", session.preferredSampleRate))Hz " +
+                "ioBuffer=\(String(format: "%.4f", session.ioBufferDuration))s " +
+                "category=\(session.category.rawValue) mode=\(session.mode.rawValue) " +
+                "airPlay=\(isAirPlay)"
+            )
+        }
     }
 
     private func handleRouteChange(_ notification: Notification) {
@@ -88,7 +92,7 @@ final class AudioRouteDiagnostics {
             ?? "unknown"
 
         if let previousRoute = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription {
-            playerDebugLog("🎵 [AudioRoute] previousOutputs=[\(routeSummary(for: previousRoute.outputs))]")
+            playerDebugLog("🎵 [AudioRoute] previousOutputs=[\(Self.routeSummary(for: previousRoute.outputs))]")
         }
 
         logCurrentRoute(owner: "AudioRouteDiagnostics", reason: "route_change:\(reason)")
@@ -116,7 +120,7 @@ final class AudioRouteDiagnostics {
         }
     }
 
-    private func routeSummary(for ports: [AVAudioSessionPortDescription]) -> String {
+    nonisolated private static func routeSummary(for ports: [AVAudioSessionPortDescription]) -> String {
         if ports.isEmpty { return "none" }
         return ports.map { port in
             let channels = port.channels?.count ?? 0

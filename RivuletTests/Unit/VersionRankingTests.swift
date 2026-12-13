@@ -8,13 +8,14 @@ import XCTest
 final class VersionRankingTests: XCTestCase {
 
     private func source(_ id: String, res: String? = nil, height: Int? = nil,
-                        range: VideoTrack.VideoRange = .sdr, bitrate: Int? = nil) -> MediaSource {
+                        range: VideoTrack.VideoRange = .sdr, bitrate: Int? = nil,
+                        name: String? = nil, is3D: Bool = false) -> MediaSource {
         let video = height.map {
             VideoTrack(id: "v\(id)", codec: "hevc", profile: nil, level: nil, width: nil, height: $0,
                        frameRate: nil, bitrate: nil, videoRange: range, isDefault: true, scanType: nil)
         }
         return MediaSource(id: id, container: "mkv", duration: 100, bitrate: bitrate, fileSize: nil,
-                           fileName: nil, videoResolution: res, videoTracks: video.map { [$0] } ?? [],
+                           fileName: name, versionName: name, videoResolution: res, is3D: is3D, videoTracks: video.map { [$0] } ?? [],
                            audioTracks: [], subtitleTracks: [], streamKind: .directPlay, streamURL: nil)
     }
 
@@ -29,6 +30,24 @@ final class VersionRankingTests: XCTestCase {
      {"id":260721,"videoResolution":"1080","height":1080,"bitrate":6564,
       "Part":[{"id":1,"key":"/library/parts/1/a.mkv","Stream":[{"id":11,"streamType":1,"codec":"hevc","height":1080}]}]}]
     """
+
+    func test_ordered_2DBeats3D_evenAtHigherBitrateOrResolution() {
+        let flat = source("2d", res: "1080", height: 1080, bitrate: 34_500_000, name: "Avatar (2009)")
+        let named3D = source("3d", res: "1080", height: 1080, bitrate: 37_500_000, name: "Avatar 3D (2009)")
+        let flagged3D = source("uhd", res: "4k", height: 2160, bitrate: 60_000_000, is3D: true)
+        XCTAssertEqual(VersionRanking.ordered([named3D, flagged3D, flat]).map(\.id), ["2d", "uhd", "3d"])
+        XCTAssertEqual(VersionRanking.choose(.best, from: [named3D, flat])?.id, "2d")
+        XCTAssertEqual(VersionRanking.choose(.source("3d"), from: [named3D, flat])?.id, "3d")
+    }
+
+    func test_is3D_name() {
+        for name in ["Avatar 3D (2009)", "Movie.3D.HSBS.mkv", "Movie (SBS)", "Movie - MVC", "movie.htab.mkv"] {
+            XCTAssertTrue(VersionRanking.is3D(name: name), name)
+        }
+        for name in ["Avatar (2009)", "Heat (Bluray)", "3Days", "Tabu", nil] {
+            XCTAssertFalse(VersionRanking.is3D(name: name), name ?? "nil")
+        }
+    }
 
     func test_tier_labelBeatsHeight_andCroppedWidescreenIs1080() {
         XCTAssertEqual(VersionRanking.tier(label: "4k", height: 1600), 2160)

@@ -71,6 +71,7 @@ final class MusicEngineTrack {
                 var options = LoadOptions(httpHeaders: headers, audioOnly: true)
                 options.preferredDecodePath = .software
                 options.normalizationGainDB = gainDB
+                options.sourceOpenPolicy = SourceOpenBudget.policy
                 _ = try await engine.load(url: url, options: options)
                 guard !Task.isCancelled else { return }
                 engine.play()

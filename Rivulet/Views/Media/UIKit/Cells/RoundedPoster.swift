@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
-// Artwork preserves source transparency; corners are applied at the view level.
+// Poster artwork with the Apple TV app's 20 pt corner drawn into the image (#581, #818).
+// TVPosterView ignores a corner set on its image view and clips to the system corner,
+// which is 20 pt on tvOS 27 but about 6 pt on tvOS 26; the Apple TV app is 20 pt on both.
+// Outside the corner the artwork keeps its own transparency.
 
 import UIKit
 
@@ -17,12 +20,10 @@ nonisolated enum RoundedPoster {
 
     private static let queue = DispatchQueue(label: "rivulet.rounded-poster", qos: .userInitiated)
 
-    @MainActor
-    static func configureImageView(_ imageView: UIImageView) {
-        configureViewCorners(imageView)
-        imageView.masksFocusEffectToContents = false
-    }
-
+    /// For overlays drawn over the poster. Not for the poster's image view: TVPosterView
+    /// ignores a corner set there, and turning off its focus mask (1.3.1) squared the
+    /// corners of a focused poster. The image view keeps its defaults and the corner
+    /// drawn into the artwork, as in 7e3fff3 (#581, #818).
     @MainActor
     static func configureViewCorners(_ view: UIView) {
         view.cornerConfiguration = .uniformCorners(radius: .fixed(cornerRadius))
@@ -49,14 +50,17 @@ nonisolated enum RoundedPoster {
         return store(rendered, key)
     }
 
-    /// Image size and scale for one tile.
+    /// Image size, corner and scale for one tile.
     struct Shape: Sendable {
         let size: CGSize
+        let radius: CGFloat
         let scale: CGFloat
 
-        /// Fills the host size that TVPosterView scales the image to on focus.
+        /// Fills the host size (the focused size TVPosterView scales the image to), so the
+        /// corner reads `cornerRadius` at rest and grows with the poster on focus.
         @MainActor init(tile: MediaRowMetrics.Tile, scale: CGFloat) {
             size = tile.hostSize
+            radius = RoundedPoster.cornerRadius * tile.hostSize.width / tile.art.width
             self.scale = scale
         }
 
@@ -66,10 +70,11 @@ nonisolated enum RoundedPoster {
     }
 
     static func render(_ source: CGImage, shape: Shape) -> UIImage {
-        let size = shape.size
+        let size = shape.size, radius = shape.radius
         let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: shape.scale)
         format.opaque = false
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: radius).addClip()
             let srcW = CGFloat(source.width), srcH = CGFloat(source.height)
             let fill = max(size.width / srcW, size.height / srcH)
             let drawSize = CGSize(width: srcW * fill, height: srcH * fill)

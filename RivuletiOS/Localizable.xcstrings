@@ -892,6 +892,28 @@
     "Couldn't Load Discover" : {
 
     },
+    "Couldn't Send Diagnostics" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnose konnte nicht gesendet werden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Δεν ήταν δυνατή η αποστολή διαγνωστικών"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’envoyer les diagnostics"
+          }
+        }
+      }
+    },
     "DECODE / STREAM" : {
       "localizations" : {
         "de" : {
@@ -954,6 +976,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Démuxeur récupéré"
+          }
+        }
+      }
+    },
+    "Diagnostics Sent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnose gesendet"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Τα διαγνωστικά στάλθηκαν"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnostics envoyés"
           }
         }
       }
@@ -1734,6 +1778,28 @@
         }
       }
     },
+    "Send Diagnostics" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnose senden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αποστολή διαγνωστικών"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer les diagnostics"
+          }
+        }
+      }
+    },
     "Server Can't Play This" : {
       "localizations" : {
         "de" : {
@@ -2027,6 +2093,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Merci"
+          }
+        }
+      }
+    },
+    "The report is saved and will be sent with your next attempt." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Bericht ist gespeichert und wird beim nächsten Versuch gesendet."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le rapport est enregistré et sera envoyé à votre prochaine tentative."
           }
         }
       }
@@ -2671,6 +2753,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bilan de l’année"
+          }
+        }
+      }
+    },
+    "Your code is %@. Include it in your GitHub issue or message so the report can be found." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Code lautet %@. Gib ihn in deinem GitHub-Issue oder deiner Nachricht an, damit der Bericht gefunden werden kann."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ο κωδικός σου είναι %@. Συμπερίλαβέ τον στο ζήτημα GitHub ή στο μήνυμά σου, ώστε να εντοπιστεί η αναφορά."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre code est %@. Joignez-le à votre ticket GitHub ou message pour retrouver le rapport."
           }
         }
       }

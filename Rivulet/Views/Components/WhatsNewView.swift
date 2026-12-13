@@ -155,6 +155,19 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.1 (140)", [
+            "## Fixes",
+            "Playback waits longer for a hard drive that is still spinning up",
+            "Subtitles set to Off or Forced Only stay set when Closed Captions + SDH is on",
+            "Posters have their rounded corners back",
+            "Jellyfin and Emby users appear in the profile picker again",
+            "A title with a 3D version plays its 2D version first",
+            "Changing Live TV channels no longer jumps ahead or shows a rewind notice",
+            "The multiview spotlight tile sits in the middle of the screen",
+            "Episode rows no longer list the same episode twice",
+            "Live TV guides and playlists that some providers format oddly load again",
+            "Fixed pauses in the Live TV guide, Home, the sidebar and the player",
+        ]),
         ("1.4.1 (139)", [
             "## Fixes",
             "Plex Live TV and HDHomeRun channels no longer hang when subtitles are on",

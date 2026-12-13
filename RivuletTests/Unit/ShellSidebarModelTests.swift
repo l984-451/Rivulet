@@ -307,6 +307,17 @@ final class ShellSidebarModelTests: XCTestCase {
         XCTAssertFalse(stops(.home, .discover, moved: true, up: false), "Down never stops")
     }
 
+    func test_upwardRun_stopsOnTheRowTheSidebarOpenedOn() {
+        func stops(_ from: SidebarTab, _ to: SidebarTab, opened: Bool, up: Bool = true) -> Bool {
+            ShellSidebarModel.stopsUpwardRun(from: from, to: to, headingUp: up,
+                                             gestureAlreadyMoved: true, gestureOpenedSidebar: opened)
+        }
+        XCTAssertTrue(stops(.favorites, .home, opened: true), "the opening swipe stays on Favorites")
+        XCTAssertTrue(stops(.discover, .home, opened: true))
+        XCTAssertFalse(stops(.favorites, .home, opened: false), "a later run still moves")
+        XCTAssertFalse(stops(.favorites, .settings, opened: true, up: false), "Down never stops")
+    }
+
     func test_gestureCounter_heldArrowIsOneGesture() {
         let press = NSObject(), next = NSObject()
         var counter = RemoteGestureCounter()

@@ -165,11 +165,12 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             let error = PlexAPIError.httpError(statusCode: httpResponse.statusCode, data: data)
 
             // 404 is an item the server deleted or rematched, 421 a connection
-            // address now answered by another server (RIVULET-2): server state,
-            // so a log, as is a guid lookup every caller tolerates failing. Other 4xx can mean we
-            // sent a bad request, so capture.
+            // address now answered by another server (RIVULET-2), 429 a server
+            // or its proxy rate-limiting (RIVULET-7N): server state, so a log,
+            // as is a guid lookup every caller tolerates failing. Other 4xx can
+            // mean we sent a bad request, so capture.
             let status = httpResponse.statusCode
-            if status == 404 || status == 421 || Self.isGuidLookup(url) {
+            if status == 404 || status == 421 || status == 429 || Self.isGuidLookup(url) {
                 SentryBridge.log(.warn, "Plex request returned \(status)", attributes: [
                     "component": "plex_network",
                     "error_type": "http",
@@ -2258,6 +2259,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         try await openEndedSession.bytes(for: request)
     }
 
+    /// A whole response on the long-timeout session, with a task delegate (the speed probe's metrics).
+    func openEndedData(for request: URLRequest, delegate: URLSessionTaskDelegate) async throws -> (Data, URLResponse) {
+        try await openEndedSession.data(for: request, delegate: delegate)
+    }
+
     /// Stop a Plex transcode session. Call this when stopping playback to free server resources
     /// and prevent timeouts when immediately starting a new session.
     func stopTranscodeSession(serverURL: String, authToken: String, sessionId: String) async {
@@ -2861,6 +2867,23 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             return nil
         }
 
+        func grabError(in node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if dict["status"] as? String == "error",
+                   let message = dict["error"] as? String, !message.isEmpty {
+                    return message
+                }
+                for value in dict.values {
+                    if let message = grabError(in: value) { return message }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let message = grabError(in: value) { return message }
+                }
+            }
+            return nil
+        }
+
         // The tune creates a live-session metadata item with a NUMERIC
         // ratingKey ("Added new metadata item (Live Session ...)"). The
         // /:/timeline keepalive needs it to resolve the playing item — EPG
@@ -2911,6 +2934,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         } else if let uuid = firstMediaUUID(in: mediaContainer) {
             sessionPath = "/livetv/sessions/\(uuid)"
         } else {
+            // A refused grab arrives as 200 with a MediaGrabOperation in `error`
+            // ("The recording conflicts with other recordings"): the tuner's fault.
+            if let message = grabError(in: mediaContainer) {
+                throw PlexLiveTuneError(serverMessage: String(message.prefix(200)))
+            }
             let breadcrumb = Breadcrumb(level: .warning, category: "plex_livetv")
             breadcrumb.message = "Tune succeeded but no session key or Media uuid found"
             breadcrumb.data = [

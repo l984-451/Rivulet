@@ -2,7 +2,9 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 import Combine
+import Sentry
 import SwiftUI
+import UIKit
 
 /// A Plex item on the iOS player: timeline reports, skip markers and Up Next.
 /// Owned by `IOSPlaybackController`, so it keeps reporting while in PiP.
@@ -57,6 +59,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
         return timeline
     }()
     private var stallTracker = StallTracker()
+    private var stuckWatch = StuckPlaybackWatch()
     /// The player-menu pick; nil follows the Home or Away setting, item by item.
     private var sessionQuality: StreamingQuality?
     /// Server stream ids a fresh load still has to select on the engine.
@@ -282,6 +285,40 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
             request = next
             await load(keepingTransport: true)
         }
+    }
+
+    /// A clock the user wants moving that stops: kicked at 20 s, then the transcode, the file,
+    /// or a reload 20 s later (#572). The engine's own retries can leave it paused for good.
+    private func watchForStuckPlayback(at now: Date) {
+        let watching = !ended && serverStopReason == nil && !isFallingBack && playbackStart.streamHasPlayed
+            && player.intendsToPlay && !player.isStarting
+            && (player.state == .playing || player.state == .paused)
+            && UIApplication.shared.applicationState == .active
+        switch stuckWatch.tick(now: now, position: player.currentTime, watching: watching) {
+        case .kick:
+            let time = player.currentTime
+            logStuckPlayback("kick", at: time)
+            Task {
+                await player.seek(to: min(time + 0.1, max(player.duration, time)))
+                player.play()
+            }
+        case .giveUp:
+            logStuckPlayback("give_up", at: player.currentTime)
+            if fallBackToTranscode() == nil, !fallBackToOriginal(at: resumeAfterFailure) { retry() }
+        case .moving, .waiting:
+            break
+        }
+    }
+
+    /// The stall a user quits out of never logs a rebuffer; this does (#572).
+    private func logStuckPlayback(_ step: String, at position: TimeInterval) {
+        print("[Playback] Stuck at \(Int(position))s: \(step)")
+        SentryBridge.log(.warn, "Playback stuck", attributes: [
+            "step": step,
+            "position_seconds": Int(position),
+            "engine_paused": player.state == .paused,
+            "route": request.plan == .original ? "aether" : "transcode",
+        ])
     }
 
     /// Auto only: two stalls in a minute, or one that lasts, drops a step.
@@ -633,6 +670,11 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.stallChanged($0) }
+            .store(in: &cancellables)
+
+        Timer.publish(every: 1, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] in self?.watchForStuckPlayback(at: $0) }
             .store(in: &cancellables)
 
         // A seek buffers by design; the grace runs from its start and from its landing.

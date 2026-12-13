@@ -33,6 +33,7 @@ final class PhotoViewerViewController: UIViewController {
     private let fills: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 40
+        cache.totalCostLimit = 128 << 20
         return cache
     }()
     private var blurring: Set<MediaItemRef> = []
@@ -239,7 +240,7 @@ final class PhotoViewerViewController: UIViewController {
             let fill = await PhotoFillBlur.render(source, filling: screen)
             guard let self else { return }
             blurring.remove(item.ref)
-            if let fill { fills.setObject(fill, forKey: key) }
+            if let fill { fills.setObject(fill, forKey: key, cost: ImageCacheManager.byteCost(fill)) }
             guard listing.media.indices.contains(index), listing.media[index].ref == item.ref else { return }
             setFill(fill, dissolve: Self.stepDissolve)
         }

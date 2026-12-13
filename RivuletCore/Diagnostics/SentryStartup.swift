@@ -99,6 +99,11 @@ public enum SentryStartup {
                     context["hang_process"] = ["footprint_mb": DiagnosticsHistory.footprintMB()]
                     event.context = context
                 }
+                // Over 30 s is a suspended process, not blocked work. Dropped before admit so it costs no budget.
+                if event.exceptions?.first?.type?.hasPrefix("App Hang") == true,
+                   let upper = Self.appHangUpperBound(event.exceptions?.first?.value ?? ""), upper > 30 {
+                    return nil
+                }
                 // Two non-fatal hangs per launch; "Fatal App Hang" (watchdog kills) always goes.
                 if event.exceptions?.first?.type?.hasPrefix("App Hang") == true,
                    !SentryBridge.admit("app-hang", limit: 2) {
@@ -136,5 +141,15 @@ public enum SentryStartup {
             try? await Task.sleep(for: .seconds(60))
             SettingsUsageTelemetry.sendIfDue()
         }
+    }
+
+    /// Upper bound in seconds from "hanging between X and Y seconds" or "at least N ms".
+    nonisolated static func appHangUpperBound(_ text: String) -> Double? {
+        let number = #"(\d+(?:\.\d+)?)"#
+        if let m = text.firstMatch(of: try! Regex(#"between \#(number) and \#(number) seconds"#)),
+           let s = m.output[2].substring, let v = Double(s) { return v }
+        if let m = text.firstMatch(of: try! Regex(#"at least \#(number) ?ms"#)),
+           let s = m.output[1].substring, let v = Double(s) { return v / 1000 }
+        return nil
     }
 }

@@ -466,12 +466,10 @@ actor IPTVProvider: LiveTVProvider {
             }
         }
 
-        let nsError = error as NSError
         // The server answered with an empty or non-XML body.
-        if nsError.domain == XMLParser.errorDomain,
-           nsError.code == XMLParser.ErrorCode.emptyDocumentError.rawValue {
-            return false
-        }
+        if case XMLTVParseError.notXML = error { return false }
+
+        let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorCancelled,

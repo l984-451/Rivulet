@@ -1308,7 +1308,7 @@ class LiveTVDataStore: ObservableObject {
             switch xmltv {
             case .httpError(let code):
                 return String(localized: "EPG server returned HTTP \(code)")
-            case .parseFailed:
+            case .parseFailed, .notXML:
                 return String(localized: "EPG data could not be parsed")
             case .tooLarge:
                 return String(localized: "EPG data is too large")

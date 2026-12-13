@@ -115,11 +115,11 @@ enum DiagnosticsReport {
             "hdr_eligible": AVPlayer.eligibleForHDRPlayback,
             "hdr_modes": AVPlayer.availableHDRModes.rawValue,
             "match_content": window?.avDisplayManager.isDisplayCriteriaMatchingEnabled ?? false,
-            "audio_outputs": audio.currentRoute.outputs.map(\.portType.rawValue),
+            "audio_outputs": AudioRouteCache.current.outputs.map(\.rawValue),
             "audio_max_channels": audio.maximumOutputNumberOfChannels,
             "audio_channels": audio.outputNumberOfChannels,
             "audio_sample_rate": audio.sampleRate,
-            "audio_latency_ms": Int(audio.outputLatency * 1000),
+            "audio_latency_ms": Int(AudioRouteCache.current.outputLatency * 1000),
         ]
     }
 

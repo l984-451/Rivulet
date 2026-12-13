@@ -1807,13 +1807,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// Check if the current audio output is AirPlay.
     private static func isAirPlayOutput() -> Bool {
-        guard PlaybackAudioSessionConfigurator.isAirPlayRouteActive() else {
-            return false
-        }
-
-        let session = AVAudioSession.sharedInstance()
-        _ = session.currentRoute.outputs.first(where: { $0.portType == .airPlay })
-        return true
+        AudioRouteCache.current.isAirPlay
     }
 
     private func bindPlayerState() {

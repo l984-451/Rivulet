@@ -111,6 +111,7 @@ enum PlaybackAudioSessionConfigurator {
 
         do {
             try session.setActive(true)
+            AudioRouteCache.refresh()
             lastActivationTimestamp = now
             lastActivationModeRawValue = mode.rawValue
             do {
@@ -125,8 +126,7 @@ enum PlaybackAudioSessionConfigurator {
                     playerDebugLog("🎵 \(owner): Could not enable multichannel content support: \(error.localizedDescription)")
                 }
             }
-            let routeType = session.currentRoute.outputs.first?.portType.rawValue ?? "unknown"
-            playerDebugLog("🎵 \(owner): Audio session active (route: \(routeType), policy: \(usingLongFormPolicy ? preferredPolicyName : "default"))")
+            playerDebugLog("🎵 \(owner): Audio session active (policy: \(usingLongFormPolicy ? preferredPolicyName : "default"))")
             Task { @MainActor in
                 AudioRouteDiagnostics.shared.start(owner: owner)
                 AudioRouteDiagnostics.shared.logCurrentRoute(owner: owner, reason: "activate_playback_session")
@@ -137,8 +137,7 @@ enum PlaybackAudioSessionConfigurator {
     }
 
     static func isAirPlayRouteActive() -> Bool {
-        let session = AVAudioSession.sharedInstance()
-        return session.currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+        AudioRouteCache.current.isAirPlay
     }
 
     static func recommendedAudioPolicy(for snapshot: RouteAudioSnapshot) -> RouteAudioPolicy {

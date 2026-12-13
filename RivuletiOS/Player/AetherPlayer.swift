@@ -726,6 +726,7 @@ final class AetherPlayer: ObservableObject {
         // Audio session activation is an XPC round trip; keep it off main.
         Task.detached(priority: .userInitiated) {
             try? AVAudioSession.sharedInstance().setActive(true)
+            AudioRouteCache.refresh()
         }
     }
 
@@ -1280,11 +1281,11 @@ final class AetherPlayer: ObservableObject {
     }
 
     private static func isWirelessAudioRoute() -> Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        AudioRouteCache.current.isAirPlay
     }
 
     private static func wirelessAudioPrimeSeconds() -> Double {
-        let reported = AVAudioSession.sharedInstance().outputLatency
+        let reported = AudioRouteCache.current.outputLatency
         guard reported > 0.2 else { return 2.0 }
         return min(max(reported, 1.0), 3.0)
     }

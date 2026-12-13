@@ -1040,7 +1040,7 @@ final class AetherPlayer: PlayerProtocol {
 
     /// Whether audio is leaving this device for an AirPlay receiver.
     private static func isWirelessAudioRoute() -> Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        AudioRouteCache.current.isAirPlay
     }
 
     /// How long a software-route live join holds for a wireless receiver: the
@@ -1048,7 +1048,7 @@ final class AetherPlayer: PlayerProtocol {
     /// useful still gets the typical two seconds and a bad reading cannot
     /// stall the join.
     private static func wirelessAudioPrimeSeconds() -> Double {
-        let reported = AVAudioSession.sharedInstance().outputLatency
+        let reported = AudioRouteCache.current.outputLatency
         guard reported > 0.2 else { return 2.0 }
         return min(max(reported, 1.0), 3.0)
     }

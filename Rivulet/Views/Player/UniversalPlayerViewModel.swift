@@ -732,8 +732,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
     }
     private var aetherStallWatchdogTask: Task<Void, Never>?
-    private let aetherStallRecoveryDelay: TimeInterval = 20
-    private let aetherStallFailureDelay: TimeInterval = 20
 
     // MARK: - Playback Context
 
@@ -2047,10 +2045,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
             if state == .paused {
                 startPausedPosterTimer()
-                // Every pause path funnels through here, so this is the one
-                // place that reliably disarms the stall watchdog when the user
-                // stops asking for playback (issue #247).
-                cancelAetherStallWatchdog()
+                // Every pause path funnels through here: a pause the user asked for disarms the
+                // stall watchdog (#247); one the engine made on its own is a stall (#572).
+                if let ap = aetherPlayer, ap.intendsToPlay {
+                    startAetherStallWatchdog(for: ap)
+                } else {
+                    cancelAetherStallWatchdog()
+                }
             } else {
                 cancelPausedPosterTimer()
             }
@@ -2094,6 +2095,16 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             "route": activeRoute?.description.lowercased() ?? "unknown"
         ]
         SentryBridge.addBreadcrumb(crumb)
+    }
+
+    /// The stall a user quits out of never logs "Rebuffered"; this does (#572).
+    private func logStuckPlayback(_ step: String, at position: TimeInterval) {
+        SentryBridge.log(.warn, "Playback stuck", attributes: [
+            "step": step,
+            "position_seconds": Int(position),
+            "engine_paused": playbackState == .paused,
+            "route": activeRoute?.description.lowercased() ?? "unknown",
+        ])
     }
 
     // MARK: - Computed Properties
@@ -4611,11 +4622,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if buffering {
             updatePlaybackState(.buffering)
             startAetherStallWatchdog(for: player)
-        } else {
-            cancelAetherStallWatchdog()
-            if playbackState == .buffering {
-                updatePlaybackState(player.playbackState)
-            }
+        } else if playbackState == .buffering {
+            // Not a disarm: the watch ends itself once the clock moves, and the engine's
+            // retries flap between waiting and paused without the clock moving (#572).
+            updatePlaybackState(player.playbackState)
         }
     }
 
@@ -4624,8 +4634,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         aetherStallWatchdogTask = nil
     }
 
+    /// Ticks `StuckPlaybackWatch` while a stall may be under way: a kick at 20 s, then the
+    /// transcode or an error 20 s later. Ends once the clock moves while playing.
     private func startAetherStallWatchdog(for player: AetherPlayer) {
-        cancelAetherStallWatchdog()
+        // Re-entry must not restart the clock, or a flapping stall never reaches 20 s.
+        guard aetherStallWatchdogTask == nil else { return }
 
         // A paused session isn't stalled, it's parked, so there is nothing to
         // recover and a recovery kick would be a restart the user never asked
@@ -4635,46 +4648,50 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             playbackState: playbackState
         ) else { return }
 
-        let baselineTime = currentTime
         aetherStallWatchdogTask = Task { @MainActor [weak self, weak player] in
-            guard let self, let player else { return }
+            var watch = StuckPlaybackWatch()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, let player, self.aetherPlayer === player else { return }
+                switch self.playbackState {
+                case .idle, .ended, .failed:
+                    self.aetherStallWatchdogTask = nil
+                    return
+                default:
+                    break
+                }
 
-            try? await Task.sleep(nanoseconds: UInt64(self.aetherStallRecoveryDelay * 1_000_000_000))
-            guard !Task.isCancelled,
-                  self.aetherPlayer === player,
-                  player.isBuffering else { return }
-
-            // Re-checked here, not just at arm time: the delay is 20s, and the
-            // user can pause or the screensaver can take the display in that
-            // window. `play()` below may rebuild the whole Aether session (it
-            // runs any pending foreground reload), so this is the guard that
-            // keeps a dimmed, paused Apple TV from bursting back into playback.
-            guard StallWatchdogPolicy.shouldKick(
-                userIntendsToPlay: player.intendsToPlay,
-                playbackState: self.playbackState,
-                applicationState: UIApplication.shared.applicationState
-            ) else { return }
-
-            let recoveryTime = self.currentTime
-            guard recoveryTime <= baselineTime + 0.5 else { return }
-
-            let kickTarget = min(max(0, recoveryTime + 0.1), max(player.duration, recoveryTime))
-            await player.seek(to: kickTarget)
-            player.play()
-
-            try? await Task.sleep(nanoseconds: UInt64(self.aetherStallFailureDelay * 1_000_000_000))
-            guard !Task.isCancelled,
-                  self.aetherPlayer === player,
-                  player.isBuffering,
-                  self.currentTime <= recoveryTime + 0.5 else { return }
-
-            if self.canFallBackToTranscodeAfterOriginalFailure {
-                self.recoverFromOriginalFailure(reason: "aether_stalled")
-                return
+                // Re-checked each tick: the user can pause or the screensaver can take the
+                // display, and the kick may rebuild the whole Aether session (#247).
+                let watching = StallWatchdogPolicy.shouldKick(
+                    userIntendsToPlay: player.intendsToPlay,
+                    playbackState: self.playbackState,
+                    applicationState: UIApplication.shared.applicationState
+                )
+                switch watch.tick(now: Date(), position: self.currentTime, watching: watching) {
+                case .moving where self.playbackState == .playing && !player.isBuffering:
+                    self.aetherStallWatchdogTask = nil
+                    return
+                case .kick:
+                    let time = self.currentTime
+                    self.logStuckPlayback("kick", at: time)
+                    await player.seek(to: min(max(0, time + 0.1), max(player.duration, time)))
+                    player.play()
+                case .giveUp:
+                    self.aetherStallWatchdogTask = nil
+                    self.logStuckPlayback("give_up", at: self.currentTime)
+                    if self.canFallBackToTranscodeAfterOriginalFailure {
+                        self.recoverFromOriginalFailure(reason: "aether_stalled")
+                        return
+                    }
+                    let error = PlayerError.networkError("Aether playback stalled while waiting for buffered media")
+                    self.errorMessage = error.userFacingDescription
+                    self.updatePlaybackState(.failed(error))
+                    return
+                case .moving, .waiting:
+                    break
+                }
             }
-            let error = PlayerError.networkError("Aether playback stalled while waiting for buffered media")
-            self.errorMessage = error.userFacingDescription
-            self.updatePlaybackState(.failed(error))
         }
     }
 

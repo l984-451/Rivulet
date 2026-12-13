@@ -189,6 +189,7 @@ final class RemoteInputHandler: ObservableObject {
                 // Position is tracked in every state, so the edge a click reads
                 // is never left over from before post-video appeared.
                 self.lastTouch = (xValue, yValue)
+                if xValue != 0 || yValue != 0 { Self.lastTouchAt = time }
                 let dir = InputConfig.clickpadHorizontalDirection(x: xValue, y: yValue)
 
                 // Track left/right direction for tap/hold detection
@@ -325,6 +326,25 @@ final class RemoteInputHandler: ObservableObject {
     static var isClickpadDown: Bool {
         GCController.controllers().contains { $0.microGamepad?.buttonA.isPressed == true }
     }
+
+    /// When a finger last rested on the clickpad (a lifted finger reads 0, 0).
+    static var lastTouchAt: CFTimeInterval = 0
+
+    /// A 1st-generation Siri Remote turns a bare tap on its touch surface's left or right edge into
+    /// an arrow press, while its clicks all arrive as `.select`. The Apple TV app skips only on a
+    /// click, so such a tap must not skip: an arrow press with the clickpad up, just after a touch.
+    /// Later remotes click their ring (clickpad down); IR, CEC and keyboards report no touch.
+    static func isTouchSurfaceTap(_ type: UIPress.PressType) -> Bool {
+        touchSurfaceTap(type, clickpadDown: isClickpadDown, touchedAt: lastTouchAt, now: CACurrentMediaTime())
+    }
+
+    nonisolated static func touchSurfaceTap(_ type: UIPress.PressType, clickpadDown: Bool,
+                                            touchedAt: CFTimeInterval, now: CFTimeInterval) -> Bool {
+        (type == .leftArrow || type == .rightArrow) && !clickpadDown && now - touchedAt < touchTapWindow
+    }
+
+    /// How long after the last touch an arrow press still counts as that touch's tap.
+    nonisolated static let touchTapWindow: CFTimeInterval = 0.5
 
     /// The current clickpad touch has been classified as a ring jog, which then
     /// owns it; the swipe-to-scrub pan stands down.

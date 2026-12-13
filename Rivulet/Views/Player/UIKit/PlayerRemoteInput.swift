@@ -377,6 +377,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
             }
             if Self.isArrow(press.type) {
                 if RemoteInputHandler.isClickpadDown { Self.clickpadRingSeen = true }
+                // A tap on a 1st-gen Siri Remote's edge: the bare-tap recognizer shows the controls.
+                if RemoteInputHandler.isTouchSurfaceTap(press.type) { return true }
                 if contentOwnsPress(press.type) {
                     beginContentArrow(press.type)
                 }

@@ -9,6 +9,7 @@ struct MacHomeSettingsView: View {
     @State private var confirmingReset = false
     @State private var editingRows = false
     @AppStorage(EasterEggs.key) private var easterEggs = true
+    @AppStorage(PosterProgress.key) private var posterProgress = PosterProgress.defaultValue
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -45,6 +46,12 @@ struct MacHomeSettingsView: View {
                         )) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
                     }
                 }
+            }
+
+            Section {
+                Toggle("Progress on Posters", isOn: $posterProgress)
+            } footer: {
+                Text("Shows how far you've watched at the bottom of posters you've started. Continue Watching always shows it.")
             }
 
             Section {

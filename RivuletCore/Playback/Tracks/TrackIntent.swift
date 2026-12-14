@@ -22,7 +22,7 @@ enum SubtitleIntent: Codable, Equatable {
     case track(language: String, forced: Bool, hearingImpaired: Bool, codec: String?)
     /// Full subtitles in `language` when the audio is in another language,
     /// forced ones when it isn't. The default when nothing is stored.
-    case foreignAudio(language: String, hearingImpaired: Bool)
+    case foreignAudio(language: String, hearingImpaired: Bool, codec: String? = nil)
 }
 
 /// What the user wants for audio, globally.
@@ -70,7 +70,7 @@ extension SubtitleIntent {
         guard TrackLanguage.isKnown(language) else { return current }
         if case .foreignAudio = current,
            track.isForced || TrackLanguage.isForeign(audioLanguage, to: language) {
-            return .foreignAudio(language: language, hearingImpaired: track.isHearingImpaired)
+            return .foreignAudio(language: language, hearingImpaired: track.isHearingImpaired, codec: track.codec)
         }
         var forced = false
         if track.isForced, case .track(_, true, _, _) = current { forced = true }
@@ -100,8 +100,16 @@ extension SubtitleIntent {
     var language: String? {
         switch self {
         case .off: return nil
-        case .track(let language, _, _, _), .foreignAudio(let language, _):
+        case .track(let language, _, _, _), .foreignAudio(let language, _, _):
             return TrackLanguage.isKnown(language) ? language : nil
+        }
+    }
+
+    /// The subtitle format of the last pick, preferred when a title offers several (#876).
+    var codec: String? {
+        switch self {
+        case .off: return nil
+        case .track(_, _, _, let codec), .foreignAudio(_, _, let codec): return codec
         }
     }
 }
@@ -242,6 +250,11 @@ enum TrackCodec {
         normalize(a) == normalize(b)
     }
 
+    /// Image subtitles (PGS, VobSub, DVB): pictures of words, not text.
+    static func isImageSubtitle(_ codec: String?) -> Bool {
+        ["pgs", "dvdsub", "dvbsub", "dvb_subtitle", "xsub"].contains(normalize(codec))
+    }
+
     /// Audio codec quality tier, high → low.
     /// TrueHD / DTS-HD MA (lossless) → EAC3 / DTS → AC3 → AAC → everything else.
     static func audioTier(_ codec: String?) -> Int {
@@ -316,7 +329,7 @@ enum TrackIntentResolver {
     /// Returns `nil` for off. A nil from no matching track must not rewrite the stored intent.
     ///
     /// Ladder for `.track(language:forced:hearingImpaired:codec:)`:
-    ///   1. language + forced + hearingImpaired + codec
+    ///   1. language + forced + hearingImpaired + codec, then the same kind (text or image)
     ///   2. language + forced + hearingImpaired
     ///   3. language + forced
     ///   4. regular intent only: a forced track in the language (#425, files that
@@ -324,21 +337,21 @@ enum TrackIntentResolver {
     ///   5. off
     ///
     /// `.foreignAudio` asks for full subtitles when `audioLanguage` is known
-    /// and differs, falling back to forced; otherwise forced only.
+    /// and differs, falling back to forced; otherwise forced only. Its codec ranks as above.
     static func resolveSubtitle(intent: SubtitleIntent, in tracks: [MediaTrack],
                                 audioLanguage: String? = nil) -> MediaTrack? {
         switch intent {
         case .off:
             return nil
 
-        case let .foreignAudio(language, hearingImpaired):
+        case let .foreignAudio(language, hearingImpaired, codec):
             if TrackLanguage.isForeign(audioLanguage, to: language),
                let full = resolveSubtitle(intent: .track(language: language, forced: false,
-                                                         hearingImpaired: hearingImpaired, codec: nil), in: tracks) {
+                                                         hearingImpaired: hearingImpaired, codec: codec), in: tracks) {
                 return full
             }
             return resolveSubtitle(intent: .track(language: language, forced: true,
-                                                  hearingImpaired: hearingImpaired, codec: nil), in: tracks)
+                                                  hearingImpaired: hearingImpaired, codec: codec), in: tracks)
 
         case let .track(language, forced, hearingImpaired, codec):
             // Every tier requires language AND the forced bit to agree.
@@ -352,14 +365,12 @@ enum TrackIntentResolver {
                                                       hearingImpaired: hearingImpaired, codec: codec), in: tracks)
             }
 
-            // 1. + hearingImpaired + codec
+            // 1. + hearingImpaired + codec, then text or image like the codec
             if let codec, !codec.isEmpty {
-                if let exact = base.first(where: {
-                    $0.isHearingImpaired == hearingImpaired
-                        && TrackCodec.matches($0.codec, codec)
-                }) {
-                    return exact
-                }
+                let sameHI = base.filter { $0.isHearingImpaired == hearingImpaired }
+                if let exact = sameHI.first(where: { TrackCodec.matches($0.codec, codec) }) { return exact }
+                let image = TrackCodec.isImageSubtitle(codec)
+                if let kind = sameHI.first(where: { TrackCodec.isImageSubtitle($0.codec) == image }) { return kind }
             }
 
             // 2. + hearingImpaired
@@ -564,7 +575,7 @@ enum TrackIntentStore {
             return stored ?? .foreignAudio(language: TrackLanguage.device, hearingImpaired: false)
         }
         return .track(language: stored?.language ?? TrackLanguage.device, forced: false,
-                      hearingImpaired: true, codec: nil)
+                      hearingImpaired: true, codec: stored?.codec)
     }
 
     // MARK: Audio
@@ -780,22 +791,23 @@ extension TrackIntentStore {
     static var subtitleSDH: Bool {
         switch storedSubtitleIntent {
         case .off: return false
-        case .track(_, _, let hi, _), .foreignAudio(_, let hi): return hi
+        case .track(_, _, let hi, _), .foreignAudio(_, let hi, _): return hi
         }
     }
 
-    /// A Settings change: one of mode, language or SDH, keeping the other two.
+    /// A Settings change: one of mode, language or SDH, keeping the other two and the picked format.
     static func setSubtitles(mode: SubtitleMode = .current, language: String? = nil, sdh: Bool? = nil) {
         let language = language ?? subtitleLanguage
         let sdh = sdh ?? subtitleSDH
+        let codec = storedSubtitleIntent.codec
         subtitleResume = nil
         switch mode {
         case .off:
             subtitleIntent = .off
         case .foreignAudio:
-            subtitleIntent = .foreignAudio(language: language, hearingImpaired: sdh)
+            subtitleIntent = .foreignAudio(language: language, hearingImpaired: sdh, codec: codec)
         case .always, .forcedOnly:
-            subtitleIntent = .track(language: language, forced: mode == .forcedOnly, hearingImpaired: sdh, codec: nil)
+            subtitleIntent = .track(language: language, forced: mode == .forcedOnly, hearingImpaired: sdh, codec: codec)
         }
     }
 }

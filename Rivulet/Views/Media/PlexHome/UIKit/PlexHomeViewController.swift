@@ -3212,6 +3212,10 @@ final class PlexHomeViewController: UIViewController {
             : (top: MediaRowMetrics.rowTopInset, bottom: MediaRowMetrics.rowBottomInset)
         // An episode card's frame holds its 20 pt focus reserve above the artwork, which its tile does not count.
         if section.isEpisodeRow, section.title != nil { insets.top -= MediaRowMetrics.focusGrowth / 2 }
+        // Cast circles sit lower under their title, as the detail page's Cast & Crew row does.
+        if section.kind == .searchPeople, section.title != nil {
+            insets.top += MediaRowMetrics.headerBaselineToPerson - MediaRowMetrics.headerBaselineToArt
+        }
         layoutSection.contentInsets = NSDirectionalEdgeInsets(
             top: insets.top,
             leading: 0,

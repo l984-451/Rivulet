@@ -151,6 +151,8 @@ enum MediaRowMetrics {
     /// Header baseline to the resting artwork's top, and one row's artwork bottom to the next's top.
     static let headerBaselineToArt: CGFloat = 21.5
     static let shelfArtGap: CGFloat = 126
+    /// Header baseline to a cast circle's top: the system focus effect grows the circle toward the title.
+    static let headerBaselineToPerson: CGFloat = BelowFoldSectionHeader.castBaseline
 
     static var headerFont: UIFont { .systemFont(ofSize: 31, weight: .semibold) }
     /// Bold section titles (hub headers, playlist header).

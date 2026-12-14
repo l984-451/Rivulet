@@ -176,6 +176,7 @@ final class RemoteInputHandler: ObservableObject {
 
     private func setupMicroGamepad(_ micro: GCMicroGamepad) {
         micro.reportsAbsoluteDpadValues = true
+        let tapsAsArrows = Self.tapsAsArrows(micro.controller?.productCategory)
 
         // Track the touch position, and run the ring jog on it.
         micro.dpad.valueChangedHandler = { [weak self] (dpad, xValue, yValue) in
@@ -189,7 +190,7 @@ final class RemoteInputHandler: ObservableObject {
                 // Position is tracked in every state, so the edge a click reads
                 // is never left over from before post-video appeared.
                 self.lastTouch = (xValue, yValue)
-                if xValue != 0 || yValue != 0 { Self.lastTouchAt = time }
+                if tapsAsArrows, xValue != 0 || yValue != 0 { Self.lastTouchAt = time }
                 let dir = InputConfig.clickpadHorizontalDirection(x: xValue, y: yValue)
 
                 // Track left/right direction for tap/hold detection
@@ -327,8 +328,14 @@ final class RemoteInputHandler: ObservableObject {
         GCController.controllers().contains { $0.microGamepad?.buttonA.isPressed == true }
     }
 
-    /// When a finger last rested on the clickpad (a lifted finger reads 0, 0).
+    /// When a finger last rested on a 1st-gen remote's clickpad (a lifted finger reads 0, 0).
     static var lastTouchAt: CFTimeInterval = 0
+
+    /// Only the 1st-gen Siri Remote turns an edge tap into an arrow; later remotes' ring
+    /// clicks are arrows too, so their touches never count.
+    nonisolated static func tapsAsArrows(_ productCategory: String?) -> Bool {
+        productCategory == GCProductCategorySiriRemote1stGen
+    }
 
     /// A 1st-generation Siri Remote turns a bare tap on its touch surface's left or right edge into
     /// an arrow press, while its clicks all arrive as `.select`. The Apple TV app skips only on a

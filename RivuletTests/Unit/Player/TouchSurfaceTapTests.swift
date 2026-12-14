@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import GameController
 import UIKit
 import XCTest
 @testable import Rivulet
@@ -22,6 +23,12 @@ final class TouchSurfaceTapTests: XCTestCase {
     func test_anArrowWithNoRecentTouchIsAButton() {
         // IR, HDMI-CEC, a keyboard: no touch reported.
         XCTAssertFalse(tap(.rightArrow, touchedAgo: 5))
+    }
+
+    func test_onlyTheFirstGenRemoteTapsAsArrows() {
+        XCTAssertTrue(RemoteInputHandler.tapsAsArrows(GCProductCategorySiriRemote1stGen))
+        XCTAssertFalse(RemoteInputHandler.tapsAsArrows(GCProductCategorySiriRemote2ndGen))
+        XCTAssertFalse(RemoteInputHandler.tapsAsArrows(nil))
     }
 
     func test_upAndDownAreLeftAlone() {

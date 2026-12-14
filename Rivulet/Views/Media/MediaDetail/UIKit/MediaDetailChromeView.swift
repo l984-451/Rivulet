@@ -1039,7 +1039,7 @@ final class MediaDetailChromeView: UIView {
 
         // resolvedGenres includes the parent show's genres for episodes (an
         // episode's own detail has none).
-        let parts = ([Self.kindLabel(item.kind)] + resolvedGenres.prefix(2)).filter { !$0.isEmpty }
+        let parts = ([item.kind.titleKindLabel] + resolvedGenres.prefix(2)).filter { !$0.isEmpty }
         if !parts.isEmpty {
             genreRow.addArrangedSubview(Self.makeCaptionLabel(parts.joined(separator: " · "), alpha: 1))
         }
@@ -1302,17 +1302,6 @@ final class MediaDetailChromeView: UIView {
             return remaining > 0 ? String(localized: "\(hours)h \(remaining)m") : String(localized: "\(hours)h")
         }
         return String(localized: "\(minutes)m")
-    }
-
-    private static func kindLabel(_ kind: MediaKind) -> String {
-        switch kind {
-        case .movie: return String(localized: "Movie")
-        case .show, .season, .episode: return String(localized: "TV Show")
-        case .collection: return String(localized: "Collection")
-        case .playlist: return String(localized: "Playlist")
-        case .person: return String(localized: "Person")
-        case .unknown: return ""
-        }
     }
 
     static func makeCaptionLabel(_ text: String, alpha: CGFloat) -> UILabel {

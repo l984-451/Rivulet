@@ -42598,6 +42598,18 @@
         }
       }
     },
+    "featured.inProgress" : {
+      "comment" : "VoiceOver playback state for a Featured card when less than a minute remains.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "In progress"
+          }
+        }
+      }
+    },
     "siri.playing" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {

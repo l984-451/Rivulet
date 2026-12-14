@@ -159,9 +159,9 @@ final class PlexProvider: MediaProvider, @unchecked Sendable {
             let mapped = result.items.map {
                 PlexMediaMapper.item($0, providerID: id, serverURL: serverURL, authToken: authToken)
             }
-            let total = result.totalSize ?? (page.offset + mapped.count)
-            let next: Page? = (page.offset + page.limit < total)
-                ? Page(offset: page.offset + page.limit, limit: page.limit) : nil
+            let end = page.offset + mapped.count
+            let total = result.totalSize ?? end
+            let next = !mapped.isEmpty && end < total ? Page(offset: end, limit: page.limit) : nil
             return PagedResult(items: mapped, total: total, nextPage: next)
         }
     }

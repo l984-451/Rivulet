@@ -11,7 +11,7 @@ struct MacLibraryView: View {
     @AppStorage private var pageRaw: String
     /// Same key as the tvOS library hero setting.
     @AppStorage("showLibraryHero") private var showHero = true
-    @State private var rows: [MediaHub] = []
+    @State private var rowLoader = LibraryRowLoader()
 
     enum LibraryPage: String, CaseIterable {
         case recommended, browse, folders
@@ -39,7 +39,8 @@ struct MacLibraryView: View {
         Group {
             switch LibraryPage(rawValue: pageRaw).flatMap({ pages.contains($0) ? $0 : nil }) ?? .recommended {
             case .recommended:
-                MacLibraryRecommendedView(library: library, rows: $rows, heroItems: showHero ? HomeHero.libraryItems(rows) : [])
+                MacLibraryRecommendedView(library: library, rowLoader: rowLoader,
+                                          heroItems: showHero ? HomeHero.libraryItems(rowLoader.rows) : [])
             case .browse: MacLibraryBrowseView(library: library)
             case .folders: MacFolderListView(library: library)
             }
@@ -62,7 +63,7 @@ struct MacLibraryView: View {
 /// so switching pages and back keeps them.
 private struct MacLibraryRecommendedView: View {
     let library: MediaLibrary
-    @Binding var rows: [MediaHub]
+    let rowLoader: LibraryRowLoader
     let heroItems: [MediaItem]
     @EnvironmentObject private var browse: BrowseStore
     @State private var isLoading = false
@@ -71,8 +72,8 @@ private struct MacLibraryRecommendedView: View {
 
     var body: some View {
         Group {
-            if !rows.isEmpty {
-                MacHeroFeed(rows: rows, heroItems: heroItems, banners: [])
+            if !rowLoader.rows.isEmpty {
+                MacHeroFeed(rows: rowLoader.rows, heroItems: heroItems, banners: [])
                     .safeAreaPadding(.top, heroItems.isEmpty ? 20 : 0)
             } else if let error {
                 MacErrorView(title: "Couldn't Load Recommended", message: error) { await reload() }
@@ -95,7 +96,7 @@ private struct MacLibraryRecommendedView: View {
         defer { isLoading = false }
         do {
             guard let provider = browse.provider(for: library.providerID) else { throw MediaProviderError.unreachable }
-            rows = try await HomeFeed.libraryRows(provider, library)
+            guard try await rowLoader.load(provider, library) else { return }
             error = nil
             loadedRevision = browse.watchStateRevision
         } catch let error where isCancellationError(error) && Task.isCancelled {

@@ -27,7 +27,7 @@ final class PreviewCarouselViewController: UIViewController {
     private let onDismiss: (PreviewSourceTarget?) -> Void
     private var dismissSourceTarget: PreviewSourceTarget?
     /// The source row's tiles as they are now, for the exit after paging.
-    var freshEntrySnapshots: ((PreviewSourceTarget?) -> [PreviewEntrySnapshot])?
+    var freshEntrySnapshots: ((PreviewSourceTarget, Int) -> [PreviewEntrySnapshot])?
     /// Runs once however the carousel goes away: the presenter un-hides its tiles.
     var onTeardown: (() -> Void)?
 
@@ -156,6 +156,7 @@ final class PreviewCarouselViewController: UIViewController {
             // keep it visible — this is presented over another modal.
             self.modalPresentationStyle = .overFullScreen
             self.transitioningDelegate = blurFade
+            if sourceTarget != nil { self.restoresFocusAfterTransition = false }
             return
         }
         // Over full screen keeps Home visible for the row morphs; `backdrop` owns the
@@ -407,21 +408,17 @@ final class PreviewCarouselViewController: UIViewController {
             backdrop.alpha = entrySnapshots.isEmpty ? 1 : 0
             backdropPlane.alpha = 0
             collectionView.alpha = 0
-            if standaloneDetail, entrySnapshots.isEmpty {
-                // No card morph: the stand-in never shows, and an item would run every detail load twice.
-                morphSnapshot.isHidden = true
-            } else if entrySnapshots.isEmpty {
-                morphSnapshot.isHidden = false
-                morphSnapshot.translatesAutoresizingMaskIntoConstraints = true
-                morphSnapshot.frame = initialSourceFrame == .zero
-                    ? centeredFrameInWindow()
-                    : view.convert(initialSourceFrame, from: nil)
-                morphSnapshot.item = items.indices.contains(selectedIndex)
-                    ? items[selectedIndex]
-                    : nil
-            } else {
+            if !entrySnapshots.isEmpty {
                 morphSnapshot.isHidden = true
                 prepareEntrySnapshotsIfNeeded()
+            } else if standaloneDetail || initialSourceFrame == .zero {
+                // Configuring an unused stand-in would load the selected detail twice.
+                morphSnapshot.isHidden = true
+            } else {
+                morphSnapshot.isHidden = false
+                morphSnapshot.translatesAutoresizingMaskIntoConstraints = true
+                morphSnapshot.frame = view.convert(initialSourceFrame, from: nil)
+                morphSnapshot.item = items[safe: selectedIndex]
             }
         }
 
@@ -1307,8 +1304,14 @@ final class PreviewCarouselViewController: UIViewController {
         switch action {
         case .dismissOverlay:
             // Standalone: the transitioning delegate blur-fades back to the previous detail.
-            if standaloneDetail { dismiss(animated: true) }
-            else { performDismissMorph() }
+            if standaloneDetail {
+                guard state.phase != .exiting else { return }
+                beginDismissal()
+                teardown()
+                dismiss(animated: true) { self.onDismiss(self.dismissSourceTarget) }
+            } else {
+                performDismissMorph()
+            }
         case .collapseToCarousel where opensExpanded:
             // No carousel: the hero shrinks straight back to its tile.
             performDismissMorph()
@@ -1431,6 +1434,14 @@ final class PreviewCarouselViewController: UIViewController {
         }
     }
 
+    private func beginDismissal() {
+        state.beginExit()
+        if !standaloneDetail || dismissSourceTarget != nil {
+            Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() }
+        }
+        onPrepareDismiss(dismissSourceTarget)
+    }
+
     /// Flies the cards back to their row tiles when the centred card has one on screen;
     /// otherwise fades every layer out on one animator, since artwork and chrome live apart.
     private func performDismissMorph() {
@@ -1438,18 +1449,12 @@ final class PreviewCarouselViewController: UIViewController {
         // The exit flight starts from settled geometry: not mid-page, not mid-collapse.
         guard pagingAnimation == nil, !morphController.isAnimating else { return }
         backdropPlane.stopThemeVideo()
-        state.beginExit()
-        // The page behind is about to show: have Home's Continue Watching current by then.
-        Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() }
-        onPrepareDismiss(dismissSourceTarget)
+        beginDismissal()
         // Fly only when the centred card has a tile on screen to land on.
-        if !entrySnapshots.isEmpty {
-            let tiles = (freshEntrySnapshots?(dismissSourceTarget) ?? [])
-                .filter { !opensExpanded || $0.itemIndex == selectedIndex }
-            if tiles.contains(where: { $0.itemIndex == selectedIndex }) {
-                runRowExitMorph(to: tiles)
-                return
-            }
+        if let target = dismissSourceTarget, let tiles = freshEntrySnapshots?(target, selectedIndex),
+           tiles.contains(where: { $0.itemIndex == selectedIndex }) {
+            runRowExitMorph(to: tiles)
+            return
         }
         teardown()
         // Rivulet's own fade (Apple always has a tile to return to), so it

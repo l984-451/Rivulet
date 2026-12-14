@@ -10,22 +10,31 @@ nonisolated enum ArtworkSizing {
     /// decoding the original, at a quarter of its bytes.
     static let quality = 95
 
+    /// Nearby tile sizes share a 120-pixel cache bucket. Round up to cover the full display size.
+    static func pixelLength(_ points: CGFloat, scale: CGFloat) -> Int {
+        max(1, Int((points * scale / 120).rounded(.up))) * 120
+    }
+
     /// `url` rewritten to return a copy fitted inside `maxPixel` square, never upscaled.
     /// Anything that is not a Plex, Jellyfin or Emby poster, still or backdrop comes back unchanged.
     static func fitted(_ url: URL, maxPixel: Int) -> URL {
+        fitted(url, width: maxPixel, height: maxPixel)
+    }
+
+    static func fitted(_ url: URL, width: Int, height: Int) -> URL {
         let path = url.path
-        if path.contains("/library/metadata/") { return plex(url, path: path, maxPixel: maxPixel) ?? url }
-        if path.contains("/Images/") { return jellyfinOrEmby(url, path: path, maxPixel: maxPixel) ?? url }
+        if path.contains("/library/metadata/") { return plex(url, path: path, width: width, height: height) ?? url }
+        if path.contains("/Images/") { return jellyfinOrEmby(url, path: path, width: width, height: height) ?? url }
         return url
     }
 
-    /// `/library/metadata/<key>/thumb|art[/<stamp>]` becomes a photo transcoder request on the
+    /// `/library/metadata/<key>/thumb|art|squareArt[/<stamp>]` becomes a photo transcoder request on the
     /// same server. Logos keep their own path: the transcoder saves nothing on them.
-    private static func plex(_ url: URL, path: String, maxPixel: Int) -> URL? {
+    private static func plex(_ url: URL, path: String, width: Int, height: Int) -> URL? {
         guard let range = path.range(of: "/library/metadata/"),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let parts = path[range.upperBound...].split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 2 || parts.count == 3, parts[1] == "thumb" || parts[1] == "art",
+        guard parts.count == 2 || parts.count == 3, ["thumb", "art", "squareArt"].contains(parts[1]),
               parts.allSatisfy({ !$0.isEmpty }) else { return nil }
         // Only the token may ride along: a path with its own query is not plain artwork.
         let query = components.queryItems ?? []
@@ -34,8 +43,8 @@ nonisolated enum ArtworkSizing {
         components.path = String(path[..<range.lowerBound]) + "/photo/:/transcode"
         components.queryItems = [
             URLQueryItem(name: "url", value: String(path[range.lowerBound...])),
-            URLQueryItem(name: "width", value: "\(maxPixel)"),
-            URLQueryItem(name: "height", value: "\(maxPixel)"),
+            URLQueryItem(name: "width", value: "\(width)"),
+            URLQueryItem(name: "height", value: "\(height)"),
             URLQueryItem(name: "quality", value: "\(quality)"),
             URLQueryItem(name: "X-Plex-Token", value: token)
         ]
@@ -44,7 +53,7 @@ nonisolated enum ArtworkSizing {
 
     /// `/Items/<id>/Images/Primary|Backdrop|Thumb[/<index>]` gains a size box. Both servers read
     /// these names in either case.
-    private static func jellyfinOrEmby(_ url: URL, path: String, maxPixel: Int) -> URL? {
+    private static func jellyfinOrEmby(_ url: URL, path: String, width: Int, height: Int) -> URL? {
         guard let range = path.range(of: "/Images/"), path[..<range.lowerBound].contains("/Items/"),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let parts = path[range.upperBound...].split(separator: "/", omittingEmptySubsequences: false)
@@ -56,8 +65,8 @@ nonisolated enum ArtworkSizing {
         // Already sized by its caller: leave it.
         guard !query.contains(where: { sizing.contains($0.name.lowercased()) }) else { return nil }
         components.queryItems = query + [
-            URLQueryItem(name: "MaxWidth", value: "\(maxPixel)"),
-            URLQueryItem(name: "MaxHeight", value: "\(maxPixel)"),
+            URLQueryItem(name: "MaxWidth", value: "\(width)"),
+            URLQueryItem(name: "MaxHeight", value: "\(height)"),
             URLQueryItem(name: "Quality", value: "\(quality)")
         ]
         return components.url

@@ -12,38 +12,47 @@ import UIKit
 import Foundation
 import ImageIO
 
-/// Decode size for a cached image; the disk keeps the bytes as downloaded. tvOS renders at 1080p
-/// and upscales to 4K, so 3840 px (2x the screen width) is the ceiling; `thumb` is 2x a ~444 pt poster.
-/// `thumb` also asks the server for a copy at that size (`ArtworkSizing`), so a tile never downloads
-/// the original file.
-enum ImageQuality: Sendable {
+/// Decode limits for UIKit artwork. Tile tiers request a server-sized copy where supported.
+/// Disk entries keep the downloaded bytes.
+nonisolated enum ImageQuality: String, CaseIterable, Sendable {
     /// Small UI: poster rows, continue-watching, cast, episode stills, logos, blurred backdrops.
-    case thumb
+    case thumb = "t"
+    /// A portrait poster filling the focused Featured card at 2×.
+    case featured
+    case featuredSquare
+    /// A 16:9 backdrop filling the focused Featured card at 2×.
+    case featuredBackdrop
     /// Large surfaces that fill much of the screen: home hero, carousel, detail backdrops.
-    case full
+    case full = "f"
     /// Channel logos drawn at under 128 pt. A 900 px decode of each was about 1 MB per logo.
-    case logo
+    case logo = "l"
+
+    private static let featuredBackdropHeight = 1536
+    private static let featuredBackdropWidth = (featuredBackdropHeight * 16 + 8) / 9
 
     nonisolated var maxPixelSize: CGFloat {
         switch self {
         case .thumb: return 900
+        case .featured: return 1920
+        case .featuredSquare: return CGFloat(Self.featuredBackdropHeight)
+        case .featuredBackdrop: return CGFloat(Self.featuredBackdropWidth)
         case .full:  return 3840
         case .logo:  return 256
         }
     }
 
-    /// The URL this tier downloads: the server's sized copy for `thumb`, the file itself otherwise.
-    nonisolated fileprivate func requestURL(for url: URL) -> URL {
-        if case .thumb = self { return ArtworkSizing.fitted(url, maxPixel: Int(maxPixelSize)) }
-        return url
+    /// The URL this tier downloads, using a server-sized copy for card artwork where supported.
+    nonisolated func requestURL(for url: URL) -> URL {
+        switch self {
+        case .thumb, .featured, .featuredSquare: return ArtworkSizing.fitted(url, maxPixel: Int(maxPixelSize))
+        case .featuredBackdrop:
+            return ArtworkSizing.fitted(url, width: Self.featuredBackdropWidth, height: Self.featuredBackdropHeight)
+        case .full, .logo: return url
+        }
     }
 
-    nonisolated fileprivate var keySuffix: String {
-        switch self {
-        case .thumb: return "t"
-        case .full:  return "f"
-        case .logo:  return "l"
-        }
+    var isFeaturedArtwork: Bool {
+        self == .featured || self == .featuredSquare || self == .featuredBackdrop
     }
 }
 
@@ -54,11 +63,27 @@ struct ImageCacheEntry: Codable {
     let cachedAt: Date
     var lastAccessedAt: Date
     let fileSize: Int64
+    var retryWriteAfter: Date?
 }
 
 /// Actor-based image cache with disk persistence, LRU eviction, and SSL support
 actor ImageCacheManager: NSObject {
-    static let shared = ImageCacheManager()
+    static let shared: ImageCacheManager = {
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("PlexImageCache")
+        let cache = ImageCacheManager(cacheDirectory: directory)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { _ in
+            cache.memoryCache.removeAllObjects()
+            MainActor.assumeIsolated {
+                ContinueWatchingCell.purgeMemory()
+                LiveCardCell.purgeMemory()
+            }
+            Task { await DepthLayerCache.shared.purgeMemory() }
+        }
+        return cache
+    }()
 
     // MARK: - Configuration
 
@@ -116,27 +141,18 @@ actor ImageCacheManager: NSObject {
     // MARK: - Cache Directory
 
     /// Resolved once: it was looked up again on every load.
-    private let cacheDirectory: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
-        .first?.appendingPathComponent("PlexImageCache")
+    private let cacheDirectory: URL?
 
     // MARK: - Initialization
 
-    override private init() {
+    init(cacheDirectory: URL?, session: URLSession? = nil) {
+        self.cacheDirectory = cacheDirectory
+        _session = session
         super.init()
         memoryCache.countLimit = maxMemoryCacheCount
         // By bytes too: 100 screen-sized bitmaps are several GB. Scaled to RAM: 192 MB on a 3 GB Apple TV.
         memoryCache.totalCostLimit = Int(min(400 << 20, max(96 << 20, ProcessInfo.processInfo.physicalMemory / 16)))
         keyCache.countLimit = maxKeyCacheCount
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
-        ) { [memoryCache] _ in
-            memoryCache.removeAllObjects()
-            MainActor.assumeIsolated {
-                ContinueWatchingCell.purgeMemory()
-                LiveCardCell.purgeMemory()
-            }
-            Task { await DepthLayerCache.shared.purgeMemory() }
-        }
         Task {
             await createCacheDirectoryIfNeeded()
             await loadMetadata()
@@ -153,7 +169,10 @@ actor ImageCacheManager: NSObject {
     /// Check memory cache only (for instant display without loading state).
     /// Synchronous from any thread.
     nonisolated func cachedImage(for url: URL, quality: ImageQuality = .thumb) -> UIImage? {
-        memoryCache.object(forKey: memoryKey(diskKey: cacheKey(for: quality.requestURL(for: url)), quality: quality))
+        let sized = quality.requestURL(for: url)
+        let hit = memoryCache.object(forKey: memoryKey(diskKey: cacheKey(for: sized), quality: quality))
+        guard hit == nil, sized != url else { return hit }
+        return memoryCache.object(forKey: memoryKey(diskKey: cacheKey(for: url), quality: quality))
     }
 
     /// Disk cache key (per URL). The on-disk file is the original downloaded bytes,
@@ -171,7 +190,7 @@ actor ImageCacheManager: NSObject {
     /// Memory cache key (per URL *and* decode size). A poster shown as a small card and
     /// the same poster shown full-screen must not evict each other's decoded bitmap.
     nonisolated private func memoryKey(diskKey: String, quality: ImageQuality) -> NSString {
-        "\(diskKey)#\(quality.keySuffix)" as NSString
+        "\(diskKey)#\(quality.rawValue)" as NSString
     }
 
     nonisolated static func byteCost(_ image: UIImage) -> Int {
@@ -182,14 +201,13 @@ actor ImageCacheManager: NSObject {
     /// Stale-while-revalidate: returns cached immediately, refreshes in background if stale.
     func image(for url: URL, quality: ImageQuality = .thumb, forceRefresh: Bool = false) async -> UIImage? {
         let sized = quality.requestURL(for: url)
+        if sized != url, missingURLs.contains(sized),
+           memoryCache.object(forKey: memoryKey(diskKey: cacheKey(for: url), quality: quality)) != nil {
+            return await loadImage(for: url, quality: quality, forceRefresh: forceRefresh)
+        }
         if let image = await loadImage(for: sized, quality: quality, forceRefresh: forceRefresh) { return image }
-        // The server would not size it: use the file itself, and stop asking for this one.
-        guard sized != url, !Task.isCancelled,
-              let image = await loadImage(for: url, quality: quality, forceRefresh: forceRefresh) else { return nil }
-        markMissing(sized)
-        memoryCache.setObject(image, forKey: memoryKey(diskKey: cacheKey(for: sized), quality: quality),
-                              cost: Self.byteCost(image))
-        return image
+        guard sized != url, !Task.isCancelled else { return nil }
+        return await loadImage(for: url, quality: quality, forceRefresh: forceRefresh)
     }
 
     private func loadImage(for url: URL, quality: ImageQuality, forceRefresh: Bool) async -> UIImage? {
@@ -198,32 +216,43 @@ actor ImageCacheManager: NSObject {
 
         // 1. Memory cache (already decoded at this quality)
         if !forceRefresh, let cached = memoryCache.object(forKey: memKey) {
-            updateAccessTime(for: diskKey)
-            scheduleStaleRefresh(url: url, key: diskKey)
+            recordHit(url: url, key: diskKey)
             return cached
         }
 
         // 2. Disk cache — decode the stored original bytes to the requested size
         if !forceRefresh, let cacheDir = cacheDirectory {
-            let maxPx = quality.maxPixelSize
+            loadMetadataIfNeeded()
+            let cachedAt = cacheMetadata[diskKey]?.cachedAt
             let decoded = await Task.detached(priority: .userInitiated) { [cacheDir] in
-                await self.loadFromDisk(cacheDir: cacheDir, key: diskKey, maxPixelSize: maxPx)
+                await self.loadFromDisk(cacheDir: cacheDir, key: diskKey, quality: quality)
             }.value
 
             if let decoded {
+                // A refresh may have replaced the file during decoding.
+                guard cacheMetadata[diskKey]?.cachedAt == cachedAt else {
+                    return memoryCache.object(forKey: memKey) ?? decoded
+                }
                 memoryCache.setObject(decoded, forKey: memKey, cost: Self.byteCost(decoded))
-                updateAccessTime(for: diskKey)
-                scheduleStaleRefresh(url: url, key: diskKey)
+                recordHit(url: url, key: diskKey)
                 return decoded
             }
         }
 
         // 3. Download original bytes (coalesced), then decode to the requested size
         guard let data = await fetchOriginalData(url: url, key: diskKey) else { return nil }
-        guard let decoded = await decodeDownsampled(data: data, maxPixelSize: quality.maxPixelSize) else {
+        let downloadedAt = cacheMetadata[diskKey]?.cachedAt
+        guard let decoded = await decodeDownsampled(data: data, quality: quality) else {
             // These bytes won't decode on a later try, so don't fetch them again for every cell.
             markMissing(url)
             return nil
+        }
+        guard cacheMetadata[diskKey]?.cachedAt == downloadedAt,
+              cacheMetadata[diskKey]?.retryWriteAfter == nil else { return decoded }
+        if forceRefresh {
+            for tier in ImageQuality.allCases where tier == .thumb || tier.isFeaturedArtwork {
+                memoryCache.removeObject(forKey: memoryKey(diskKey: diskKey, quality: tier))
+            }
         }
         memoryCache.setObject(decoded, forKey: memKey, cost: Self.byteCost(decoded))
         return decoded
@@ -329,34 +358,22 @@ actor ImageCacheManager: NSObject {
 
     // MARK: - Private Implementation
 
-    private func scheduleStaleRefresh(url: URL, key: String) {
-        Task.detached(priority: .low) { [weak self] in
-            await self?.refreshIfStale(url: url, key: key)
+    private func recordHit(url: URL, key: String) {
+        let now = Date()
+        cacheMetadata[key]?.lastAccessedAt = now
+        guard let entry = cacheMetadata[key], now.timeIntervalSince(entry.cachedAt) > defaultTTL else { return }
+        Task(priority: .low) { [weak self] in
+            await self?.refreshIfStale(url: url)
         }
     }
 
-    private func updateAccessTime(for key: String) {
-        if var entry = cacheMetadata[key] {
-            entry.lastAccessedAt = Date()
-            cacheMetadata[key] = entry
-            // Don't save immediately to avoid excessive I/O, will be saved on next write
-        }
-    }
-
-    private func refreshIfStale(url: URL, key: String) async {
-        await ensureMetadataLoaded()
-        guard let entry = cacheMetadata[key] else { return }
-        let age = Date().timeIntervalSince(entry.cachedAt)
-
-        // Refresh if older than TTL
-        if age > defaultTTL {
-            if await fetchOriginalData(url: url, key: key) != nil {
-                // Drop decoded tiers so the next read re-decodes the fresh bytes.
-                for quality in [ImageQuality.thumb, .full, .logo] {
-                    memoryCache.removeObject(forKey: memoryKey(diskKey: key, quality: quality))
-                }
-            }
-        }
+    func refreshIfStale(url: URL) async {
+        loadMetadataIfNeeded()
+        let key = cacheKey(for: url)
+        let now = Date()
+        guard let entry = cacheMetadata[key], now.timeIntervalSince(entry.cachedAt) > defaultTTL,
+              now >= (entry.retryWriteAfter ?? .distantPast) else { return }
+        _ = await fetchOriginalData(url: url, key: key)
     }
 
     /// Download the original image bytes, validate, persist to disk, and return them.
@@ -372,10 +389,6 @@ actor ImageCacheManager: NSObject {
         let id = UUID()
         let task = Task<Data?, Never> { [weak self] in
             guard let self = self else { return nil }
-
-            defer {
-                Task { await self.removeActiveDownload(for: url, id: id) }
-            }
 
             // Bounded retry: Plex's image/transcode endpoints transiently 5xx, time
             // out, or return incomplete bytes under load. Retry those a couple of times
@@ -434,11 +447,13 @@ actor ImageCacheManager: NSObject {
     }
 
     private func wait(for download: Download, url: URL) async -> Data? {
-        await withTaskCancellationHandler {
+        let data = await withTaskCancellationHandler {
             await download.task.value
         } onCancel: {
             Task { await self.dropWaiter(for: url, id: download.id) }
         }
+        if activeDownloads[url]?.id == download.id { activeDownloads[url] = nil }
+        return data
     }
 
     private func dropWaiter(for url: URL, id: UUID) {
@@ -456,8 +471,10 @@ actor ImageCacheManager: NSObject {
         missingURLs.insert(url)
     }
 
-    private func removeActiveDownload(for url: URL, id: UUID) {
-        if activeDownloads[url]?.id == id { activeDownloads[url] = nil }
+    private func removeDecodedImages(for key: String) {
+        for quality in ImageQuality.allCases {
+            memoryCache.removeObject(forKey: memoryKey(diskKey: key, quality: quality))
+        }
     }
 
     // MARK: - Disk Operations
@@ -471,7 +488,10 @@ actor ImageCacheManager: NSObject {
             try data.write(to: fileURL, options: .atomic)
             diskBytes? += Int64(data.count) - (cacheMetadata[key]?.fileSize ?? 0)
 
-            // Update metadata
+            if let previous = cacheMetadata[key], Date().timeIntervalSince(previous.cachedAt) > defaultTTL {
+                removeDecodedImages(for: key)
+            }
+
             let entry = ImageCacheEntry(
                 url: nil,
                 cachedAt: Date(),
@@ -482,6 +502,7 @@ actor ImageCacheManager: NSObject {
             scheduleMetadataSave()
             evictIfNeeded()
         } catch {
+            cacheMetadata[key]?.retryWriteAfter = Date().addingTimeInterval(60)
             print("💾 ImageCacheManager: Failed to save image to disk: \(error.localizedDescription)")
         }
     }
@@ -509,10 +530,7 @@ actor ImageCacheManager: NSObject {
                 freedSpace += entry.fileSize
                 diskBytes? -= entry.fileSize
                 cacheMetadata.removeValue(forKey: key)
-                // Drop any decoded tiers for this key
-                for quality in [ImageQuality.thumb, .full, .logo] {
-                    memoryCache.removeObject(forKey: memoryKey(diskKey: key, quality: quality))
-                }
+                removeDecodedImages(for: key)
             } catch {
                 // File might already be gone
             }
@@ -540,10 +558,6 @@ actor ImageCacheManager: NSObject {
     }
 
     // MARK: - Metadata Persistence
-
-    private func ensureMetadataLoaded() async {
-        loadMetadataIfNeeded()
-    }
 
     private func loadMetadataIfNeeded() {
         if !metadataLoaded {
@@ -610,15 +624,15 @@ actor ImageCacheManager: NSObject {
     }
 
     /// Decode original bytes to a display-sized bitmap, off the actor (and off the main thread).
-    private func decodeDownsampled(data: Data, maxPixelSize: CGFloat) async -> UIImage? {
+    private func decodeDownsampled(data: Data, quality: ImageQuality) async -> UIImage? {
         await Task.detached(priority: .userInitiated) { [self] in
-            await self.downsampledImage(from: data, maxPixelSize: maxPixelSize)
+            await self.downsampledImage(from: data, quality: quality)
         }.value
     }
 
-    /// Load the stored original bytes from disk and decode at `maxPixelSize`.
+    /// Load and decode the stored original bytes at the requested quality.
     /// Runs outside actor isolation for parallel decode.
-    nonisolated private func loadFromDisk(cacheDir: URL, key: String, maxPixelSize: CGFloat) async -> UIImage? {
+    nonisolated private func loadFromDisk(cacheDir: URL, key: String, quality: ImageQuality) async -> UIImage? {
         let fileURL = cacheDir.appendingPathComponent(key)
         guard let data = try? Data(contentsOf: fileURL) else {
             return nil
@@ -632,11 +646,12 @@ actor ImageCacheManager: NSObject {
         }
 
         // Decode directly at the target size without allocating a full-resolution buffer.
-        if let downsampled = await downsampledImage(from: data, maxPixelSize: maxPixelSize) {
+        if let downsampled = await downsampledImage(from: data, quality: quality) {
             return downsampled
         }
 
         // Fallback to standard decoding if downsampling fails
+        guard !quality.isFeaturedArtwork else { return nil }
         guard let image = UIImage(data: data) else {
             try? FileManager.default.removeItem(at: fileURL)
             return nil
@@ -649,14 +664,14 @@ actor ImageCacheManager: NSObject {
     /// Downsample image data to `maxPixelSize` (longest edge, in pixels) using CGImageSource.
     /// Decodes directly at the target size without allocating a full-resolution buffer, and
     /// will not upscale beyond the source's native resolution.
-    nonisolated private func downsampledImage(from data: Data, maxPixelSize: CGFloat) async -> UIImage? {
+    nonisolated private func downsampledImage(from data: Data, quality: ImageQuality) async -> UIImage? {
+        let maxPixelSize = quality.maxPixelSize
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false
         ]
 
-        guard let imageSource = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else {
-            return nil
-        }
+        let imageSource = CGImageSourceCreateWithData(data as CFData, options as CFDictionary)
+        guard imageSource != nil || quality.isFeaturedArtwork else { return nil }
 
         let downsampleOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -665,12 +680,45 @@ actor ImageCacheManager: NSObject {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
 
-        guard let downsampledImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, downsampleOptions as CFDictionary) else {
-            let svg = await SVGRasterizer.decode(data, maxPixelSize: maxPixelSize)
-            return svg.map { UIImage(cgImage: $0) }
+        let bitmap: CGImage
+        if let imageSource, let thumbnail = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, downsampleOptions as CFDictionary) {
+            bitmap = thumbnail
+        } else {
+            guard let svg = await SVGRasterizer.decode(data, maxPixelSize: maxPixelSize) else { return nil }
+            bitmap = svg
         }
 
-        return UIImage(cgImage: downsampledImage)
+        if quality.isFeaturedArtwork {
+            return UIImage(cgImage: Self.cropToFeaturedCard(bitmap) ?? bitmap)
+        }
+        return UIImage(cgImage: bitmap)
+    }
+
+    nonisolated private static func cropToFeaturedCard(_ image: CGImage) -> CGImage? {
+        let target = MediaRowMetrics.featuredFocusedArtworkSize.applying(CGAffineTransform(scaleX: 2, y: 2))
+        let sourceWidth = CGFloat(image.width)
+        let sourceHeight = CGFloat(image.height)
+        let scale = min(1, sourceWidth / target.width, sourceHeight / target.height)
+        let width = Int((target.width * scale).rounded(.down))
+        let height = Int((target.height * scale).rounded(.down))
+        guard width > 0, height > 0 else { return nil }
+        guard width != image.width || height != image.height else { return image }
+        let colorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        let alpha: CGImageAlphaInfo = switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: .noneSkipLast
+        default: .premultipliedLast
+        }
+        // Draw into a new buffer so the crop owns only the pixels the card can show.
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: colorSpace,
+                                      bitmapInfo: alpha.rawValue) else { return nil }
+        let fill = max(CGFloat(width) / sourceWidth, CGFloat(height) / sourceHeight)
+        let drawnWidth = sourceWidth * fill
+        let drawnHeight = sourceHeight * fill
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: (CGFloat(width) - drawnWidth) / 2, y: (CGFloat(height) - drawnHeight) / 2,
+                                       width: drawnWidth, height: drawnHeight))
+        return context.makeImage()
     }
 }
 

@@ -25,6 +25,7 @@ final class PlexPromotedHubsTests: XCTestCase {
     private final class CountingNetwork: PlexNetworkManager {
         var promotedCalls: [[String]] = []
         var libraryHubCalls = 0
+        var libraryHubs: [PlexHub] = []
         var sections: [PlexLibrary] = []
         var promoted: [String: [PlexHub]] = [:]
         override func getPromotedHubs(serverURL: String, authToken: String, sectionIDs: [String],
@@ -35,7 +36,7 @@ final class PlexPromotedHubsTests: XCTestCase {
         override func getLibraryHubs(serverURL: String, authToken: String, sectionId: String,
                                      userId: Int? = nil, count: Int = 24) async throws -> [PlexHub] {
             libraryHubCalls += 1
-            return []
+            return libraryHubs
         }
     }
 
@@ -53,6 +54,35 @@ final class PlexPromotedHubsTests: XCTestCase {
         XCTAssertEqual(network.libraryHubCalls, 0, "no per-library /hubs/sections fan-out")
         XCTAssertEqual(rows["1"]?.count, 2)
         XCTAssertEqual(rows["25"]?.first?.items.map(\.ref.itemID), ["12"])
+    }
+
+    @MainActor
+    func test_curatedHubIsFeaturedOnHomeAndInItsLibraryWithIndependentPaging() async throws {
+        let network = CountingNetwork()
+        let hubs = try JSONDecoder().decode(PlexMediaContainerWrapper.self, from: Data(body.utf8)).MediaContainer.Hub ?? []
+        var curated = try XCTUnwrap(hubs.first { $0.hubIdentifier == "custom.collection.1.9144" })
+        let collection = curated
+        curated.hubIdentifier = "movie.curated.1.9144"
+        curated.title = "Julefilmer"
+        network.promoted = ["1": [hubs[0], curated]]
+        let plex = PlexProvider(machineIdentifier: "t", displayName: "T", serverURL: "http://plex.test",
+                                authToken: "t", networkManager: network)
+        let library = MediaLibrary(id: "1", providerID: plex.id, title: "Movies", kind: .movies)
+        let rows = try await plex.promotedHubs(in: [library])
+        XCTAssertEqual(rows["1"]?.map(\.style), [.shelf, .featured])
+        XCTAssertEqual(rows["1"]?.last?.title, "Julefilmer")
+
+        curated.promoted = nil
+        curated.key = "/hubs/items?identifier=movie.curated.1.9144&curatedHubSeed=library"
+        curated.Metadata?.append(PlexMetadata(ratingKey: "12", type: "show", title: "Series"))
+        network.libraryHubs = [curated, collection]
+        let recommended = try await HomeFeed.libraryRows(plex, library)
+        XCTAssertEqual(recommended.map(\.style), [.featured, .shelf])
+        XCTAssertEqual(recommended.first?.items.map(\.kind), [.movie, .show])
+        XCTAssertEqual(recommended.first?.pagingKey, curated.key)
+        XCTAssertNotEqual(recommended.first?.pagingKey, rows["1"]?.last?.pagingKey)
+        XCTAssertEqual(network.promotedCalls.count, 1)
+        XCTAssertEqual(network.libraryHubCalls, 1)
     }
 
     func test_filesEachHubUnderItsItemsSection() throws {

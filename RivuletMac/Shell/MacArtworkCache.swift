@@ -17,22 +17,20 @@ actor MacArtworkCache {
         var waiters: Int
     }
     private var downloads: [URL: Download] = [:]
-    /// Trusts the self-signed certificates a raw-IP or plex.direct server presents, as the API client does.
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.urlCache = urlCache
-        return URLSession(configuration: config, delegate: PlexCertificateDelegate(), delegateQueue: nil)
-    }()
-    private static let urlCache = ArtworkRequest.makeCache()
+    private var generation = 0
 
     private init() {
         images.countLimit = 400
         images.totalCostLimit = 160 * 1024 * 1024
     }
 
-    func clear() {
+    func clear() async {
+        generation += 1
+        for download in downloads.values { download.task.cancel() }
+        downloads.removeAll()
         images.removeAllObjects()
-        Self.urlCache.removeAllCachedResponses()
+        ArtworkRequest.urlCache.removeAllCachedResponses()
+        await FeaturedLogos.invalidateAll()
     }
 
     /// Read synchronously so a recreated tile shows its art on the first frame.
@@ -49,11 +47,7 @@ actor MacArtworkCache {
         }
 
         let task = Task.detached(priority: .userInitiated) { () -> NSImage? in
-            let fetched = url.isFileURL
-                ? (try? Data(contentsOf: url)).map { ($0, URLResponse()) }
-                : try? await Self.session.data(for: ArtworkRequest.request(for: url))
-            guard let (data, response) = fetched,
-                  ((response as? HTTPURLResponse)?.statusCode ?? 200) < 400 else { return nil }
+            guard let data = await ArtworkRequest.data(for: url) else { return nil }
             if let image = Self.decode(data) { return image }
             guard let svg = await SVGRasterizer.decode(data, maxPixelSize: 512) else { return nil }
             return NSImage(cgImage: svg, size: NSSize(width: svg.width, height: svg.height))
@@ -64,12 +58,17 @@ actor MacArtworkCache {
     }
 
     private func wait(for download: Download, url: URL) async -> NSImage? {
+        let generation = self.generation
         let image = await withTaskCancellationHandler {
             await download.task.value
         } onCancel: {
             Task { await self.dropWaiter(for: url, id: download.id) }
         }
-        if downloads[url]?.id == download.id { downloads[url] = nil }
+        guard !Task.isCancelled else { return nil }
+        if generation != self.generation { return await self.image(for: url) }
+        guard !download.task.isCancelled else { return nil }
+        guard downloads[url]?.id == download.id else { return image }
+        downloads[url] = nil
         if let image {
             let pixels = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh }
                 ?? Int(image.size.width * image.size.height)

@@ -87,7 +87,7 @@ struct MacItemArtwork: View {
     /// Widths round up to 120px steps so nearby tile sizes share one cache entry.
     static func url(_ browse: BrowseStore, item: MediaItem, kind: BrowseStore.ArtworkKind,
                     width: CGFloat, aspectRatio: CGFloat, scale: CGFloat) -> URL? {
-        let pixels = max(1, Int((width * scale / 120).rounded(.up))) * 120
+        let pixels = ArtworkSizing.pixelLength(width, scale: scale)
         return browse.artworkURL(for: item, kind: kind, width: pixels, height: Int(CGFloat(pixels) / aspectRatio))
     }
 }
@@ -179,22 +179,18 @@ struct MacProgressBar: View {
 extension View {
     /// Progress bar along the bottom, or the watched check when there is no bar. A show with
     /// episodes left wears their count instead (#658).
-    func macWatchState(_ item: MediaItem) -> some View {
-        overlay(alignment: .bottom) {
+    func macWatchState(_ item: MediaItem, style: MediaBadges.Style = .watchOnly) -> some View {
+        let featured = style == .featured
+        return overlay(alignment: .bottom) {
             if let fraction = item.progressBarFraction {
-                MacProgressBar(fraction: fraction).padding(8)
+                MacProgressBar(fraction: fraction)
+                    .padding(.horizontal, featured ? MacMetrics.featuredFooterInset : 8)
+                    .padding(.vertical, featured ? 14 : 8)
             }
         }
         .overlay(alignment: .topTrailing) {
-            if let count = item.unwatchedEpisodeCount {
-                MacUnwatchedCountPill(count: count)
-            } else if item.progressBarFraction == nil, item.isWatched {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.subheadline)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .black.opacity(0.55))
-                    .padding(6)
-            }
+            MediaBadges(item: item, style: style, checkmarkFont: featured ? .title2 : .subheadline)
+                .padding(featured ? 12 : 6)
         }
     }
 
@@ -207,22 +203,6 @@ extension View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.secondary, lineWidth: 1))
-    }
-}
-
-/// A show's unwatched episodes, in the edition badge's dark capsule.
-private struct MacUnwatchedCountPill: View {
-    let count: Int
-
-    var body: some View {
-        Text(count, format: .number)
-            .font(.caption2.weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(.black.opacity(0.55), in: Capsule())
-            .padding(6)
     }
 }
 
@@ -267,8 +247,7 @@ struct MacPosterCard: View {
         VStack(alignment: .leading, spacing: 6) {
             MacItemArtwork(item: item, kind: item.isMusicItem ? .thumb : .poster, width: width ?? 180, aspectRatio: ratio)
                 .aspectRatio(ratio, contentMode: .fit)
-                .macWatchState(item)
-                .overlay(alignment: .topTrailing) { editionBadge }
+                .macWatchState(item, style: .poster)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .macTileHover()
 
@@ -294,22 +273,6 @@ struct MacPosterCard: View {
 
     /// Plex edition ("Director's Cut"), so two editions sharing a poster tell apart.
     private var edition: String? { MediaItem.shortEdition(item.editionTitle) }
-
-    @ViewBuilder
-    private var editionBadge: some View {
-        if let edition {
-            Text(edition)
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(6)
-                // Below the watched check, which shares this corner.
-                .padding(.top, item.progressBarFraction == nil && item.isWatched ? 22 : 0)
-        }
-    }
 }
 
 /// Continue Watching: art at the tvOS card's 357:277, the logo placed as on tvOS, and progress with
@@ -475,6 +438,7 @@ struct MacShelfHeader: View {
 /// Shared page metrics.
 enum MacMetrics {
     static let pageMargin: CGFloat = 28
+    static let featuredFooterInset: CGFloat = 20
     static let tileGap: CGFloat = 14
     static let posterWidth: CGFloat = 150
     static let landscapeWidth: CGFloat = 300
@@ -483,17 +447,38 @@ enum MacMetrics {
 /// A horizontal row of tiles under a header, with chevron buttons that page it for a mouse.
 /// `tile` receives the item and the tile width.
 struct MacRail<Tile: View>: View {
-    enum Kind { case poster, landscape }
+    enum Kind { case poster, landscape, featured }
+
+    private nonisolated struct FeaturedPosition: Equatable {
+        let leading: Int
+        let edges: Edge.Set
+    }
 
     let title: String
     var hub: MediaHub?
     var kind: Kind = .poster
     let items: [MediaItem]
     var badge: String?
+    var retry: (() -> Void)?
     @ViewBuilder let tile: (MediaItem, CGFloat) -> Tile
+    @State private var viewportID = 0
     @State private var leading = 0
+    @State private var featuredEdges: Edge.Set = .leading
+    @State private var availableWidth: CGFloat = 0
 
-    private var width: CGFloat { kind == .poster ? MacMetrics.posterWidth : MacMetrics.landscapeWidth }
+    private var featuredLayout: FeaturedShelfLayout {
+        FeaturedShelfLayout(desktopWidth: availableWidth, margin: MacMetrics.pageMargin)
+    }
+
+    private var metrics: (width: CGFloat, gap: CGFloat, step: Int) {
+        switch kind {
+        case .poster: return (MacMetrics.posterWidth, MacMetrics.tileGap, 5)
+        case .landscape: return (MacMetrics.landscapeWidth, MacMetrics.tileGap, 3)
+        case .featured:
+            let layout = featuredLayout
+            return (layout.tileWidth, layout.gap, layout.columns)
+        }
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -501,30 +486,54 @@ struct MacRail<Tile: View>: View {
                 HStack {
                     MacShelfHeader(title: title, hub: hub, badge: badge)
                     Spacer()
+                    if let retry { Button("Retry", action: retry).buttonStyle(.borderless) }
                     pager(proxy)
                 }
                 .padding(.horizontal, MacMetrics.pageMargin)
                 ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: MacMetrics.tileGap) {
-                        ForEach(items) { tile($0, width).id($0.id) }
+                    LazyHStack(alignment: .top, spacing: metrics.gap) {
+                        if metrics.width > 0 {
+                            ForEach(items) { tile($0, metrics.width).id($0.id) }
+                        }
                     }
                     .scrollTargetLayout()
                 }
                 .contentMargins(.horizontal, MacMetrics.pageMargin, for: .scrollContent)
                 .scrollIndicators(.hidden)
+                .onGeometryChange(for: CGFloat.self) { [featured = kind == .featured] in
+                    featured ? $0.size.width : 0
+                } action: { availableWidth = $0 }
+                .onScrollGeometryChange(for: FeaturedPosition?.self) { [layout = kind == .featured ? featuredLayout : nil,
+                                                                        count = items.count] scroll in
+                    guard let layout else { return nil }
+                    let offset = scroll.contentOffset.x + scroll.contentInsets.leading
+                    return FeaturedPosition(leading: layout.leadingIndex(at: offset, itemCount: count),
+                                            edges: FeaturedShelfLayout.scrollEdges(in: scroll))
+                } action: { _, position in
+                    guard let position else { return }
+                    leading = position.leading
+                    featuredEdges = position.edges
+                }
+                .id(viewportID)
+                .onChange(of: items.count) { [previous = leading] old, count in
+                    guard kind == .featured, count < old, previous >= count else { return }
+                    // A lazy stack can stay blank if a refresh removes the entire visible page.
+                    leading = 0
+                    viewportID += 1
+                }
             }
         }
     }
 
     @ViewBuilder
     private func pager(_ proxy: ScrollViewProxy) -> some View {
-        let step = kind == .poster ? 5 : 3
+        let step = metrics.step
         HStack(spacing: 4) {
             Button { page(proxy, by: -step) } label: { Image(systemName: "chevron.left") }
-                .disabled(leading == 0)
+                .disabled(kind == .featured ? featuredEdges.contains(.leading) : leading == 0)
                 .accessibilityLabel("Previous")
             Button { page(proxy, by: step) } label: { Image(systemName: "chevron.right") }
-                .disabled(leading + step >= items.count)
+                .disabled(kind == .featured ? featuredEdges.contains(.trailing) : leading + step >= items.count)
                 .accessibilityLabel("Next")
         }
         .buttonStyle(.borderless)
@@ -532,12 +541,21 @@ struct MacRail<Tile: View>: View {
     }
 
     private func page(_ proxy: ScrollViewProxy, by step: Int) {
-        leading = min(max(0, leading + step), max(0, items.count - 1))
-        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(items[leading].id, anchor: .leading) }
+        guard !items.isEmpty else { return }
+        if kind == .featured {
+            leading = featuredLayout.pageStart(leading + step, itemCount: items.count)
+        } else {
+            leading = min(max(0, leading + step), items.count - 1)
+        }
+        let atEnd = kind == .featured && leading > 0 && leading + metrics.step == items.count
+        let target = atEnd ? items.count - 1 : leading
+        withAnimation(.easeInOut(duration: 0.25)) {
+            proxy.scrollTo(items[target].id, anchor: atEnd ? .trailing : .leading)
+        }
     }
 }
 
-/// One Home hub as a titled row: Continue Watching as cards, anything else as posters.
+/// One Home hub as a titled row.
 struct MacShelfView: View {
     let hub: MediaHub
     @EnvironmentObject private var browse: BrowseStore
@@ -551,6 +569,22 @@ struct MacShelfView: View {
             MacRail(title: hub.title, hub: hub.pagingKey != nil ? hub : nil, kind: .landscape, items: items,
                     badge: isMergedContinueWatching ? nil : browse.labels.badge(providerID: hub.providerID)) { item, width in
                 MacTileButton(item: item) { MacContinueCard(item: item, width: width) }
+            }
+        } else if hub.style == .featured {
+            FeaturedShelf(hub: hub) { items, logos, retry, visibilityChanged in
+                MacRail(title: hub.title, kind: .featured, items: items,
+                        badge: browse.labels.badge(providerID: hub.providerID), retry: retry) { item, width in
+                    MacTileButton(item: item) {
+                        FeaturedMediaCard(item: item, items: items, logos: logos,
+                                          logoBounds: CGSize(width: 176, height: 78), width: width,
+                                          footerInset: MacMetrics.featuredFooterInset,
+                                          cached: { MacArtworkCache.shared.cachedImage(for: $0)?.cgImageRepresentation },
+                                          load: { await MacArtworkCache.shared.image(for: $0)?.cgImageRepresentation })
+                        .macWatchState(item, style: .featured)
+                        .onAppear { visibilityChanged(item, true) }
+                        .onDisappear { visibilityChanged(item, false) }
+                    }
+                }
             }
         } else {
             MacRail(title: hub.title, hub: hub.pagingKey != nil ? hub : nil, kind: .poster, items: items,

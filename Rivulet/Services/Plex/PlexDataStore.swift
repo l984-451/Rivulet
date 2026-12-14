@@ -44,6 +44,11 @@ class PlexDataStore: ObservableObject {
     /// Each pinned library's Home rows from `/hubs/promoted` (one request, shared with iOS
     /// through `getPromotedHubs`). Until it answers, `homeHubs` reads `libraryHubs`.
     private var promotedHubs: [String: [PlexHub]] = [:]
+    private var promotedHubOrder = AnswerOrder<String>()
+    var libraryHubOrder = AnswerOrder<String>()
+    // Re-projecting cached rows must not refetch their paginated items.
+    private(set) var promotedRefresh = 0
+    private(set) var libraryRefreshes: [String: Int] = [:]
 
     /// First page of each pinned collection (see `HomeCollectionPins`), keyed
     /// by `Pin.id`. nil means not fetched this session; [] means fetched and
@@ -1089,6 +1094,7 @@ class PlexDataStore: ObservableObject {
             let fetchKeys = Set(librariesNeedingFetch.map { $0.key })
             let cachedLibraries = librariesToFetch.filter { !fetchKeys.contains($0.key) }
             for libraries in [librariesNeedingFetch, cachedLibraries] where !libraries.isEmpty {
+                let ticket = libraryHubOrder.ask()
                 let results = await BoundedFanOut.map(libraries) { library in
                     let sectionId = library.key.replacingOccurrences(of: "/library/sections/", with: "")
                     do {
@@ -1103,6 +1109,7 @@ class PlexDataStore: ObservableObject {
                     }
                 }
                 for (key, hubs) in results where authManager.selectedServerToken == token {
+                    guard let hubs, libraryHubOrder.takes(ticket, for: key) else { continue }
                     await noteLibraryHubFetchResult(key: key, hubs: hubs)
                 }
             }
@@ -1214,31 +1221,31 @@ class PlexDataStore: ObservableObject {
 
     /// One request for every pinned library's Home rows. A failure keeps the last answer.
     private func loadPromotedHubs(serverURL: String, token: String, userId: Int?) async {
+        let ticket = promotedHubOrder.ask()
         let libraries = librariesPinnedToHome
         let ids = libraries.map { $0.key.replacingOccurrences(of: "/library/sections/", with: "") }
         do {
             let byID = try await networkManager.getPromotedHubs(
                 serverURL: serverURL, authToken: token, sectionIDs: ids, userId: userId
             )
-            guard authManager.selectedServerToken == token else { return }
+            guard !Task.isCancelled, authManager.selectedServerToken == token,
+                  promotedHubOrder.takes(ticket, for: token) else { return }
             var hubs: [String: [PlexHub]] = [:]
             for (library, id) in zip(libraries, ids) { hubs[library.key] = byID[id] }
             #if DEBUG
             hubs = hubs.mapValues { TVScreenshotMode.demoTitles($0) }
             #endif
             promotedHubs = hubs
+            promotedRefresh += 1
             projectHomeItems()
         } catch {
             DiagLog.error(.home, "Promoted hubs failed: \(DiagLog.describe(error))")
         }
     }
 
-    /// Applies one library's hub-fetch outcome. Failure (nil) keeps the last-known hubs.
-    /// The disk write lives here because every successful fetch passes through (#315).
-    private func noteLibraryHubFetchResult(key: String, hubs: [PlexHub]?) async {
-        guard var hubs else { return }
+    private func noteLibraryHubFetchResult(key: String, hubs: [PlexHub]) async {
         #if DEBUG
-        hubs = TVScreenshotMode.demoTitles(hubs)
+        let hubs = TVScreenshotMode.demoTitles(hubs)
         #endif
         libraryHubs[key] = hubs
         recordFetch(for: "libraryHubs:\(key)")
@@ -1415,6 +1422,7 @@ class PlexDataStore: ObservableObject {
                 metas: items
             ))
         }
+        libraryRefreshes[key] = libraryHubOrder.acceptedTicket(for: key)
         libraryItemsByKey[key] = rail
         // Bump so library-mode home observers (which watch libraryHubsVersion)
         // re-apply their snapshot from the refreshed per-library projection.

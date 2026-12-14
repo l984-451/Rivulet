@@ -15,7 +15,7 @@ import Foundation
 
 nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     var id: MediaItemRef { ref }
-    let ref: MediaItemRef
+    private(set) var ref: MediaItemRef
     let kind: MediaKind
 
     let title: String
@@ -33,8 +33,8 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     let isMusic: Bool?
 
     // Hierarchy
-    let parentRef: MediaItemRef?         // season → show, episode → season
-    let grandparentRef: MediaItemRef?    // episode → show
+    private(set) var parentRef: MediaItemRef?         // season → show, episode → season
+    private(set) var grandparentRef: MediaItemRef?    // episode → show
     /// Show title for episodes and seasons. Optional so stored items
     /// (Recently Searched) encoded before it existed still decode.
     let seriesTitle: String?
@@ -117,6 +117,17 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
         self.genres = genres
         self.externalIDs = externalIDs
         self.libraryID = libraryID
+    }
+
+    func withProviderID(_ providerID: String) -> Self {
+        func updated(_ ref: MediaItemRef) -> MediaItemRef {
+            MediaItemRef(providerID: providerID, itemID: ref.itemID)
+        }
+        var copy = self
+        copy.ref = updated(ref)
+        copy.parentRef = parentRef.map(updated)
+        copy.grandparentRef = grandparentRef.map(updated)
+        return copy
     }
 }
 

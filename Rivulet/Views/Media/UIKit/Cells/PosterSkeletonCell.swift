@@ -2,7 +2,6 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 // Loading placeholder at the end of a paginating hub row, resting where the tile's artwork does.
-// `configure(isContinueWatching:)` picks a portrait poster with two title rows or a landscape card.
 
 import UIKit
 
@@ -14,6 +13,7 @@ final class PosterSkeletonCell: UICollectionViewCell {
         case poster
         case music
         case continueWatching
+        case featured
     }
 
     private let posterPlaceholder = UIView()
@@ -91,12 +91,14 @@ final class PosterSkeletonCell: UICollectionViewCell {
         case .poster: tile = MediaRowMetrics.poster
         case .music: tile = MediaRowMetrics.music
         case .continueWatching: tile = MediaRowMetrics.continueWatching
+        case .featured: tile = MediaRowMetrics.featured
         }
         posterWidthConstraint.constant = tile.art.width
         posterHeightConstraint.constant = tile.art.height
         stackLeadingConstraint.constant = (tile.frame.width - tile.art.width) / 2
         stackTopConstraint.constant = (tile.frame.height - tile.art.height) / 2
-        titleRow1.isHidden = layout == .continueWatching
-        titleRow2.isHidden = layout == .continueWatching
+        let hidesCaptions = layout == .continueWatching || layout == .featured
+        titleRow1.isHidden = hidesCaptions
+        titleRow2.isHidden = hidesCaptions
     }
 }

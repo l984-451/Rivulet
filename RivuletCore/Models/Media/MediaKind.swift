@@ -19,4 +19,15 @@ nonisolated enum MediaKind: String, Sendable, Hashable, Codable {
     case playlist
     case person
     case unknown
+
+    var titleKindLabel: String {
+        switch self {
+        case .movie: return String(localized: "Movie")
+        case .show, .season, .episode: return String(localized: "TV Show")
+        case .collection: return String(localized: "Collection")
+        case .playlist: return String(localized: "Playlist")
+        case .person: return String(localized: "Person")
+        case .unknown: return ""
+        }
+    }
 }

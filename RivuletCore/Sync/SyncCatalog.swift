@@ -37,7 +37,7 @@ nonisolated enum SyncCatalog {
         "showLibraryRecommendations", "enablePersonalizedRecommendations", "showDiscoverTab", "showWatchlistTab", "showFavoritesTab", "showWatchTogetherTab",
         // Playback
         "autoplayLimit", "autoplayCountdown", "atTheCredits", "promptResumeOrRestart",
-        "continueWatchingInstantResume", "pauseScreen", "skipPreviewCarousel", "showPosterTitles", "useIntroDB", "cinemaTrailersCount",
+        "continueWatchingInstantResume", "pauseScreen", "hidePlaybackControlsOnStart", "skipPreviewCarousel", "showPosterTitles", "useIntroDB", "cinemaTrailersCount",
         "detailRatingSource", "generatedSubtitlesFallback",
         "showSkipIntro", "showSkipRecap", "showSkipAds",
         "autoSkipIntro", "autoSkipRecap", "autoSkipAds",

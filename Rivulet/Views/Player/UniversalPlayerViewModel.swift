@@ -76,7 +76,15 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Touch-surface double tap zooms the picture to fill the screen (#589). Kept for the session.
     @Published var fillsScreen = false
 
-    @Published var showControls = true {
+    static let hidePlaybackControlsOnStartKey = "hidePlaybackControlsOnStart"
+    static var hidePlaybackControlsOnStart: Bool {
+        get { SettingsStore.bool(hidePlaybackControlsOnStartKey, default: false) }
+        set { SettingsStore.setBool(hidePlaybackControlsOnStartKey, newValue) }
+    }
+
+    private let startsWithControlsHidden: Bool
+
+    @Published var showControls: Bool {
         didSet {
             // Focus mode cannot outlive visible controls.
             if !showControls { controlsFocusActive = false }
@@ -952,6 +960,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         cinemaAdvancedGeneration = itemGeneration
         activeMarker = nil
         showSkipButton = false
+        if startsWithControlsHidden && !isRailPanelOpen { showControls = false }
         nextEpisode = cinemaQueue.isEmpty ? cinemaFeature : cinemaQueue.removeFirst()
         await playNextEpisode()
     }
@@ -1017,6 +1026,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         self.playQueue = playQueue
         self.loadingArtImage = loadingArtImage
         self.loadingThumbImage = loadingThumbImage
+        let hideControls = Self.hidePlaybackControlsOnStart
+        self.startsWithControlsHidden = hideControls
+        self.showControls = !hideControls
         // The server's duration until the engine reports its own, so the bar's
         // fill shows with the first times instead of a second after them.
         self.duration = Self.metadataDuration(metadata)
@@ -5620,6 +5632,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             if activeMarker == nil {
                 activeMarker = PlexMarker(type: "cinemaExtra")
                 showSkipButton = true
+                // Keep the first frame clear while leaving Skip available in the controls.
+                if startsWithControlsHidden { dismissSkipPill() }
             }
             return
         }

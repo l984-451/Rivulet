@@ -15,10 +15,11 @@ struct CinemaHandoffTests {
         """.utf8))
     }
 
-    @Test(arguments: [false, true])
-    func failingSecondClipPreservesTheRemainingCinemaQueue(_ hasThirdClip: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func failingSecondClipPreservesTheRemainingCinemaQueue(_ hasThirdClip: Bool, _ skipFirst: Bool) async throws {
         let defaults = UserDefaults.standard
-        let keys = [CinemaExtras.countKey, StreamingQuality.homeKey, StreamingQuality.awayKey]
+        let controlsKey = UniversalPlayerViewModel.hidePlaybackControlsOnStartKey
+        let keys = [CinemaExtras.countKey, StreamingQuality.homeKey, StreamingQuality.awayKey, controlsKey]
         let previous = keys.map { defaults.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, previous) {
@@ -26,6 +27,7 @@ struct CinemaHandoffTests {
             }
         }
         defaults.set(3, forKey: CinemaExtras.countKey)
+        defaults.set(true, forKey: controlsKey)
         defaults.set(StreamingQuality.original.rawValue, forKey: StreamingQuality.homeKey)
         defaults.set(StreamingQuality.original.rawValue, forKey: StreamingQuality.awayKey)
 
@@ -50,7 +52,17 @@ struct CinemaHandoffTests {
 
         await vm.startPlayback()
         #expect(loaded == ["22"])
-        await vm.finishPlayback()
+        #expect(!vm.showControls)
+        vm.checkMarkers(at: 0)
+        #expect(vm.showSkipButton)
+        #expect(vm.skipPillDismissed)
+        #expect(!vm.skipPillOwnsFocus)
+        if skipFirst {
+            vm.showControlsTemporarily()
+            await vm.skipActiveMarker()
+        } else {
+            await vm.finishPlayback()
+        }
         if hasThirdClip {
             #expect(loaded == ["22", "23", "24"])
             #expect(vm.metadata.ratingKey == "24")
@@ -59,6 +71,7 @@ struct CinemaHandoffTests {
         #expect(loaded == (hasThirdClip ? ["22", "23", "24", "100"] : ["22", "23", "100"]))
         #expect(vm.metadata.ratingKey == "100")
         #expect(vm.isPlayingCinemaExtra == false)
+        #expect(!vm.showControls)
         #expect(vm.playbackState == .playing)
     }
 }

@@ -581,12 +581,17 @@ enum SettingsContent {
                     if on { SpeechModelStore.shared.prepare() }
                     (vc as? SettingsPageViewController)?.reloadRows()
                 })),
-            .header("Resume"),
+            .header("Playback Start"),
             toggle("instantResume", "Instant Resume", key: "continueWatchingInstantResume", default: true),
             // The prompt only has anything to interrupt while a Continue
             // Watching tile plays on Select, so it dims with Instant Resume off.
             toggle("promptResumeOrRestart", "Resume or Restart Prompt", key: "promptResumeOrRestart", default: false,
                    enabledWhen: { SettingsStore.bool("continueWatchingInstantResume", default: true) }),
+            SettingsRowItem(id: UniversalPlayerViewModel.hidePlaybackControlsOnStartKey, title: "Startup Controls",
+                            kind: .cycle(value: {
+                                UniversalPlayerViewModel.hidePlaybackControlsOnStart
+                                    ? String(localized: "Hidden") : String(localized: "Shown")
+                            }, next: { UniversalPlayerViewModel.hidePlaybackControlsOnStart.toggle() })),
             .header("Pause"),
             toggle("pauseScreen", "Pause Screen", key: UniversalPlayerViewModel.pauseScreenKey, default: true),
             .header("Streaming Quality"),

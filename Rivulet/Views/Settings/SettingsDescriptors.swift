@@ -296,6 +296,10 @@ enum SettingsDescriptorStore {
             icon: "moon.zzz",
             description: "How many more episodes play on their own after the one you picked."
         ),
+        UniversalPlayerViewModel.hidePlaybackControlsOnStartKey: SettingDescriptor(
+            icon: "play.rectangle",
+            description: "Choose whether the playback controls appear when a video starts."
+        ),
         "skipLength": SettingDescriptor(
             icon: "forward.fill",
             description: "How far a single Right press skips ahead during playback."

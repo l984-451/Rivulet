@@ -6977,6 +6977,8 @@
         }
       }
     },
+    "Choose whether the playback controls appear when a video starts." : {
+    },
     "Choose what the hero shows. Pick more than one to mix them. Turn all off to hide the hero." : {
       "localizations" : {
         "de" : {
@@ -16419,6 +16421,8 @@
         }
       }
     },
+    "Hidden" : {
+    },
     "Hide from Sidebar" : {
       "localizations" : {
         "de" : {
@@ -23873,6 +23877,28 @@
         }
       }
     },
+    "Playback Start" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabestart"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Έναρξη αναπαραγωγής"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Démarrage de la lecture"
+          }
+        }
+      }
+    },
     "Playback Stopped" : {
       "localizations" : {
         "de" : {
@@ -31133,6 +31159,8 @@
         }
       }
     },
+    "Shown" : {
+    },
     "Shows" : {
       "localizations" : {
         "de" : {
@@ -33154,6 +33182,8 @@
           }
         }
       }
+    },
+    "Startup Controls" : {
     },
     "Starting Soon" : {
       "localizations" : {

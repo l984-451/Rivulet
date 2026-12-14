@@ -1322,7 +1322,7 @@
 			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
 			requirement = {
 				kind = exactVersion;
-				version = 7.78.0;
+				version = 7.83.0;
 			};
 			traits = (
 				DolbyVisionFelCurves,

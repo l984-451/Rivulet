@@ -8,6 +8,14 @@ import UIKit
 
 @MainActor
 struct PosterViewCornerTests {
+    @Test func legacyAppleTVsMaskTheFocusEffect() {
+        #expect(RoundedPoster.needsFocusMask(model: "AppleTV5,3"))
+        #expect(RoundedPoster.needsFocusMask(model: "AppleTV6,2"))
+        #expect(!RoundedPoster.needsFocusMask(model: "AppleTV11,1"))
+        #expect(!RoundedPoster.needsFocusMask(model: "AppleTV14,1"))
+        #expect(!RoundedPoster.needsFocusMask(model: "AppleTV18,1"))
+    }
+
     @Test(arguments: [false, true])
     func onlyMaskedPostersRefreshAfterArtworkArrives(masked: Bool) throws {
         let poster = MaskTrackingPoster()
@@ -26,6 +34,13 @@ struct PosterViewCornerTests {
         #expect(maskSource === (masked ? artwork : nil))
     }
 
+    @Test func watchlistKeepsTheFocusPolicyOnReuse() throws {
+        let cell = WatchlistPosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
+        cell.prepareForReuse()
+        let imageView = try #require(cell.previewArtworkView as? UIImageView)
+        #expect(imageView.masksFocusEffectToContents == RoundedPoster.masksFocusEffectToContents)
+    }
+
     @Test(arguments: [false, true], [false, true])
     func nativeOverlayAndCornersSurviveArtworkReplacementAndReuse(isMusic: Bool, masked: Bool) throws {
         let tile = isMusic ? MediaRowMetrics.music : MediaRowMetrics.poster
@@ -37,7 +52,7 @@ struct PosterViewCornerTests {
         item.viewOffset = 1_800_000
         cell.configure(item: item)
         let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
-        #expect(poster.imageView.masksFocusEffectToContents)
+        #expect(poster.imageView.masksFocusEffectToContents == RoundedPoster.masksFocusEffectToContents)
         poster.imageView.masksFocusEffectToContents = masked
         let overlay = cell.previewArtworkView
         let originalClipping = poster.imageView.clipsToBounds

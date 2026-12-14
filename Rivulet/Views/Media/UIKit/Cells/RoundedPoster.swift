@@ -3,7 +3,8 @@
 
 // Poster artwork with the Apple TV app's 20 pt corner drawn into the image (#581, #818).
 // TVPosterView ignores a corner set on its image view and clips to the system corner,
-// which is 20 pt on tvOS 27 but about 6 pt on tvOS 26; the Apple TV app is 20 pt on both.
+// about 6 pt on tvOS 26 (#818), so the corner must live in the artwork. With it there,
+// the focus mask can be off: the Liquid Glass rim then follows the artwork's corner.
 // Outside the corner the artwork keeps its own transparency.
 
 import TVUIKit
@@ -15,8 +16,8 @@ extension TVPosterView {
         let imageView = self.imageView
         guard imageView.masksFocusEffectToContents else { return }
 
-        // The focus mask keeps the transparent placeholder's alpha, which hides the
-        // shine; turning it off and on again rebuilds it from the artwork (#961).
+        // The mask keeps the transparent placeholder's alpha, which hides the shine;
+        // turning it off and on again rebuilds it from the artwork.
         imageView.masksFocusEffectToContents = false
         imageView.masksFocusEffectToContents = true
     }
@@ -34,10 +35,22 @@ nonisolated enum RoundedPoster {
 
     private static let queue = DispatchQueue(label: "rivulet.rounded-poster", qos: .userInitiated)
 
-    /// For overlays drawn over the poster. Not for the poster's image view: TVPosterView
-    /// ignores a corner set there, and turning off its focus mask (1.3.1) squared the
-    /// corners of a focused poster. The image view keeps its defaults and the corner
-    /// drawn into the artwork, as in 7e3fff3 (#581, #818).
+    /// Apple TV HD and the first Apple TV 4K have no Liquid Glass and need the mask to keep
+    /// the highlight inside the corner; on every later box the mask would hide the rim.
+    static let masksFocusEffectToContents: Bool = {
+        var system = utsname()
+        guard uname(&system) == 0 else { return true }
+        let model = withUnsafeBytes(of: system.machine) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return needsFocusMask(model: model)
+    }()
+
+    static func needsFocusMask(model: String) -> Bool {
+        model == "AppleTV5,3" || model == "AppleTV6,2"
+    }
+
+    /// For overlays drawn over the poster, never the poster's image view (see the top).
     @MainActor
     static func configureViewCorners(_ view: UIView) {
         view.cornerConfiguration = .uniformCorners(radius: .fixed(cornerRadius))

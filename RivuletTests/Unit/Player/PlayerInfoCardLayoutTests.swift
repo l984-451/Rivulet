@@ -39,10 +39,10 @@ struct PlayerInfoCardLayoutTests {
         var requests = [URL]()
         let card = PlayerInfoCardView(content: .init(
             posterURL: missing, title: "Episode", summary: nil, genre: nil, runtime: nil,
-            badges: [], layout: .adaptiveArtwork, fallbackPosterURLs: [fallback])) { url in
+            badges: [], layout: .adaptiveArtwork, fallbackPosterURLs: [fallback]), loadArtwork: { url in
                 requests.append(url)
                 return url == fallback ? image : nil
-            }
+            })
         let host = layout(card)
         let poster = try #require(card.subviews.compactMap { $0 as? UIImageView }.first)
         #expect(poster.isHidden)
@@ -67,22 +67,21 @@ struct PlayerInfoCardLayoutTests {
     @Test
     func removingInfoCardCancelsItsPendingArtworkLoad() async throws {
         let url = try #require(URL(string: "https://artwork.test/pending"))
-        var finishLoad: CheckedContinuation<Void, Never>?
-        defer { finishLoad?.resume() }
+        let load = PlayerResultGate<Void>()
+        defer { load.resolve(()) }
         var wasCancelled: Bool?
         var card: PlayerInfoCardView? = PlayerInfoCardView(content: .init(
             posterURL: url, title: "Episode", summary: nil, genre: nil, runtime: nil,
-            badges: [], layout: .adaptiveArtwork)) { _ in
-                await withCheckedContinuation { finishLoad = $0 }
+            badges: [], layout: .adaptiveArtwork), loadArtwork: { _ in
+                await load.wait()
                 wasCancelled = Task.isCancelled
                 return nil
-            }
+            })
         weak var dismissedCard = card
-        try await waitForPlayerCondition { finishLoad != nil }
+        try await load.waitUntilRequested()
         card = nil
         #expect(dismissedCard == nil)
-        finishLoad?.resume()
-        finishLoad = nil
+        load.resolve(())
         try await waitForPlayerCondition { wasCancelled != nil }
         #expect(wasCancelled == true)
     }

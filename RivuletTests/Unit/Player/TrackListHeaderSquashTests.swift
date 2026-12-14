@@ -115,19 +115,12 @@ final class CardChoiceSubmenuScrollTests: XCTestCase {
         XCTAssertTrue(list.allowsSettingsMenuSwitch(from: option))
     }
 
+    @MainActor
     func testLanguageCentersASelectionAlreadyVisibleAtTheBottom() {
         let tracks = (1...12).map { MediaTrack(id: $0, name: "Track \($0)", codec: "srt") }
         let list = CardTrackListView.subtitleMenu(tracks: tracks, selectedTrackId: 5, onTrackId: 5, onSelect: { _ in })
-        let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
-        list.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(list)
-        NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: host.topAnchor),
-            list.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            list.widthAnchor.constraint(equalToConstant: 480),
-            list.heightAnchor.constraint(equalToConstant: 506),
-        ])
-        host.layoutIfNeeded()
+        let host = layoutSubtitleMenu(list)
+        defer { withExtendedLifetime(host) {} }
 
         guard let parentScroll = menuScrollView(in: list),
               let parentRows = parentScroll.subviews.compactMap({ $0 as? UIStackView }).first,
@@ -173,7 +166,7 @@ struct SubtitleLanguageMenuTests {
         let window = try TestKeyWindow(rootViewController: controller)
         menu.frame = CGRect(x: 100, y: 100, width: 480, height: 506)
         controller.view.addSubview(menu)
-        let language = try #require(rows(in: menu).first { $0.showsChevron })
+        let language = try #require(trackRows(in: menu).first { $0.showsChevron })
         controller.initialFocus = language
         window.makeKeyAndVisible()
         defer { window.restorePreviousWindow() }
@@ -184,11 +177,11 @@ struct SubtitleLanguageMenuTests {
         try await waitForPlayerCondition { focus.focusedItem === language }
         controller.initialFocus = nil
         language.onTap?()
-        let selectedTrack = try #require(rows(in: menu).first { $0.row.trackId == 18 })
+        let selectedTrack = try #require(trackRows(in: menu).first { $0.row.trackId == 18 })
         try await waitForPlayerCondition { focus.focusedItem === selectedTrack }
 
         try #require(menu.handleMenuPress())
-        let parentLanguage = try #require(rows(in: menu).first { $0.showsChevron })
+        let parentLanguage = try #require(trackRows(in: menu).first { $0.showsChevron })
         try await waitForPlayerCondition { focus.focusedItem === parentLanguage }
     }
 
@@ -196,17 +189,8 @@ struct SubtitleLanguageMenuTests {
     func backRestoresTheParentAfterScrollingLanguage() throws {
         let tracks = (1...20).map { MediaTrack(id: $0, name: "Track \($0)", codec: "srt") }
         let menu = CardTrackListView.subtitleMenu(tracks: tracks, selectedTrackId: 18, onTrackId: 18) { _ in }
-        let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
-        menu.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(menu)
-        NSLayoutConstraint.activate([
-            menu.topAnchor.constraint(equalTo: host.topAnchor),
-            menu.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            menu.widthAnchor.constraint(equalToConstant: 480),
-            menu.heightAnchor.constraint(equalToConstant: 506),
-        ])
-        host.layoutIfNeeded()
-        let language = try #require(rows(in: menu).first { $0.showsChevron })
+        let host = layoutSubtitleMenu(menu)
+        let language = try #require(trackRows(in: menu).first { $0.showsChevron })
         language.onTap?()
         host.layoutIfNeeded()
         let scroll = try #require(menu.subviews.last?.subviews.compactMap { $0 as? UIScrollView }.first)
@@ -215,7 +199,7 @@ struct SubtitleLanguageMenuTests {
 
         #expect(menu.handleMenuPress())
         #expect(scroll.isDescendant(of: menu) == false)
-        let parentLanguage = try #require(rows(in: menu).first { $0.showsChevron })
+        let parentLanguage = try #require(trackRows(in: menu).first { $0.showsChevron })
         #expect(menu.preferredFocusEnvironments.first as? UIView === parentLanguage)
         #expect(menu.handleMenuPress() == false)
     }
@@ -236,30 +220,40 @@ struct SubtitleLanguageMenuTests {
                                                 in: host, aboveRail: anchor, towards: anchor)
         var dismissed = false
         panel.onDismiss = { dismissed = true }
-        let language = try #require(rows(in: menu).first { $0.showsChevron })
+        let language = try #require(trackRows(in: menu).first { $0.showsChevron })
         language.onTap?()
-        #expect(rows(in: menu).compactMap { $0.row.trackId } == [2, 1])
-        let finnish = try #require(rows(in: menu).first { $0.row.trackId == 2 })
+        #expect(trackRows(in: menu).compactMap { $0.row.trackId } == [2, 1])
+        let finnish = try #require(trackRows(in: menu).first { $0.row.trackId == 2 })
         finnish.onTap?()
         #expect(picked == 2)
         panel.completeSubtitleSelection(picked)
         #expect(!dismissed)
-        let parentLanguage = try #require(rows(in: menu).first { $0.showsChevron })
+        let parentLanguage = try #require(trackRows(in: menu).first { $0.showsChevron })
         #expect(parentLanguage.row.subtitle == "Finnish")
         #expect(menu.preferredFocusEnvironments.first as? UIView === parentLanguage)
         parentLanguage.onTap?()
-        #expect(rows(in: menu).first { $0.row.trackId == 2 }?.isChecked == true)
+        #expect(trackRows(in: menu).first { $0.row.trackId == 2 }?.isChecked == true)
 
         try #require(menu.handleMenuPress())
-        let off = try #require(rows(in: menu).first { $0.row.trackId == nil && !$0.showsChevron })
+        let off = try #require(trackRows(in: menu).first { $0.row.trackId == nil && !$0.showsChevron })
         off.onTap?()
         #expect(picked == nil)
         panel.completeSubtitleSelection(picked)
         #expect(dismissed)
     }
+}
 
-    private func rows(in view: UIView) -> [CardTrackRowButton] {
-        if let row = view as? CardTrackRowButton { return [row] }
-        return view.subviews.flatMap(rows)
-    }
+@MainActor
+private func layoutSubtitleMenu(_ menu: CardTrackListView) -> UIWindow {
+    let host = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    menu.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(menu)
+    NSLayoutConstraint.activate([
+        menu.topAnchor.constraint(equalTo: host.topAnchor),
+        menu.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+        menu.widthAnchor.constraint(equalToConstant: 480),
+        menu.heightAnchor.constraint(equalToConstant: 506),
+    ])
+    host.layoutIfNeeded()
+    return host
 }

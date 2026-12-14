@@ -6,7 +6,6 @@
 //  RivuletTests
 //
 
-import SwiftUI
 import Testing
 import UIKit
 import XCTest
@@ -698,10 +697,11 @@ final class ProviderPlaybackSourceTests: XCTestCase {
 
 @MainActor
 struct ProviderPlayerDeliveryTests {
+    private let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
+
     @Test
     func stoppingPlaybackClearsActiveShuttleScrubbing() {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
-        let vm = makePlayer(provider)
+        let vm = makePlayer()
         vm.scrubInDirection(forward: true)
         #expect(vm.isScrubbing)
         #expect(vm.scrubSpeed == 1)
@@ -714,7 +714,6 @@ struct ProviderPlayerDeliveryTests {
 
     @Test
     func lateFramesCannotReplaceNewerFramesOrSurviveCancellation() async throws {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
         let older = PlayerResultGate<CGImage?>()
         let cancelled = PlayerResultGate<CGImage?>()
         defer {
@@ -731,7 +730,7 @@ struct ProviderPlayerDeliveryTests {
             default: nil
             }
         }
-        let vm = makePlayer(provider)
+        let vm = makePlayer()
         vm.startScrubbing()
         let early = try #require(vm.loadThumbnail(for: 1))
         try await older.waitUntilRequested()
@@ -753,12 +752,11 @@ struct ProviderPlayerDeliveryTests {
 
     @Test
     func missingEpisodeGenreUsesTheSeriesFromFetchedDetailAndReusesTheRequest() async {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
         let episodeListing = JellyfinFixtures.mediaItem("e1", kind: .episode)
         let episodeDetail = JellyfinFixtures.mediaItem("e1", kind: .episode, grandparent: "show")
         let show = JellyfinFixtures.mediaItem("show", kind: .show)
         provider.detailResult = detail(show, genres: [" ", " Drama ", "Comedy"])
-        let vm = makePlayer(provider, item: episodeListing, detailItem: episodeDetail)
+        let vm = makePlayer(item: episodeListing, detailItem: episodeDetail)
 
         #expect(vm.infoGenre == nil)
         #expect(await vm.resolvedInfoGenre(for: vm.itemGeneration) == "Drama")
@@ -800,7 +798,6 @@ struct ProviderPlayerDeliveryTests {
 
     @Test(arguments: SeriesLoad.allCases)
     func stoppingPlaybackCancelsTheSharedSeriesRequest(_ load: SeriesLoad) async throws {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
         let gate = PlayerResultGate<Void>()
         let cancellation = PlayerResultGate<Bool>()
         defer { gate.resolve(()) }
@@ -810,7 +807,7 @@ struct ProviderPlayerDeliveryTests {
             await cancellation.resolve(Task.isCancelled)
             return show
         }
-        let vm = makePlayer(provider, item: episode("e1", number: 1))
+        let vm = makePlayer(item: episode("e1", number: 1))
         let initialTrivia = try #require(ScrubStatesProbe.fixtureTrivia)
         if load == .trivia { vm.debugSetInsightsTrivia(initialTrivia) }
         let pending = Task {
@@ -835,13 +832,12 @@ struct ProviderPlayerDeliveryTests {
 
     @Test
     func retryingPlaybackKeepsThePendingInsightsCastLookup() async throws {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
         let gate = PlayerResultGate<MediaItemDetail>()
         let lead = MediaPerson(id: "lead", name: "Series Lead", role: nil, imageURL: nil, providerID: provider.id)
         let show = detail(JellyfinFixtures.mediaItem("show", kind: .show), cast: [lead])
         defer { gate.resolve(show) }
         provider.detailResultFor = { _ in await gate.wait() }
-        let vm = makePlayer(provider, item: episode("e1", number: 1))
+        let vm = makePlayer(item: episode("e1", number: 1))
         let pendingCast = Task { await vm.loadInsightsCast() }
         try await gate.waitUntilRequested()
 
@@ -893,7 +889,6 @@ struct ProviderPlayerDeliveryTests {
 
     @Test
     func infoPaneClosesWhenPlaybackAdvancesToAnotherEpisode() async throws {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
         let current = episode("e1", number: 1)
         let next = episode("e2", number: 2)
         provider.childrenByParent["season"] = [current, next]
@@ -902,15 +897,10 @@ struct ProviderPlayerDeliveryTests {
                                    fileName: nil, videoResolution: nil, videoTracks: [], audioTracks: [], subtitleTracks: [],
                                    streamKind: .directPlay, streamURL: URL(fileURLWithPath: "/episode.mkv"))
         provider.streamResult = StreamInfo(source: playable, playSessionID: nil, trackInfoAvailable: true)
-        let vm = makePlayer(provider, item: current)
+        let vm = makePlayer(item: current)
         defer { vm.stopPlayback() }
         vm.playbackRouteStart = { vm, _, _ in vm.updatePlaybackState(.playing) }
-        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
-                                                       inputCoordinator: PlaybackInputCoordinator())
-        controller.view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        controller.view.layoutIfNeeded()
-        let rail = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailView }.first)
-        rail.alpha = 1
+        let (controller, rail) = try makePlayerWithRail(vm)
         rail.infoButton.onPress?()
         let panel = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailPanelView }.last)
         try #require(panel.isUserInteractionEnabled)
@@ -929,23 +919,17 @@ struct ProviderPlayerDeliveryTests {
 
     @Test(arguments: SubtitleSearchNavigation.allCases)
     func subtitleSearchRespectsMenuNavigation(_ navigation: SubtitleSearchNavigation) async throws {
-        let provider = StubMediaProvider(id: "jellyfin:srv", kind: .jellyfin)
         let gate = PlayerResultGate<[SubtitleSearchResult]>()
         defer { gate.resolve([]) }
         provider.subtitleSearchHandler = { _, _ in await gate.wait() }
         let current = episode("e1", number: 1)
-        let vm = makePlayer(provider, item: current)
+        let vm = makePlayer(item: current)
         await vm.refreshSubtitleSearchAvailability()
-        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
-                                                       inputCoordinator: PlaybackInputCoordinator())
-        controller.view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        controller.view.layoutIfNeeded()
-        let rail = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailView }.first)
-        rail.alpha = 1
+        let (controller, rail) = try makePlayerWithRail(vm)
         rail.subtitlesButton.onPress?()
         let panel = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailPanelView }.last)
         let searchTitle = String(localized: "Search for Subtitles")
-        let row = try #require(rows(in: panel).first { $0.row.title == searchTitle })
+        let row = try #require(trackRows(in: panel).first { $0.row.title == searchTitle })
         let pending = try #require(controller.searchSubtitles(from: row))
         try await gate.waitUntilRequested()
         #expect(controller.searchSubtitles(from: row) == nil)
@@ -968,7 +952,7 @@ struct ProviderPlayerDeliveryTests {
             panel.dismissPanel()
             #expect(row.row.title == searchTitle)
         case .openStyle, .returnFromStyle:
-            let style = try #require(rows(in: panel).first { $0.row.title == String(localized: "Style") })
+            let style = try #require(trackRows(in: panel).first { $0.row.title == String(localized: "Style") })
             let openStyle = try #require(style.onTap)
             openStyle()
             try #require(row.isDescendant(of: panel) == false)
@@ -980,7 +964,7 @@ struct ProviderPlayerDeliveryTests {
         let result = SubtitleSearchResult(id: "result", title: "Subtitle result", language: nil, format: nil,
                                           isHearingImpaired: false, isForced: false)
         if navigation == .returnFromStyle {
-            let retryRow = try #require(rows(in: panel).first { $0.row.title == searchTitle })
+            let retryRow = try #require(trackRows(in: panel).first { $0.row.title == searchTitle })
             let retryGate = PlayerResultGate<[SubtitleSearchResult]>()
             defer { retryGate.resolve([]) }
             provider.subtitleSearchHandler = { _, _ in await retryGate.wait() }
@@ -989,37 +973,41 @@ struct ProviderPlayerDeliveryTests {
             gate.resolve([result])
             await pending.value
             #expect(pending.isCancelled)
-            #expect(!rows(in: controller.view).contains { $0.row.title == result.displayTitle })
+            #expect(!trackRows(in: controller.view).contains { $0.row.title == result.displayTitle })
             #expect(controller.searchSubtitles(from: retryRow) == nil)
             retryGate.resolve([])
             await retry.value
-            #expect(rows(in: controller.view).contains { $0.row.title == String(localized: "No Subtitles Found") })
+            #expect(trackRows(in: controller.view).contains { $0.row.title == String(localized: "No Subtitles Found") })
             return
         }
         gate.resolve([result])
         await pending.value
         #expect(row.row.title == searchTitle)
-        #expect(rows(in: controller.view).contains { $0.row.title == result.displayTitle } == (navigation == .stayOnMenu))
+        #expect(trackRows(in: controller.view).contains { $0.row.title == result.displayTitle } == (navigation == .stayOnMenu))
         if navigation == .openStyle {
             try #require(panel.contentHandlesMenuPress())
-            let retryRow = try #require(rows(in: panel).first { $0.row.title == searchTitle })
+            let retryRow = try #require(trackRows(in: panel).first { $0.row.title == searchTitle })
             provider.subtitleSearchHandler = { _, _ in [] }
             let retry = try #require(controller.searchSubtitles(from: retryRow))
             await retry.value
-            #expect(rows(in: controller.view).contains { $0.row.title == String(localized: "No Subtitles Found") })
+            #expect(trackRows(in: controller.view).contains { $0.row.title == String(localized: "No Subtitles Found") })
         }
     }
 
-    private func rows(in view: UIView) -> [CardTrackRowButton] {
-        if let row = view as? CardTrackRowButton { return [row] }
-        return view.subviews.flatMap(rows)
+    private func makePlayerWithRail(_ vm: UniversalPlayerViewModel) throws -> (PlayerContainerViewController, PlayerRailView) {
+        let controller = makeTestPlayerController(vm)
+        controller.view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        controller.view.layoutIfNeeded()
+        let rail = try #require(controller.view.subviews.compactMap { $0 as? PlayerRailView }.first)
+        rail.alpha = 1
+        return (controller, rail)
     }
 
     private func episode(_ id: String, number: Int) -> MediaItem {
-        MediaItem(ref: MediaItemRef(providerID: "jellyfin:srv", itemID: id), kind: .episode, title: id,
+        MediaItem(ref: MediaItemRef(providerID: provider.id, itemID: id), kind: .episode, title: id,
                   sortTitle: nil, overview: nil, year: nil, runtime: 100,
-                  parentRef: MediaItemRef(providerID: "jellyfin:srv", itemID: "season"),
-                  grandparentRef: MediaItemRef(providerID: "jellyfin:srv", itemID: "show"),
+                  parentRef: MediaItemRef(providerID: provider.id, itemID: "season"),
+                  grandparentRef: MediaItemRef(providerID: provider.id, itemID: "show"),
                   episodeNumber: number, seasonNumber: 1, childProgress: nil,
                   userState: MediaUserState(isPlayed: false, viewOffset: 0, isFavorite: false, lastViewedAt: nil),
                   artwork: MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil),
@@ -1030,7 +1018,7 @@ struct ProviderPlayerDeliveryTests {
                                      fileName: nil, videoResolution: nil, videoTracks: [], audioTracks: [],
                                      subtitleTracks: [], streamKind: .directPlay, streamURL: nil)
 
-    private func makePlayer(_ provider: StubMediaProvider, item: MediaItem = JellyfinFixtures.mediaItem("m1"),
+    private func makePlayer(item: MediaItem = JellyfinFixtures.mediaItem("m1"),
                             detailItem: MediaItem? = nil) -> UniversalPlayerViewModel {
         let stream = StreamInfo(source: source, playSessionID: nil, trackInfoAvailable: true)
         let playback = ProviderPlayback(provider: provider, item: item, detail: detail(detailItem ?? item), stream: stream,
@@ -1052,26 +1040,4 @@ struct ProviderPlayerDeliveryTests {
 private nonisolated struct ControlledSeekPreview: ScrubPreviewSource {
     let load: @Sendable (TimeInterval) async -> CGImage?
     func image(at seconds: Double) async -> CGImage? { await load(seconds) }
-}
-
-@MainActor
-private final class PlayerResultGate<Value: Sendable> {
-    private var result: Value?
-    private var continuation: CheckedContinuation<Value, Never>?
-
-    func wait() async -> Value {
-        if let result { return result }
-        return await withCheckedContinuation { continuation = $0 }
-    }
-
-    func waitUntilRequested(sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        try await waitForPlayerCondition(sourceLocation: sourceLocation) { continuation != nil }
-    }
-
-    func resolve(_ value: Value) {
-        guard result == nil else { return }
-        result = .some(value)
-        continuation?.resume(returning: value)
-        continuation = nil
-    }
 }

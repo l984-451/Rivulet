@@ -1208,7 +1208,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     // MARK: - Panels
 
     private func presentPanel(content: UIView, width: CGFloat, from button: TransportControlButton? = nil,
-                              slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil) {
+                              slide: PlayerRailPanelView.MenuSlide? = nil) {
         guard activePanel === slide?.outgoing else { return }
         cancelTrackMenuLoad()
         autoHideTimer?.invalidate()
@@ -1312,7 +1312,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     private func loadNativeTrackMenu(
         for item: AVPlayerItem, characteristic: AVMediaCharacteristic, from button: TransportControlButton,
-        slide: (outgoing: PlayerRailPanelView, offset: CGFloat)?,
+        slide: PlayerRailPanelView.MenuSlide?,
         makeMenu: @escaping (AVMediaSelectionGroup, [MediaTrack], Int?) -> CardTrackListView?
     ) {
         loadTrackMenu(from: button, slide: slide) {
@@ -1337,7 +1337,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     @discardableResult
     func loadTrackMenu<TrackData>(
-        from button: TransportControlButton, slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil,
+        from button: TransportControlButton, slide: PlayerRailPanelView.MenuSlide? = nil,
         load: @escaping () async -> TrackData?, makeMenu: @escaping (TrackData) -> CardTrackListView?
     ) -> Task<Void, Never> {
         cancelTrackMenuLoad()
@@ -1352,7 +1352,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             }
             guard self.railVisible, self.presentedViewController == nil, self.activePanel === outgoing,
                   let tracks else { return }
-            let transition: (PlayerRailPanelView, CGFloat)?
+            let transition: PlayerRailPanelView.MenuSlide?
             if let offset {
                 guard let outgoing,
                       let focused = UIFocusSystem.focusSystem(for: self.view)?.focusedItem as? UIView,
@@ -1369,7 +1369,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         return task
     }
 
-    private func presentSubtitlePanel(slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil) {
+    private func presentSubtitlePanel(slide: PlayerRailPanelView.MenuSlide? = nil) {
         guard let aether = aetherPlayer else { return }
         cancelTrackMenuLoad()
         let button = railView.subtitlesButton
@@ -1444,7 +1444,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         }
     }
 
-    private func presentAudioPanel(slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil) {
+    private func presentAudioPanel(slide: PlayerRailPanelView.MenuSlide? = nil) {
         guard let aether = aetherPlayer else { return }
         cancelTrackMenuLoad()
         let button = railView.audioButton

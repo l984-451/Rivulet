@@ -23,6 +23,7 @@ protocol RailPanelMenuHandling {
 }
 
 final class PlayerRailPanelView: UIView {
+    typealias MenuSlide = (outgoing: PlayerRailPanelView, offset: CGFloat)
 
     /// Height available to panel CONTENT at the panel's full size. Content that
     /// wants a constant panel (rather than one that grows and shrinks with what
@@ -148,7 +149,7 @@ final class PlayerRailPanelView: UIView {
     @discardableResult
     static func present(content: UIView, width: CGFloat, in container: UIView, aboveRail rail: UIView,
                         towards button: UIView,
-                        slide: (outgoing: PlayerRailPanelView, offset: CGFloat)? = nil,
+                        slide: MenuSlide? = nil,
                         glassEffect: UIGlassEffect = TransportControlButton.glassEffect()) -> PlayerRailPanelView {
         let panel = PlayerRailPanelView(content: content, glassEffect: glassEffect)
         panel.sourceButton = button as? TransportControlButton

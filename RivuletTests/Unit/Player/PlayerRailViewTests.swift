@@ -9,6 +9,10 @@ import UIKit
 @MainActor
 @Suite(.serialized)
 struct PlayerRailViewTests {
+    private func makePlayer(_ metadata: PlexMetadata = PlexMetadata(type: "movie")) -> UniversalPlayerViewModel {
+        UniversalPlayerViewModel(metadata: metadata, serverURL: "http://plex.local", authToken: "t")
+    }
+
     @Test
     func toolboxNavigationSkipsUnavailableCardsAndStopsAtTheEnds() {
         let rail = PlayerRailView()
@@ -32,10 +36,8 @@ struct PlayerRailViewTests {
 
     @Test(ExclusiveKeyWindowTrait(), arguments: ToolboxInput.allCases)
     func switchingToolboxMovesFocusToTheNewCard(_ input: ToolboxInput) async throws {
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
-                                          serverURL: "http://plex.local", authToken: "t")
-        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
-                                                       inputCoordinator: PlaybackInputCoordinator())
+        let vm = makePlayer()
+        let controller = makeTestPlayerController(vm)
         let window = try TestKeyWindow(rootViewController: controller)
         window.makeKeyAndVisible()
         defer {
@@ -93,9 +95,7 @@ struct PlayerRailViewTests {
         root.present(controller, animated: false)
         try await waitForPlayerCondition { controller.viewIfLoaded?.window != nil }
         if outcome == .entersSubmenu {
-            let bundle = Bundle(for: FixtureBundle.self)
-            let clip = try #require(bundle.url(forResource: "hero-theme", withExtension: "mp4")
-                ?? bundle.url(forResource: "hero-theme", withExtension: "mp4", subdirectory: "Fixtures"))
+            let clip = try playbackClip()
             try await player.load(url: clip, headers: nil, startTime: nil)
             try await waitForPlayerCondition { !player.audioTracks.isEmpty }
         }
@@ -131,15 +131,14 @@ struct PlayerRailViewTests {
             try openLanguage(in: outgoing)
         }
 
-        var finishLoad: CheckedContinuation<String?, Never>?
-        let pending = controller.loadTrackMenu(from: target, slide: (outgoing, startsInAudio ? 100 : -100), load: {
-            await withCheckedContinuation { finishLoad = $0 }
-        }, makeMenu: trackMenu)
+        let load = PlayerResultGate<String?>()
+        let pending = controller.loadTrackMenu(from: target, slide: (outgoing, startsInAudio ? 100 : -100),
+                                               load: load.wait, makeMenu: trackMenu)
         defer {
             pending.cancel()
-            finishLoad?.resume(returning: nil)
+            load.resolve(nil)
         }
-        try await waitForPlayerCondition { finishLoad != nil }
+        try await load.waitUntilRequested()
         #expect(controller.settingsMenuContext?.panel === outgoing)
         switch outcome {
         case .entersSubmenu:
@@ -149,8 +148,7 @@ struct PlayerRailViewTests {
         case .completes, .focusesStepper:
             break
         }
-        try #require(finishLoad).resume(returning: "Next menu")
-        finishLoad = nil
+        load.resolve("Next menu")
         await pending.value
 
         switch outcome {
@@ -179,20 +177,17 @@ struct PlayerRailViewTests {
     private func checkAutoHideDuringInitialLoad(in controller: LiveTVAetherPlayerViewController,
                                                 from button: TransportControlButton) async throws {
         try #require(controller.debugIsAutoHideScheduled)
-        var finishLoad: CheckedContinuation<String?, Never>?
-        let pending = controller.loadTrackMenu(from: button, load: {
-            await withCheckedContinuation { finishLoad = $0 }
-        }, makeMenu: trackMenu)
+        let load = PlayerResultGate<String?>()
+        let pending = controller.loadTrackMenu(from: button, load: load.wait, makeMenu: trackMenu)
         defer {
             pending.cancel()
-            finishLoad?.resume(returning: nil)
+            load.resolve(nil)
         }
-        try await waitForPlayerCondition { finishLoad != nil }
+        try await load.waitUntilRequested()
         #expect(controller.controlsVisible)
         #expect(!controller.debugIsAutoHideScheduled)
 
-        try #require(finishLoad).resume(returning: nil)
-        finishLoad = nil
+        load.resolve(nil)
         await pending.value
         #expect(controller.settingsMenuContext == nil)
         #expect(controller.debugIsAutoHideScheduled)
@@ -255,8 +250,7 @@ struct PlayerRailViewTests {
 
     @Test
     func paneTimeoutWaitsForPlaybackAndKeepsDetailsOpen() {
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
-                                          serverURL: "http://plex.local", authToken: "t")
+        let vm = makePlayer()
         defer { vm.updatePlaybackState(.idle) }
         for state in [UniversalPlaybackState.idle, .loading, .ready, .buffering] {
             vm.updatePlaybackState(state)
@@ -276,8 +270,7 @@ struct PlayerRailViewTests {
 
     @Test
     func autoHideBackGraceIsSingleUseAndClearsOnRevealOrPause() {
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
-                                          serverURL: "http://plex.local", authToken: "t")
+        let vm = makePlayer()
         defer { vm.updatePlaybackState(.idle) }
         vm.updatePlaybackState(.playing)
         vm.showControls = false
@@ -309,10 +302,8 @@ struct PlayerRailViewTests {
 
     @Test
     func systemDismissConsumesBackGraceAfterAutoHide() {
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
-                                          serverURL: "http://plex.local", authToken: "t")
-        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
-                                                       inputCoordinator: PlaybackInputCoordinator())
+        let vm = makePlayer()
+        let controller = makeTestPlayerController(vm)
         defer { vm.updatePlaybackState(.idle) }
         vm.updatePlaybackState(.playing)
         let now = CACurrentMediaTime()
@@ -329,11 +320,10 @@ struct PlayerRailViewTests {
         metadata.Chapter = [
             PlexChapter(id: nil, tag: "Opening", index: nil, startTimeOffset: 0, endTimeOffset: nil, thumb: nil),
         ]
-        let vm = UniversalPlayerViewModel(metadata: metadata, serverURL: "http://plex.local", authToken: "t")
+        let vm = makePlayer(metadata)
         vm.showControls = false
         vm.updatePlaybackState(.playing)
-        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
-                                                       inputCoordinator: PlaybackInputCoordinator())
+        let controller = makeTestPlayerController(vm)
         let window = try TestKeyWindow(rootViewController: controller)
         window.makeKeyAndVisible()
         defer {
@@ -384,7 +374,7 @@ struct PlayerRailViewTests {
     func fullDescriptionYieldsToBackUpNextOrPlaybackError(_ origin: DescriptionOrigin) async throws {
         var metadata = PlexMetadata(type: "movie")
         metadata.summary = String(repeating: "A long description for the Info pane. ", count: 20)
-        let vm = UniversalPlayerViewModel(metadata: metadata, serverURL: "http://plex.local", authToken: "t")
+        let vm = makePlayer(metadata)
         vm.showControls = false
         let paused = origin == .pauseInsights || origin == .pauseInsightsFailure
         vm.updatePlaybackState(paused ? .paused : .playing)
@@ -405,7 +395,8 @@ struct PlayerRailViewTests {
         if paused {
             let pauseScreen = try #require(controller.view.subviews.compactMap { $0 as? PauseScreenView }.first)
             try await waitForPlayerCondition(timeout: .seconds(12)) { pauseScreen.isShowing }
-            vm.debugSetInsightsTrivia(try #require(ScrubStatesProbe.fixtureTrivia))
+            let trivia = try #require(ScrubStatesProbe.fixtureTrivia)
+            vm.debugSetInsightsTrivia(trivia)
             try await waitForPlayerCondition { pauseScreen.showsInsightsHint }
             controller.debugContentVertical(up: false)
             pane = try #require(controller.view.subviews.compactMap { $0 as? PauseInsightsView }.first)
@@ -413,7 +404,8 @@ struct PlayerRailViewTests {
             vm.showControlsTemporarily()
             try await waitForPlayerCondition { rail.alpha == 1 }
             if origin == .insights {
-                vm.debugSetInsightsTrivia(try #require(ScrubStatesProbe.fixtureTrivia))
+                let trivia = try #require(ScrubStatesProbe.fixtureTrivia)
+                vm.debugSetInsightsTrivia(trivia)
                 try await waitForPlayerCondition { !rail.insightsButton.isHidden }
                 rail.rememberPaneEntry(rail.insightsButton)
             }
@@ -513,15 +505,17 @@ struct PlayerRailViewTests {
         case play, playPause, centerClick
     }
 
-    private final class FixtureBundle: NSObject {}
+    private func playbackClip() throws -> URL {
+        final class FixtureBundle: NSObject {}
+        let bundle = Bundle(for: FixtureBundle.self)
+        return try #require(bundle.url(forResource: "hero-theme", withExtension: "mp4")
+            ?? bundle.url(forResource: "hero-theme", withExtension: "mp4", subdirectory: "Fixtures"))
+    }
 
     @Test(arguments: ResumeInput.allCases, [false, true])
     func resumingRequestsPlaybackAndKeepsControlsVisibility(_ input: ResumeInput, controlsVisible: Bool) throws {
-        let bundle = Bundle(for: FixtureBundle.self)
-        let clip = try #require(bundle.url(forResource: "hero-theme", withExtension: "mp4")
-            ?? bundle.url(forResource: "hero-theme", withExtension: "mp4", subdirectory: "Fixtures"))
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
-                                          serverURL: "http://plex.local", authToken: "t")
+        let clip = try playbackClip()
+        let vm = makePlayer()
         defer { vm.stopPlayback() }
         try vm.loadAVPlayer(url: clip, headers: nil)
         let player = try #require(vm.player)
@@ -553,8 +547,7 @@ struct PlayerRailViewTests {
 
     @Test
     func closingUpNextRearmsControlsAutoHide() async throws {
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "episode"),
-                                          serverURL: "http://plex.local", authToken: "t")
+        let vm = makePlayer(PlexMetadata(type: "episode"))
         vm.updatePlaybackState(.playing)
         defer { vm.updatePlaybackState(.idle) }
         vm.autoHideControls()
@@ -571,11 +564,9 @@ struct PlayerRailViewTests {
 
     @Test(ExclusiveKeyWindowTrait(), arguments: [false, true])
     func clockLabelsHoldThroughTheTimelineFade(_ opensPane: Bool) async throws {
-        let vm = UniversalPlayerViewModel(metadata: PlexMetadata(type: "movie"),
-                                          serverURL: "http://plex.local", authToken: "t")
+        let vm = makePlayer()
         vm.updatePlaybackState(.playing)
-        let controller = PlayerContainerViewController(rootView: Color.black, viewModel: vm,
-                                                       inputCoordinator: PlaybackInputCoordinator())
+        let controller = makeTestPlayerController(vm)
         let window = try TestKeyWindow(rootViewController: controller)
         window.makeKeyAndVisible()
         defer {

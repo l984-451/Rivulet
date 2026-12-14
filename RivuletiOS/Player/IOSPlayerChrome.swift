@@ -114,6 +114,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @State private var bottomBarTop: CGFloat?
     @State private var topBarBottom: CGFloat?
     @State private var transportSize: CGSize = .zero
+    /// The controls' margins. The status bar hides with the controls, so these only grow
+    /// until the screen size changes; otherwise the controls slide as they fade.
+    @State private var controlInsets = EdgeInsets()
+    @State private var controlInsetsSize: CGSize = .zero
     @State private var pointerLocation: CGPoint?
     @State private var showsTracksSheet = false
     /// Search for Subtitles opens its own sheet, so it waits for this one to close.
@@ -170,6 +174,14 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            // Inside the safe area, so it reads the insets around it.
+            Color.clear
+                .allowsHitTesting(false)
+                .onGeometryChange(for: ScreenInsets.self) { proxy in
+                    let i = proxy.safeAreaInsets
+                    return ScreenInsets(size: CGSize(width: proxy.size.width + i.leading + i.trailing,
+                                                     height: proxy.size.height + i.top + i.bottom), insets: i)
+                } action: { keepControlInsets($0) }
             video(chromeVisible ? bottomBarTop : nil)
                 .ignoresSafeArea()
 
@@ -187,6 +199,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             if let ripple { rippleView(ripple) }
 
             controls
+                .ignoresSafeArea()
                 .opacity(chromeVisible ? 1 : 0)
                 .allowsHitTesting(chromeVisible)
 
@@ -265,6 +278,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
+        .padding(controlInsets)
         .background {
             LinearGradient(
                 stops: [
@@ -327,6 +341,22 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     }
 
     private static var bandClearance: CGFloat { 12 }
+
+    private nonisolated struct ScreenInsets: Equatable, Sendable {
+        let size: CGSize
+        let insets: EdgeInsets
+    }
+
+    private func keepControlInsets(_ screen: ScreenInsets) {
+        guard screen.size == controlInsetsSize else {
+            controlInsetsSize = screen.size
+            controlInsets = screen.insets
+            return
+        }
+        let new = screen.insets, old = controlInsets
+        controlInsets = EdgeInsets(top: max(old.top, new.top), leading: max(old.leading, new.leading),
+                                   bottom: max(old.bottom, new.bottom), trailing: max(old.trailing, new.trailing))
+    }
 
     /// Moves the centred transport just clear of iPhone Duo's fold while partly
     /// folded: trailing for a book fold, below for a laptop fold. Zero otherwise.

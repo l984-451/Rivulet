@@ -43,7 +43,6 @@ final class WatchlistPosterCell: UICollectionViewCell {
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = PosterCell.blankArtwork
         contentView.addSubview(posterView)
-        posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
 
         // Placeholder underlay (dark gradient + centred SF symbol). Visible
         // when posterURL is nil or the load fails. Sits behind the poster

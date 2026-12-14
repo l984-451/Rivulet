@@ -2,7 +2,8 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 // Poster artwork with the Apple TV app's 20 pt corner drawn into the image (#581, #818).
-// TVPosterView can ignore a corner radius set directly on its image view.
+// TVPosterView ignores a corner set on its image view and clips to the system corner,
+// which is 20 pt on tvOS 27 but about 6 pt on tvOS 26; the Apple TV app is 20 pt on both.
 // Outside the corner the artwork keeps its own transparency.
 
 import TVUIKit
@@ -14,8 +15,8 @@ extension TVPosterView {
         let imageView = self.imageView
         guard imageView.masksFocusEffectToContents else { return }
 
-        // tvOS can retain the transparent placeholder's alpha. Re-enable the mask
-        // after assigning the artwork so the highlight follows the new image.
+        // The focus mask keeps the transparent placeholder's alpha, which hides the
+        // shine; turning it off and on again rebuilds it from the artwork (#961).
         imageView.masksFocusEffectToContents = false
         imageView.masksFocusEffectToContents = true
     }
@@ -33,21 +34,10 @@ nonisolated enum RoundedPoster {
 
     private static let queue = DispatchQueue(label: "rivulet.rounded-poster", qos: .userInitiated)
 
-    // Apple TV HD and the first Apple TV 4K need a mask to keep the highlight
-    // inside the rounded corners. On Liquid Glass, masking removes the bright rim.
-    static let masksFocusEffectToContents: Bool = {
-        var system = utsname()
-        guard uname(&system) == 0 else { return true }
-        let model = withUnsafeBytes(of: system.machine) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        return needsFocusMask(model: model)
-    }()
-
-    static func needsFocusMask(model: String) -> Bool {
-        model == "AppleTV5,3" || model == "AppleTV6,2"
-    }
-
+    /// For overlays drawn over the poster. Not for the poster's image view: TVPosterView
+    /// ignores a corner set there, and turning off its focus mask (1.3.1) squared the
+    /// corners of a focused poster. The image view keeps its defaults and the corner
+    /// drawn into the artwork, as in 7e3fff3 (#581, #818).
     @MainActor
     static func configureViewCorners(_ view: UIView) {
         view.cornerConfiguration = .uniformCorners(radius: .fixed(cornerRadius))

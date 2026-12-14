@@ -1621,7 +1621,7 @@ enum SettingsContent {
             (vc as? SettingsPageViewController)?.reloadRows()
             Task {
                 await LiveTVDataStore.shared.refreshChannels()
-                await LiveTVDataStore.shared.loadEPG()
+                await LiveTVDataStore.shared.loadEPG(force: true)
                 refreshingSourceID = nil
                 (vc as? SettingsPageViewController)?.reloadRows()
             }

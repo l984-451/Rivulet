@@ -160,7 +160,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
         // exit has artwork to fly to.
         let shape = RoundedPoster.Shape(tile: tile, scale: traitCollection.displayScale)
         if let cached = RoundedPoster.cached(for: url, shape: shape) {
-            posterView.image = cached
+            posterView.setPosterArtwork(cached)
             hasArtwork = true
             placeholderView.isHidden = true
             return
@@ -174,7 +174,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
             await MainActor.run {
                 guard let self, self.currentURL == url else { return }
                 if let image {
-                    self.posterView.image = image
+                    self.posterView.setPosterArtwork(image)
                     self.hasArtwork = true
                     self.placeholderView.isHidden = true
                 } else {

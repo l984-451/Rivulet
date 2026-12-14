@@ -6,7 +6,21 @@
 // which is 20 pt on tvOS 27 but about 6 pt on tvOS 26; the Apple TV app is 20 pt on both.
 // Outside the corner the artwork keeps its own transparency.
 
+import TVUIKit
 import UIKit
+
+extension TVPosterView {
+    func setPosterArtwork(_ artwork: UIImage) {
+        image = artwork
+        let imageView = self.imageView
+        guard imageView.masksFocusEffectToContents else { return }
+
+        // The focus mask keeps the transparent placeholder's alpha, which hides the
+        // shine; turning it off and on again rebuilds it from the artwork (#961).
+        imageView.masksFocusEffectToContents = false
+        imageView.masksFocusEffectToContents = true
+    }
+}
 
 nonisolated enum RoundedPoster {
     /// The resting corner, in points. Overlays on a poster use the same value.

@@ -49,7 +49,8 @@ extension PlexProvider {
         let session = UUID().uuidString
         remember(session, PlexPlaySession(ratingKey: itemRef.itemID, mediaIndex: mediaIndex(of: chosen, in: meta),
                                           durationMs: meta.duration, transcode: nil))
-        return StreamInfo(source: chosen, playSessionID: session, trackInfoAvailable: true,
+        let source = chosen.streamURL.map { chosen.streaming(from: PlexPlaySessionURL.tag($0, session: session)) } ?? chosen
+        return StreamInfo(source: source, playSessionID: session, trackInfoAvailable: true,
                           headers: Self.directPlayHeaders(token: authToken))
     }
 
@@ -164,5 +165,13 @@ extension MediaSource {
                     fileName: fileName, versionName: versionName, videoResolution: videoResolution,
                     videoTracks: videoTracks, audioTracks: audioTracks, subtitleTracks: subtitleTracks,
                     streamKind: .hlsTranscode, streamURL: url)
+    }
+
+    /// The same version and stream kind, fetched from `url`.
+    func streaming(from url: URL) -> MediaSource {
+        MediaSource(id: id, container: container, duration: duration, bitrate: bitrate, fileSize: fileSize,
+                    fileName: fileName, versionName: versionName, videoResolution: videoResolution,
+                    videoTracks: videoTracks, audioTracks: audioTracks, subtitleTracks: subtitleTracks,
+                    streamKind: streamKind, streamURL: url)
     }
 }

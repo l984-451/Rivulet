@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
-// Poster tile for the Watchlist hub row: view-level corners and native `TVPosterView` focus motion,
+// Poster tile for the Watchlist hub row: 20pt corner drawn into the artwork (`RoundedPoster`), `TVPosterView` focus motion,
 // and a film/tv symbol placeholder when there is no poster. Caption stays nil, as in `PosterCell`.
 
 import UIKit
@@ -43,7 +43,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = PosterCell.blankArtwork
         contentView.addSubview(posterView)
-        RoundedPoster.configureImageView(posterView.imageView)
+        posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
 
         // Placeholder underlay (dark gradient + centred SF symbol). Visible
         // when posterURL is nil or the load fails. Sits behind the poster
@@ -161,7 +161,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
         // exit has artwork to fly to.
         let shape = RoundedPoster.Shape(tile: tile, scale: traitCollection.displayScale)
         if let cached = RoundedPoster.cached(for: url, shape: shape) {
-            posterView.image = cached
+            posterView.setPosterArtwork(cached)
             hasArtwork = true
             placeholderView.isHidden = true
             return
@@ -175,7 +175,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
             await MainActor.run {
                 guard let self, self.currentURL == url else { return }
                 if let image {
-                    self.posterView.image = image
+                    self.posterView.setPosterArtwork(image)
                     self.hasArtwork = true
                     self.placeholderView.isHidden = true
                 } else {

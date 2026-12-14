@@ -171,6 +171,23 @@ final class JellyfinMediaMapperTests: XCTestCase {
         XCTAssertEqual(src.subtitleTracks[2].index, 3)
     }
 
+    /// AIOStreams speaks Jellyfin's API but numbers external files after the
+    /// embedded streams, so nothing is subtracted there (#831).
+    func test_externalsNumberedLast_leaveEmbeddedIndexesAlone() {
+        let raw: JFMediaSource = JellyfinFixtures.decode(#"""
+        {"Id":"s","MediaStreams":[
+         {"Index":0,"Type":"Video","Codec":"hevc"},
+         {"Index":1,"Type":"Audio","Codec":"eac3","IsExternal":false},
+         {"Index":2,"Type":"Subtitle","Codec":"subrip","Language":"tur","IsExternal":false,"IsTextSubtitleStream":true},
+         {"Index":3,"Type":"Subtitle","Codec":"subrip","Language":"vie","IsExternal":false,"IsTextSubtitleStream":true},
+         {"Index":4,"Type":"Subtitle","Codec":"srt","Language":"eng","IsExternal":true,"IsTextSubtitleStream":true}]}
+        """#)
+        let src = JellyfinMediaMapper.mediaSource(
+            raw, itemID: "i", playSessionID: nil, baseURL: URL(string: "http://aio.local")!, token: "tok")
+        XCTAssertEqual(src.audioTracks.map(\.index), [1])
+        XCTAssertEqual(src.subtitleTracks.map(\.index), [2, 3, 4])
+    }
+
     /// The server's own Index stays the track id: playback reports and
     /// track selection speak Jellyfin's numbering.
     func test_trackIDs_keepJellyfinIndex() {

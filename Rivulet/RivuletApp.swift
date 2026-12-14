@@ -18,6 +18,7 @@ import Sentry
 struct RivuletApp: App {
     init() {
         HostPlatform.installUIKit()
+        AudioRouteCache.start()
         AetherPlayer.discardsKeptCacheInBackground()
         MusicHost.installTV()
         PlexAPI.setPlayerTitle(UIDevice.current.name)

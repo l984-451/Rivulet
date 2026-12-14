@@ -83,4 +83,21 @@ final class MultiviewScoresLayoutTests: XCTestCase {
         XCTAssertEqual(plan.main.width, 800, accuracy: 0.01)
         XCTAssertEqual(plan.list.width, 1740 - 800 - 36, accuracy: 0.01)
     }
+
+    private func assertCentred(_ plan: LiveMultiviewViewController.Plan, main: Int, rect: CGRect,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let side = plan.tiles.enumerated().filter { $0.offset != main }.map(\.element) + plan.placeholders
+        let column = side.reduce(into: CGRect.null) { $0 = $0.union($1) }
+        let block = plan.tiles[main].union(column)
+        XCTAssertEqual(plan.tiles[main].midY, column.midY, accuracy: 0.01, file: file, line: line)
+        XCTAssertEqual(block.midY, rect.midY, accuracy: 0.01, file: file, line: line)
+    }
+
+    func test_plan_spotlight_centresMainAgainstColumn() {
+        let rect = CGRect(x: 0, y: 0, width: 1740, height: 800)
+        for (count, main, ph) in [(4, 0, false), (4, 2, false), (3, 1, false), (3, 0, true)] {
+            let plan = LiveMultiviewViewController.plan(count: count, mainIndex: main, placeholder: ph, in: rect, gap: 36)
+            assertCentred(plan, main: main, rect: rect)
+        }
+    }
 }

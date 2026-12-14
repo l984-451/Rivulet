@@ -155,6 +155,44 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.1 (141)", [
+            "## Fixes",
+            "Plex videos playing directly no longer stall a few minutes in",
+            "Playback that stops by itself now restarts or plays through the server",
+            "Auto quality measures fast connections correctly and plays them directly",
+            "Pausing and resuming quickly no longer switches Auto quality to a transcode",
+            "Closing a preview on Home no longer hangs for a few seconds",
+            "Every actor in the player's cast panel shows their Known For titles",
+            "Subtitle tracks with no language read Undefined Language",
+        ]),
+        ("1.4.1 (140)", [
+            "## Fixes",
+            "Playback waits longer for a hard drive that is still spinning up",
+            "Subtitles set to Off or Forced Only stay set when Closed Captions + SDH is on",
+            "Posters have their rounded corners back",
+            "Jellyfin and Emby users appear in the profile picker again",
+            "A title with a 3D version plays its 2D version first",
+            "Changing Live TV channels no longer jumps ahead or shows a rewind notice",
+            "The multiview spotlight tile sits in the middle of the screen",
+            "Episode rows no longer list the same episode twice",
+            "Live TV guides and playlists that some providers format oddly load again",
+            "Fixed pauses in the Live TV guide, Home, the sidebar and the player",
+        ]),
+        ("1.4.1 (139)", [
+            "## Fixes",
+            "Plex Live TV and HDHomeRun channels no longer hang when subtitles are on",
+            "Plex videos that can't play directly play through the server again",
+            "Subtitle and audio names match the right track on AIOStreams servers",
+        ]),
+        ("1.4.0 (138)", [
+            "Continue Watching refreshes sooner after you watch something",
+            "The delete prompt names the show, season and episode",
+            "## Fixes",
+            "Home tiles no longer open or delete a different title than the one shown",
+            "The Home hero no longer shows titles you have deleted or finished",
+            "Turning subtitles off in the player returns to your Foreign Audio setting",
+            "Top Shelf updates when you leave Rivulet with the player still open",
+        ]),
         ("1.4.0 (137)", [
             "A few new surprises are hiding in Rivulet",
             "## Fixes",

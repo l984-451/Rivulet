@@ -587,6 +587,8 @@ enum SettingsContent {
             // Watching tile plays on Select, so it dims with Instant Resume off.
             toggle("promptResumeOrRestart", "Resume or Restart Prompt", key: "promptResumeOrRestart", default: false,
                    enabledWhen: { SettingsStore.bool("continueWatchingInstantResume", default: true) }),
+            .header("Pause"),
+            toggle("pauseScreen", "Pause Screen", key: UniversalPlayerViewModel.pauseScreenKey, default: true),
             .header("Streaming Quality"),
             SettingsRowItem(id: "homeStreamingQuality", verbatim: String(localized: "streaming.home", defaultValue: "Home"),
                             kind: .navigationValue(.homeQualityPicker, value: {
@@ -1619,7 +1621,7 @@ enum SettingsContent {
             (vc as? SettingsPageViewController)?.reloadRows()
             Task {
                 await LiveTVDataStore.shared.refreshChannels()
-                await LiveTVDataStore.shared.loadEPG()
+                await LiveTVDataStore.shared.loadEPG(force: true)
                 refreshingSourceID = nil
                 (vc as? SettingsPageViewController)?.reloadRows()
             }

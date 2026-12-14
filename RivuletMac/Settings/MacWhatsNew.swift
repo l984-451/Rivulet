@@ -8,6 +8,35 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.1 (141)", [
+            "Send Diagnostics, in Settings > General, sends a report to help fix a bug",
+            "## Fixes",
+            "Plex videos playing directly no longer stall a few minutes in",
+            "Playback that stops by itself now restarts or plays through the server",
+            "Auto quality measures fast connections correctly and plays them directly",
+        ]),
+        ("1.4.1 (140)", [
+            "## Fixes",
+            "Picture in Picture no longer crashes when the next video starts",
+            "Playback waits longer for a hard drive that is still spinning up",
+            "Subtitles set to Off or Forced Only stay set when Closed Captions + SDH is on",
+            "A title with a 3D version plays its 2D version first",
+            "Live TV guides and playlists that some providers format oddly load again",
+            "Plex clips play, and subtitle search works on more Plex servers",
+        ]),
+        ("1.4.1 (139)", [
+            "## Fixes",
+            "Plex Live TV and HDHomeRun channels no longer hang when subtitles are on",
+            "Subtitle and audio names match the right track on AIOStreams servers",
+        ]),
+        ("1.4.0 (138)", [
+            "Continue Watching refreshes sooner after you watch something",
+            "The delete prompt names the show, season and episode",
+            "## Fixes",
+            "Discover no longer fails to load on some Macs",
+            "The Home hero no longer shows titles you have deleted or finished",
+            "Turning subtitles off in the player returns to your Foreign Audio setting",
+        ]),
         ("1.4.0 (137)", [
             "A few new surprises are hiding in Rivulet",
         ]),

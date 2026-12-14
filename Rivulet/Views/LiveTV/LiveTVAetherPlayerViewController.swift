@@ -231,6 +231,10 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// session keeps buffering, and the timeline stays up while paused.
     private var isUserPaused = false
 
+    /// A live-only source (no rewind window) resumes at its edge once a pause
+    /// has left it this far behind. Matches the engine's old snap rule (#926).
+    private static let liveOnlyResumeSnapSeconds: TimeInterval = 45
+
     /// Scrubbing the rewind window, on the engine's session axis. Same model as VOD's.
     private let scrub = PlayerScrubSession()
     private var scrubObservation: AnyCancellable?
@@ -463,20 +467,6 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             .sink { [weak self] _ in self?.rejoinAfterSourceReset() }
             .store(in: &cancellables)
 
-        // A pause that outlasted the rewind window resumes at its oldest point
-        // rather than where it stopped. Say so, or it looks like a skip.
-        aether.liveResumeSkips
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] skipped in
-                guard skipped >= 1 else { return }
-                let minutes = Int((skipped / 60).rounded())
-                let seconds = Int(skipped.rounded())
-                self?.noticeView.show(minutes >= 1
-                    ? String(localized: "Jumped ahead \(minutes) min. The pause ran past what the rewind buffer holds.")
-                    : String(localized: "Jumped ahead \(seconds) sec. The pause ran past what the rewind buffer holds."))
-            }
-            .store(in: &cancellables)
-
         // Keep the rail's audio meta line current as the engine reports tracks.
         aether.$audioTracks
             .receive(on: DispatchQueue.main)
@@ -542,7 +532,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             }
             guard let url = resolved else {
                 finishJoinTelemetry { $0.failed(reason: "resolve_failed") }
-                dismissPlayer()
+                await endJoin(notice: Self.noStreamNotice)
                 return
             }
             // Raw tuned-session HLS must go through the engine demuxer:
@@ -2259,16 +2249,33 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         flashTimeline()
     }
 
+    /// The engine defers the live resume clamp to the host (#926), so only a
+    /// resume from a real pause runs it; a tune's first play() moves nothing.
     private func resumePlayback() {
         guard isUserPaused else { return }
         isUserPaused = false
         if let lastResortPlayer {
             lastResortPlayer.play()
         } else {
-            // Direct HLS: a long pause can outlast the oldest segments it sat
-            // on, and the engine's own resume clamp cannot see that window.
-            windowSeeker.clampResumeIntoWindow()
+            // A pause can outlast the rewind window: a position it evicted
+            // moves to the oldest retained point, and a live-only source
+            // resumes at its edge when far enough behind. Say so, or the move
+            // reads as a skip that nobody asked for.
+            var skipped = windowSeeker.clampResumeIntoWindow()
+            if skipped == 0, let shift = aetherPlayer?.liveTimeshift,
+               shift.seekableRange == nil,
+               shift.behindLiveSeconds > Self.liveOnlyResumeSnapSeconds {
+                skipped = shift.behindLiveSeconds
+                Task { @MainActor [weak self] in await self?.seekToLiveEdge() }
+            }
             aetherPlayer?.play()
+            if skipped >= 1 {
+                let minutes = Int((skipped / 60).rounded())
+                let seconds = Int(skipped.rounded())
+                noticeView.show(minutes >= 1
+                    ? String(localized: "Jumped ahead \(minutes) min. The pause ran past what the rewind buffer holds.")
+                    : String(localized: "Jumped ahead \(seconds) sec. The pause ran past what the rewind buffer holds."))
+            }
         }
         flashTimeline()
     }
@@ -2518,11 +2525,14 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     /// Plex answers a tune with no free tuner the same way as other tuner
     /// faults, so busy is the likely reason, not a certain one.
-    private static func notice(forResolveError error: Error) -> String? {
+    static func notice(forResolveError error: Error) -> String {
         if error is PlexLiveTuneError { return String(localized: "Couldn't tune this channel. All tuners may be busy.") }
-        if let live = error as? LiveTVProviderError, case .tunersBusy = live { return live.errorDescription }
-        return (error as? TvheadendError)?.errorDescription
+        if let live = error as? LiveTVProviderError, case .tunersBusy = live, let text = live.errorDescription { return text }
+        return (error as? TvheadendError)?.errorDescription ?? String(localized: "Couldn't tune this channel.")
     }
+
+    private static let noStreamNotice = String(localized: "This channel has no stream.")
+    private static let unplayableNotice = String(localized: "This channel couldn't be played.")
 
     private static let tunersBusyNotice = String(localized: "All tuners are busy. Stop another stream and try again.")
     private static let sourceLostNotice = String(localized: "Lost this channel's signal.")
@@ -2552,7 +2562,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         busyCheckTask?.cancel()
         fallbackStage += 1
         guard fallbackStage <= 2 else {
-            loadingSpinner.stopAnimating()
+            streamLoadTask = Task { @MainActor in await self.endJoin(notice: Self.unplayableNotice) }
             return
         }
         let stage = fallbackStage
@@ -2572,7 +2582,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
                 if let resolved { PlexLiveTimelineKeepalive.release(resolved, sourceID: channel.sourceId) }
                 return
             }
-            guard let freshURL = resolved else { dismissPlayer(); return }
+            guard let freshURL = resolved else { await endJoin(notice: Self.noStreamNotice); return }
             // A raw source that never opened may be out of connections. Every
             // rung below would meet the same refusal, so ask once and stop.
             // The engine reports a 503 on a live open as the source never
@@ -2618,6 +2628,15 @@ final class LiveTVAetherPlayerViewController: UIViewController {
                 lastResortPlayer = avPlayer
                 lastResortLayer = layer
                 avPlayer.play()
+                // Nothing else watches this player: a stream it can't open would sit black.
+                let deadline = ContinuousClock.now + .seconds(30)
+                while avPlayer.currentItem?.status != .readyToPlay, !Task.isCancelled {
+                    if avPlayer.currentItem?.status == .failed || ContinuousClock.now >= deadline {
+                        await endJoin(notice: Self.unplayableNotice)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
                 loadingSpinner.stopAnimating()
             }
         }

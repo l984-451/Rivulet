@@ -29,6 +29,8 @@ final class BrowseStore: ObservableObject {
     @Published var personalRows: [PersonalRow] = []
     /// Bumped when a Home or hero setting changes, so Home redraws from `UserDefaults`.
     @Published var homeSettingsRevision = 0
+    /// Bumps after each content refresh; the hero's lists are fetched again on it.
+    @Published private(set) var heroRefreshes = 0
     @Published private(set) var isLoadingContent = false
     /// A refresh has run to its end at least once, whatever it found.
     @Published private(set) var hasRefreshed = false
@@ -160,6 +162,9 @@ final class BrowseStore: ObservableObject {
             reloadPersonalRows()
             contentError = nil
             lastContentRefresh = .now
+            // Trending and watchlist matches are asked again, so a deleted or watched title leaves the hero.
+            heroSources.reset()
+            heroRefreshes += 1
         } catch let error where isCancellationError(error) {
             return
         } catch {

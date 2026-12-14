@@ -576,6 +576,20 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             }
             return poster
         }
+        let identity: (Int) -> String? = { tiles[safe: $0].map { "\($0.ref.providerID)|\($0.ref.itemID)" } }
+        cell.tileIdentity = identity
+        cell.liveIdentity = identity
+        cell.onStale = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            if section == .collection {
+                let row = self.collectionRow
+                self.configurePosterShelf(cell, section: .collection, title: row?.title ?? "",
+                                          items: row?.members ?? [], trailing: row?.collection)
+            } else {
+                self.configurePosterShelf(cell, section: .related, title: String(localized: "Related"),
+                                          items: self.relatedItems, trailing: nil)
+            }
+        }
         cell.onSelect = { [weak self] idx in
             guard let self, idx < tiles.count else { return }
             self.onShowRelatedDetails?(tiles[idx])
@@ -927,7 +941,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Build the flat rail: the episodes, with a season divider inserted at each
     /// boundary. A single-season rail gets none — the divider marks a
     /// transition, and with one season there is nothing to transition from.
-    private func buildRailItems(from episodes: [MediaItem]) -> [BelowFoldItem] {
+    private func buildRailItems(from allEpisodes: [MediaItem]) -> [BelowFoldItem] {
+        // Snapshot identifiers must be unique; a server can list an episode twice.
+        var ids: Set<String> = []
+        let episodes = allEpisodes.filter { ids.insert($0.ref.itemID).inserted }
         let seasonIDs = Set(episodes.compactMap { $0.parentRef?.itemID })
         guard seasonIDs.count > 1 else {
             railDividerLabels = [:]

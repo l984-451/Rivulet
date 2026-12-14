@@ -27,6 +27,18 @@
             "state" : "translated",
             "value" : "Rivulet se connecte aux serveurs multimédias de votre réseau local, comme votre serveur Plex, pour diffuser votre bibliothèque."
           }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rivulet 会连接到本地网络中的媒体服务器（例如你的 Plex 服务器），以播放你的资料库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rivulet 會連接到本地網路中的媒體伺服器（例如你的 Plex 伺服器），以串流你的資料庫。"
+          }
         }
       }
     }

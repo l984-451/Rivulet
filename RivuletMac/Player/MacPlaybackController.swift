@@ -27,8 +27,10 @@ final class MacPlaybackController: NSObject, ObservableObject {
     /// The engine surface, kept here so it survives the view while PiP runs.
     private(set) var surface: NSView?
     private var pip: AVPictureInPictureController?
+    private var pipUsesSampleBuffer = false
     private var pipPossibleObservation: AnyCancellable?
     private var isRestoring = false
+    private let history = PlaybackHistoryRecorder()
     private let nowPlaying = MacNowPlaying()
     private var cancellables = Set<AnyCancellable>()
     private var displayActivity: NSObjectProtocol?
@@ -91,12 +93,16 @@ final class MacPlaybackController: NSObject, ObservableObject {
         // Music yields to a film and does not start over one (`MusicQueue.videoOwnsNowPlaying`).
         NotificationCenter.default.post(name: .plexPlaybackStarted, object: nil)
         session = newSession
+        history.begin(kind: Self.historyKind(newSession))
         let player = newSession.player
         let surface = AetherPlayer.makeRenderSurface()
         player.bind(surface: surface)
         self.surface = surface
         player.setVolume((UserDefaults.standard.object(forKey: Self.volumeKey) as? Float) ?? 1)
+        // A Live session's item changes with each programme; only Plex's next item is a new play.
+        let itemIsPlay = newSession is MacPlexPlayback
         newSession.onItemChange = { [weak self] in
+            if itemIsPlay { self?.history.begin(kind: "vod") }
             self?.lastSubtitleID = nil
             self?.startNowPlaying()
         }
@@ -134,6 +140,7 @@ final class MacPlaybackController: NSObject, ObservableObject {
         NotificationCenter.default.post(name: .plexPlaybackStopped, object: nil)
         beginTask?.cancel()
         beginTask = nil
+        history.end(.userExit, position: session.player.currentTime)
         session.end()
         lastSubtitleID = nil
         if let surface { session.player.unbind(surface: surface) }
@@ -249,8 +256,31 @@ final class MacPlaybackController: NSObject, ObservableObject {
 
     // MARK: - Observation
 
+    private static func historyKind(_ session: any MacPlaybackSession) -> String {
+        session is MacLivePlayback ? "live" : "vod"
+    }
+
     private func observe(_ session: any MacPlaybackSession) {
         let player = session.player
+        player.$state
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak player = player] state in
+                guard let self, let player else { return }
+                switch state {
+                case .playing: self.history.started(player.detailsHost)
+                case .failed(let reason): self.history.failed(reason, position: player.currentTime)
+                case .ended: self.history.end(.ended, position: player.currentTime)
+                default: break
+                }
+            }
+            .store(in: &cancellables)
+        player.$isStalled
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.history.stalled($0) }
+            .store(in: &cancellables)
+
         player.$pictureInPictureSource
             .sink { [weak self] source in self?.updatePictureInPicture(source) }
             .store(in: &cancellables)
@@ -331,10 +361,24 @@ final class MacPlaybackController: NSObject, ObservableObject {
 
     private func updatePictureInPicture(_ source: AVPictureInPictureController.ContentSource?) {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        applyPictureInPictureSource(source)
+    }
+
+    /// AVKit's layer view is fixed by the first source's kind, so a kind change builds a new controller.
+    private func applyPictureInPictureSource(_ source: AVPictureInPictureController.ContentSource?) {
+        let isSampleBuffer = source?.sampleBufferDisplayLayer != nil
         if let pip {
-            // Keep a live window through the teardown's transient nil; a new layer replaces a dead one.
-            if source != nil || !pip.isPictureInPictureActive { pip.contentSource = source }
-            return
+            if source != nil, isSampleBuffer != pipUsesSampleBuffer {
+                // Mid-PiP the swap waits for DidStop, which applies the current source again.
+                guard !isPictureInPictureActive, !pip.isPictureInPictureActive else { return }
+                pip.delegate = nil
+                pipPossibleObservation = nil
+                self.pip = nil
+            } else {
+                // Keep a live window through the teardown's transient nil; a new layer replaces a dead one.
+                if source != nil || !pip.isPictureInPictureActive { pip.contentSource = source }
+                return
+            }
         }
         guard let source else { return }
         let controller = AVPictureInPictureController(contentSource: source)
@@ -343,6 +387,7 @@ final class MacPlaybackController: NSObject, ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.isPictureInPicturePossible = $0 }
         pip = controller
+        pipUsesSampleBuffer = isSampleBuffer
     }
 }
 
@@ -370,7 +415,7 @@ extension MacPlaybackController: AVPictureInPictureControllerDelegate {
         isPictureInPictureActive = false
         session?.player.setPictureInPictureActive(false)
         // Re-apply anything withheld while the window was up.
-        controller.contentSource = session?.player.pictureInPictureSource
+        applyPictureInPictureSource(session?.player.pictureInPictureSource)
         defer { isRestoring = false }
         guard !isRestoring else { return }
         // The window's close button: end playback, or pause if the player is still on screen.

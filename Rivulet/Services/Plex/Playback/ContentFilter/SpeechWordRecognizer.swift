@@ -13,6 +13,7 @@ import BackgroundAssets
 import Combine
 import FluidAudio
 import Foundation
+import os
 import Sentry
 import System
 
@@ -60,12 +61,22 @@ final class SpeechModelStore: ObservableObject {
     nonisolated private static let hasAssetPacks =
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.bain.Rivulet") != nil
 
+    /// Memoized once found: `AssetPackManager.url(for:)` is a synchronous XPC
+    /// call that can block for seconds when cold. A miss is not kept, so a pack
+    /// that lands later is still seen.
+    nonisolated private static let packDirectoryMemo = OSAllocatedUnfairLock<URL?>(initialState: nil)
+
     /// The model folder inside the asset pack, when the pack is on the device.
     nonisolated private static var packDirectory: URL? {
-        guard hasAssetPacks,
-              let file = try? AssetPackManager.shared.url(for: FilePath("\(folderName)/config.json")) else { return nil }
-        let folder = file.deletingLastPathComponent()
-        return AsrModels.modelsExist(at: folder, version: version) ? folder : nil
+        if let memo = packDirectoryMemo.withLock({ $0 }) { return memo }
+        var resolved: URL?
+        if hasAssetPacks,
+           let file = try? AssetPackManager.shared.url(for: FilePath("\(folderName)/config.json")) {
+            let folder = file.deletingLastPathComponent()
+            resolved = AsrModels.modelsExist(at: folder, version: version) ? folder : nil
+        }
+        if let resolved { packDirectoryMemo.withLock { $0 = resolved } }
+        return resolved
     }
 
     nonisolated private static var directory: URL { packDirectory ?? cacheDirectory }
@@ -73,7 +84,13 @@ final class SpeechModelStore: ObservableObject {
     private var download: Task<Void, Never>?
 
     private init() {
-        state = AsrModels.modelsExist(at: Self.directory, version: Self.version) ? .ready : .absent
+        // Only the local cache check runs here; the asset-pack lookup is XPC
+        // and resolves off the main thread, promoting the state when it lands.
+        state = AsrModels.modelsExist(at: Self.cacheDirectory, version: Self.version) ? .ready : .absent
+        Task.detached {
+            guard SpeechModelStore.packDirectory != nil else { return }
+            await MainActor.run { if self.state == .absent { self.state = .ready } }
+        }
     }
 
     var statusText: String {
@@ -88,14 +105,17 @@ final class SpeechModelStore: ObservableObject {
     /// Fetch the model if the asset pack isn't on disk. A Caches copy is used
     /// meanwhile and deleted once the pack lands. Safe to call repeatedly.
     func prepare() {
-        if Self.packDirectory != nil {
-            state = .ready
-            return
-        }
         let hasCacheCopy = AsrModels.modelsExist(at: Self.cacheDirectory, version: Self.version)
         guard download == nil else { return }
-        state = hasCacheCopy ? .ready : .downloading(0)
         download = Task {
+            // The pack lookup is a synchronous XPC call; hop off the main thread for it.
+            let hasPack = await Task.detached { SpeechModelStore.packDirectory }.value != nil
+            if hasPack {
+                state = .ready
+                download = nil
+                return
+            }
+            if state != .ready { state = hasCacheCopy ? .ready : .downloading(0) }
             let report: @Sendable (Double) -> Void = { fraction in
                 Task { @MainActor in
                     if case .downloading = SpeechModelStore.shared.state {

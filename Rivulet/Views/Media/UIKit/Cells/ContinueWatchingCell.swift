@@ -22,6 +22,8 @@ import TVUIKit
 
 @MainActor
 final class ContinueWatchingCell: UICollectionViewCell {
+    static func purgeMemory() { ContinueWatchingTitleLogoView.purgeMemory() }
+
     static let reuseID = "ContinueWatchingCell"
 
     private let card = TVCardView()
@@ -414,6 +416,7 @@ private final class ContinueWatchingTitleLogoView: UIView {
     private static let prepared: NSCache<NSString, Prepared> = {
         let cache = NSCache<NSString, Prepared>()
         cache.countLimit = 60
+        cache.totalCostLimit = 48 << 20
         return cache
     }()
     private static var preparing: [String: Task<(Prepared, keep: Bool), Never>] = [:]
@@ -459,9 +462,12 @@ private final class ContinueWatchingTitleLogoView: UIView {
         preparing[cacheKey] = task
         let (result, keep) = await task.value
         preparing[cacheKey] = nil
-        if keep { prepared.setObject(result, forKey: cacheKey as NSString) }
+        if keep { prepared.setObject(result, forKey: cacheKey as NSString,
+                                      cost: result.image.map(ImageCacheManager.byteCost) ?? 0) }
         return result
     }
+
+    static func purgeMemory() { prepared.removeAllObjects() }
 
     static func prewarm(logoURL: URL?, title: String, artworkURL: URL?, scale: CGFloat) {
         let key = key(logoURL: logoURL, title: title, artworkURL: artworkURL)

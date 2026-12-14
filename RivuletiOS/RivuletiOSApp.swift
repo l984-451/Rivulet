@@ -14,6 +14,7 @@ struct RivuletiOSApp: App {
 
     init() {
         HostPlatform.installUIKit()
+        AudioRouteCache.start()
         AetherPlayer.discardsKeptCacheInBackground()
         // Before PlexSession.init touches MusicQueue.
         MusicHost.installIOS()

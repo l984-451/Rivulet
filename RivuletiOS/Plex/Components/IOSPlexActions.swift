@@ -127,7 +127,7 @@ private struct IOSPlexActionHost: ViewModifier {
                 }
             }
             .alert(
-                pendingDelete.map { String(localized: "Delete \u{201C}\($0.item.title)\u{201D}?") } ?? "",
+                pendingDelete.map { $0.item.deletePromptTitle } ?? "",
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                 presenting: pendingDelete,
                 actions: { pending in

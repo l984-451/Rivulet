@@ -53,6 +53,26 @@ final class ServerRefusalTests: XCTestCase {
         XCTAssertEqual(PlaybackFailure.message(for: refusal), refusal.message)
     }
 
+    func test_serverConditions_areLoggedNotCaptured() {
+        let d = PlaybackDiagnostics.isServerCondition
+        let other = PlayerError.loadFailed("x")
+        for kind in [EngineFailureKind.sourceRefused, EngineFailureKind.sourceRateLimited,
+                     EngineFailureKind.sourceCertificateRejected] {
+            XCTAssertTrue(d(other, kind))
+        }
+        XCTAssertFalse(d(other, EngineFailureKind.sourceOpenFailed))
+        XCTAssertFalse(d(other, nil))
+        XCTAssertTrue(d(MediaProviderError.notFound, nil))
+        XCTAssertTrue(d(MediaProviderError.unreachable, nil))
+        XCTAssertFalse(d(MediaProviderError.notPlayable, nil))
+        for code in [NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                     NSURLErrorNotConnectedToInternet] {
+            XCTAssertTrue(d(NSError(domain: NSURLErrorDomain, code: code), nil))
+        }
+        XCTAssertFalse(d(NSError(domain: NSURLErrorDomain, code: NSURLErrorBadURL), nil))
+        XCTAssertFalse(d(NSError(domain: "CoreMediaErrorDomain", code: -12889), nil))
+    }
+
     func test_serverRefusals_areNotCapturedAsErrors() {
         XCTAssertTrue(PlaybackDiagnostics.isServerRefusal(PlayerError.serverRefused("x")))
         XCTAssertTrue(PlaybackDiagnostics.isServerRefusal(MediaProviderError.transcodeRequired))

@@ -360,6 +360,15 @@ final class PersonDetailViewController: UIViewController {
             }
             return poster
         }
+        let identity: (Int) -> String? = { [weak self] index in
+            self?.entries(for: section)[safe: index].map { "\($0.item.ref.providerID)|\($0.item.ref.itemID)" }
+        }
+        cell.tileIdentity = identity
+        cell.liveIdentity = identity
+        cell.onStale = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            self.configureShelf(cell, section: section, entries: self.entries(for: section))
+        }
         cell.onSelect = { [weak self] index in
             guard let self else { return }
             let entries = self.entries(for: section)

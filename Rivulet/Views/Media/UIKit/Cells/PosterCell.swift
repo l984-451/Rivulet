@@ -115,7 +115,7 @@ final class PosterCell: UICollectionViewCell {
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = Self.blankArtwork
         contentView.addSubview(posterView)
-        RoundedPoster.configureImageView(posterView.imageView)
+        posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
 
         // Overlay container clipped to the same rounded rect as the poster.
         overlayContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -421,7 +421,7 @@ final class PosterCell: UICollectionViewCell {
         // exit has artwork to fly to.
         let shape = RoundedPoster.Shape(tile: tile, scale: traitCollection.displayScale)
         if let cached = RoundedPoster.cached(for: url, shape: shape) {
-            posterView.image = cached
+            posterView.setPosterArtwork(cached)
             hasArtwork = true
             hidePlaceholder()
             return
@@ -438,7 +438,7 @@ final class PosterCell: UICollectionViewCell {
             await MainActor.run {
                 guard let self, self.currentURL == url else { return }
                 if let image {
-                    self.posterView.image = image
+                    self.posterView.setPosterArtwork(image)
                     self.hasArtwork = true
                     self.hidePlaceholder()
                 } else {

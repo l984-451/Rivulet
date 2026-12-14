@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import Sentry
 
 /// A title on the Mac player (Plex or any provider): timeline reports, skip markers and Up Next.
 /// Owned by `MacPlaybackController`, so it keeps reporting while in PiP. Derived from the iOS
@@ -62,6 +63,7 @@ final class MacPlexPlayback: ObservableObject {
         return timeline
     }()
     private var stallTracker = StallTracker()
+    private var stuckWatch = StuckPlaybackWatch()
     /// The player-menu pick; nil follows the Home or Away setting, item by item.
     private var sessionQuality: StreamingQuality?
     /// Server stream ids a fresh load still has to select on the engine.
@@ -335,6 +337,39 @@ final class MacPlexPlayback: ObservableObject {
         }
     }
 
+    /// A clock the user wants moving that stops: kicked at 20 s, then the transcode, the file,
+    /// or a reload 20 s later (#572). The engine's own retries can leave it paused for good.
+    private func watchForStuckPlayback(at now: Date) {
+        let watching = !ended && serverStopReason == nil && !isFallingBack && playbackStart.streamHasPlayed
+            && player.intendsToPlay && !player.isStarting
+            && (player.state == .playing || player.state == .paused)
+        switch stuckWatch.tick(now: now, position: player.currentTime, watching: watching) {
+        case .kick:
+            let time = player.currentTime
+            logStuckPlayback("kick", at: time)
+            Task {
+                await player.seek(to: min(time + 0.1, max(player.duration, time)))
+                player.play()
+            }
+        case .giveUp:
+            logStuckPlayback("give_up", at: player.currentTime)
+            if fallBackToTranscode() == nil, !fallBackToOriginal(at: resumeAfterFailure) { retry() }
+        case .moving, .waiting:
+            break
+        }
+    }
+
+    /// The stall a user quits out of never logs a rebuffer; this does (#572).
+    private func logStuckPlayback(_ step: String, at position: TimeInterval) {
+        print("[Playback] Stuck at \(Int(position))s: \(step)")
+        SentryBridge.log(.warn, "Playback stuck", attributes: [
+            "step": step,
+            "position_seconds": Int(position),
+            "engine_paused": player.state == .paused,
+            "route": request.plan == .original ? "aether" : "transcode",
+        ])
+    }
+
     /// Auto only: two stalls in a minute, or one that lasts, drops a step.
     private func stallChanged(_ stalled: Bool) {
         longStallTask?.cancel()
@@ -504,9 +539,8 @@ final class MacPlexPlayback: ObservableObject {
     func selectSubtitle(_ id: Int?) {
         subtitlesPickedOff = id == nil
         let audio = mediaAudio.first { $0.id == selectedAudioID }
-        TrackIntentStore.subtitleIntent = .afterPick(
+        TrackIntentStore.savePick(
             id.flatMap { id in mediaSubtitles.first { $0.id == id } },
-            replacing: TrackIntentStore.effectiveSubtitleIntent,
             audioLanguage: audio?.languageCode ?? audio?.language)
         guard isTranscoding else { return player.selectSubtitleTrack(id: id) }
         chosenSubtitle = SubtitlePick(id)
@@ -573,8 +607,8 @@ final class MacPlexPlayback: ObservableObject {
                 return false
             }
             if let stream = next.item.Media?.first?.Part?.first?.Stream?.first(where: { $0.id == id }) {
-                TrackIntentStore.subtitleIntent = .afterPick(
-                    MediaTrack(from: stream), replacing: TrackIntentStore.effectiveSubtitleIntent,
+                TrackIntentStore.savePick(
+                    MediaTrack(from: stream),
                     audioLanguage: mediaAudio.first { $0.id == selectedAudioID }.flatMap { $0.languageCode ?? $0.language })
             }
             reloadTask?.cancel()
@@ -685,6 +719,11 @@ final class MacPlexPlayback: ObservableObject {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.stallChanged($0) }
+            .store(in: &cancellables)
+
+        Timer.publish(every: 1, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] in self?.watchForStuckPlayback(at: $0) }
             .store(in: &cancellables)
 
         // A seek buffers by design; the grace runs from its start and from its landing.

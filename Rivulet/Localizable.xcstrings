@@ -199,6 +199,7 @@
         }
       }
     },
+    "%@ External" : {},
     "%@ hours" : {
       "localizations" : {
         "de" : {
@@ -14161,6 +14162,7 @@
         }
       }
     },
+    "External" : {},
     "Extra" : {
       "localizations" : {
         "de" : {

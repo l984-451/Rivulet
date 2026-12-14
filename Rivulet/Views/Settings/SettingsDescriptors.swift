@@ -228,6 +228,10 @@ enum SettingsDescriptorStore {
             icon: "questionmark.circle",
             description: "Before playing something you have started, asks whether to resume or start from the beginning, like the Apple TV app."
         ),
+        "pauseScreen": SettingDescriptor(
+            icon: "pause.rectangle",
+            description: "While paused, dims the picture and shows the title's details, then its artwork."
+        ),
         "instantResume": SettingDescriptor(
             icon: "play.rectangle.on.rectangle",
             description: "Selecting a Continue Watching tile resumes it at once."

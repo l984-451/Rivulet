@@ -222,6 +222,7 @@ enum SettingsContent {
         case .appIconPicker:          return appIconPicker
         case .homeHeroPicker:         return homeHeroPicker
         case .detailRatingPicker:     return detailRatingPicker
+        case .libraryDefaultSortPicker: return libraryDefaultSortPicker
         case .autoplayCountdownPicker: return autoplayCountdownPicker
         case .profilePickerPicker:    return profilePickerPicker
         case .skipModePicker:         return skipModePicker
@@ -522,6 +523,8 @@ enum SettingsContent {
         ]
         rows += [
             .header("Library"),
+            SettingsRowItem(id: "libraryDefaultSort", title: "Default Sort",
+                            kind: .navigationValue(.libraryDefaultSortPicker, value: { libraryDefaultSortTitle })),
             toggle("libraryHero", "Hero", key: "showLibraryHero", default: true),
             toggle("discoveryRows", "Discovery Rows", key: "showLibraryRecommendations", default: true),
             toggle("recentRows", "Recent Rows", key: "showLibraryRecentRows", default: true),
@@ -536,6 +539,19 @@ enum SettingsContent {
             toggle("easterEggs", "Easter Eggs", key: EasterEggs.key, default: true)
         ]
         return rows
+    }
+
+    /// Default Sort (#736): the chosen sort, else tvOS's own default, Recently Added.
+    private static var libraryDefaultSortTitle: String {
+        (LibraryDefaultSort.chosen ?? .addedAtDesc).displayName
+    }
+
+    private static var libraryDefaultSortPicker: [SettingsRowItem] {
+        LibraryDefaultSort.choices.map { option in
+            SettingsRowItem(id: "lds_\(option.rawValue)", verbatim: option.displayName, kind: .option(
+                isSelected: { (LibraryDefaultSort.chosen ?? .addedAtDesc) == option },
+                select: { LibraryDefaultSort.set(option) }))
+        }
     }
 
     /// How Live TV looks and where it sits, on both Appearance and the Live TV

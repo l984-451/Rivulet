@@ -1559,6 +1559,16 @@
         }
       }
     },
+    "Default Sort" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardsortierung"
+          }
+        }
+      }
+    },
     "Demuxer Fetched" : {
       "localizations" : {
         "de" : {
@@ -4217,6 +4227,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "報告已儲存，將在你下次嘗試時傳送。"
+          }
+        }
+      }
+    },
+    "The order a library opens in until you sort it yourself. A library that can't sort this way keeps Title A-Z." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Reihenfolge, in der eine Mediathek öffnet, bis du sie selbst sortierst. Eine Mediathek, die so nicht sortieren kann, bleibt bei „Titel A-Z“."
           }
         }
       }

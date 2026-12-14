@@ -20,7 +20,7 @@ extension View {
     func iosSessionObjects(_ plex: PlexSession) -> some View {
         environmentObject(plex)
             .environmentObject(plex.browse)
-            .environmentObject(IOSDownloadCenter.shared)
+            .environmentObject(DownloadCenter.shared)
     }
 }
 

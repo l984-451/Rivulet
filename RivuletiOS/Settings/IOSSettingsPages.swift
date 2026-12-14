@@ -202,16 +202,16 @@ struct IOSPlaybackSettingsView: View {
 
 /// Account > Downloads: quality, cellular, storage and Delete All.
 struct IOSDownloadSettingsView: View {
-    @AppStorage(IOSDownloadCenter.qualityKey) private var quality = StreamingQuality.original
-    @AppStorage(IOSDownloadTransfer.cellularKey) private var overCellular = false
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @AppStorage(DownloadCenter.qualityKey) private var quality = StreamingQuality.original
+    @AppStorage(DownloadTransfer.cellularKey) private var overCellular = false
+    @EnvironmentObject private var downloads: DownloadCenter
     @State private var confirmingDeleteAll = false
 
     var body: some View {
         Form {
             Section {
                 Picker("Download Quality", selection: $quality) {
-                    ForEach(IOSDownloadCenter.qualityChoices, id: \.self) { Text($0.label).tag($0) }
+                    ForEach(DownloadCenter.qualityChoices, id: \.self) { Text($0.label).tag($0) }
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {

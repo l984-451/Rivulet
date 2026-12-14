@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// Settings > Playback: audio and subtitles, streaming quality, skip buttons, markers.
-/// Parity source: IOSPlaybackSettingsView (Downloads is iOS only).
+/// Parity source: IOSPlaybackSettingsView.
 struct MacPlaybackSettingsView: View {
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30

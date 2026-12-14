@@ -79,8 +79,8 @@ RivuletiOS/             # iOS/iPadOS app (SwiftUI). Shell/ (tabs, Account sheet,
 │                       #   views; no endpoint code), Search/, Settings/, LiveTV/ (views
 │                       #   over the shared LiveTVDataStore), Player/ (iOS
 │                       #   AetherPlayer, IOSPlaybackController: PiP, Now Playing),
-│                       #   Downloads/ (background transfer, download center, list;
-│                       #   records + offline progress live in RivuletCore/Downloads),
+│                       #   Downloads/ (the list, Live Activity; the download center, transfer
+│                       #   session, records and offline progress live in RivuletCore/Downloads),
 │                       #   Photos/ (photo library grid and viewer over PhotoListingModel),
 │                       #   CarPlay/ (the CarPlay video scene: templates over BrowseStore).
 RivuletMac/             # Native macOS app (SwiftUI + AppKit). See "Mac app" and
@@ -156,7 +156,6 @@ app supports**: Plex, Jellyfin and Emby on both apps (IPTV where it applies). A 
 message, and a standing exception is listed below. A gap nobody wrote down is a bug.
 
 Standing exceptions:
-- Downloads are iOS only.
 - The watchlist is Plex only: Jellyfin and Emby have none (`supportsWatchlist`).
 - Delete is offered on an episode in a show or season page's episode list, which animates it out. A detail page never deletes its own title (an episode's page included): it would be left showing what it deleted.
 - The pause screen is tvOS only: iOS and the Mac app keep their controls up while paused, as the system player does.
@@ -271,7 +270,8 @@ retroactive conformance.
 ### Mac app (native, `RivuletMac/`)
 
 Scheme `Rivulet Mac`, macOS 27+ (App Attest, so Discover, needs 27 on a Mac), SwiftUI + AppKit, sandboxed. Same parity rule
-as the other apps (no Downloads). It reads the same `RivuletCore/Client`
+as the other apps. Downloads share `RivuletCore/Downloads` (`DownloadCenter`,
+`DownloadTransfer`); the app injects `DownloadHost` and `HostPlatform`. It reads the same `RivuletCore/Client`
 stores as iOS; only `RivuletMac/Player/AetherPlayer.swift` imports AetherEngine
 (a third adapter, so a mapping fix lands in three files until it moves to core).
 Captions have no libass layer: LibassBuild ships no macOS slice.

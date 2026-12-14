@@ -4,13 +4,12 @@
 import Combine
 import Foundation
 import Network
-import UIKit
 
 /// Downloads for offline playback: the records, server conversions, transfers and files.
 /// Records are the source of truth; URLSession tasks are matched to them by id.
 @MainActor
-final class IOSDownloadCenter: ObservableObject {
-    static let shared = IOSDownloadCenter()
+final class DownloadCenter: ObservableObject {
+    static let shared = DownloadCenter()
     static let qualityKey = "downloadQuality"
     /// Original, then the converted sizes a phone can use.
     static let qualityChoices: [StreamingQuality] =
@@ -19,12 +18,12 @@ final class IOSDownloadCenter: ObservableObject {
     /// Every profile's and server's downloads; views use `visibleRecords`.
     @Published private(set) var records: [DownloadRecord] = []
 
-    private let transfer = IOSDownloadTransfer.shared
+    private let transfer = DownloadTransfer.shared
     private let network = PlexNetworkManager.shared
     private let auth = PlexAuthManager.shared
     private let registry = MediaProviderRegistry.shared
     private let probe = URLSession(configuration: .ephemeral, delegate: PlexCertificateDelegate(), delegateQueue: nil)
-    private static let directory = IOSDownloadTransfer.directory
+    private static let directory = DownloadTransfer.directory
     private static let manifestURL = directory.appending(path: "manifest.json")
     private static let removalsURL = directory.appending(path: "pending-removals.json")
     private static let serverIDKey = "downloadsServerID"
@@ -58,7 +57,7 @@ final class IOSDownloadCenter: ObservableObject {
         currentServerID = UserDefaults.standard.string(forKey: Self.serverIDKey)
         loadManifest()
 
-        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+        NotificationCenter.default.publisher(for: HostPlatform.willEnterForeground)
             .sink { [weak self] _ in Task {
                 guard let self else { return }
                 // A manifest that could not be read at launch gets another try.
@@ -74,7 +73,7 @@ final class IOSDownloadCenter: ObservableObject {
             .sink { [weak self] _ in Task { await self?.serverChanged() } }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .map { _ in UserDefaults.standard.bool(forKey: IOSDownloadTransfer.cellularKey) }
+            .map { _ in UserDefaults.standard.bool(forKey: DownloadTransfer.cellularKey) }
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in Task { @MainActor in await self?.networkChanged(away: NetworkPathMonitor.shared.isAwayPath) } }
@@ -88,7 +87,7 @@ final class IOSDownloadCenter: ObservableObject {
 
     private func loadManifest() {
         try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        IOSDownloadTransfer.excludeFromBackup(Self.directory)
+        DownloadTransfer.excludeFromBackup(Self.directory)
         let present = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.directory.path)) ?? [])
         let launch = DownloadManifest.loadForLaunch(from: Self.manifestURL)
         manifestReadable = launch.canSave
@@ -193,7 +192,7 @@ final class IOSDownloadCenter: ObservableObject {
             meta.Media = media
         }
         if let server {
-            let pending = IOSOfflineProgress.log.entries.first {
+            let pending = OfflineProgress.log.entries.first {
                 DownloadIdentity.matches($0.providerID, record.providerID) && $0.profileID == currentProfileID
                     && $0.itemID == record.itemID
             }
@@ -225,7 +224,7 @@ final class IOSDownloadCenter: ObservableObject {
             startTime: resumes ? resume : nil
         )
         request.localSidecars = record.subtitleFiles.map {
-            AetherPlayer.SidecarSubtitle(
+            SubtitleSidecar(
                 url: Self.directory.appending(path: $0.fileName), name: $0.title, language: $0.language,
                 isForced: $0.isForced, isHearingImpaired: false, isDefault: false, formatHint: $0.codec)
         }
@@ -349,7 +348,7 @@ final class IOSDownloadCenter: ObservableObject {
 
     // MARK: - Transfer events
 
-    func handle(_ event: IOSDownloadTransfer.Event) {
+    func handle(_ event: DownloadTransfer.Event) {
         switch event {
         case let .progress(id, taskID, received):
             guard accepts(id, taskID, progress: true) else { return }
@@ -386,7 +385,7 @@ final class IOSDownloadCenter: ObservableObject {
         case let .rejected(id, taskID, status):
             guard accepts(id, taskID) else { return }
             activeTasks[id] = nil
-            try? FileManager.default.removeItem(at: IOSDownloadTransfer.resumeDataURL(id))
+            try? FileManager.default.removeItem(at: DownloadTransfer.resumeDataURL(id))
             if status == 404 { forgetConversion(id) }
             if status == 401, authRetried.insert(id).inserted {
                 // Resume data replays the old token; start over with the current one.
@@ -604,7 +603,7 @@ final class IOSDownloadCenter: ObservableObject {
 
     /// Checks the file, space and network, then starts or resumes the background transfer.
     private func startTransfer(_ id: String, request: URLRequest, fallbackSize: Int64?, ranged: Bool = false) async throws {
-        let cellular = UserDefaults.standard.bool(forKey: IOSDownloadTransfer.cellularKey)
+        let cellular = UserDefaults.standard.bool(forKey: DownloadTransfer.cellularKey)
         let away = NetworkPathMonitor.shared.isAwayPath
         if !cellular, away { return set(id, .waitingForNetwork) }
         let found = try await probeFile(request, ranged: ranged)
@@ -619,7 +618,7 @@ final class IOSDownloadCenter: ObservableObject {
 
         // PMS ignores If-Range, so resume only onto the same file: same size and ETag.
         // Resume data also keeps its request's cellular flag, which must still work on this path.
-        let resumeURL = IOSDownloadTransfer.resumeDataURL(id)
+        let resumeURL = DownloadTransfer.resumeDataURL(id)
         let flagFits = DownloadRules.pathAction(
             away: away, cellularAllowed: cellular, taskAllowsCellular: record.cellularAllowed ?? false) == .run
         let resumeData = flagFits && record.expectedBytes == length && record.etag == etag
@@ -739,7 +738,7 @@ final class IOSDownloadCenter: ObservableObject {
                 // Resume data is bound to the old host, so this one starts over.
                 retire(task)
                 activeTasks[id] = nil
-                try? FileManager.default.removeItem(at: IOSDownloadTransfer.resumeDataURL(id))
+                try? FileManager.default.removeItem(at: DownloadTransfer.resumeDataURL(id))
                 set(id, .waitingForServer)
             }
         }
@@ -751,7 +750,7 @@ final class IOSDownloadCenter: ObservableObject {
     /// transfers whose request can't use this path.
     private func networkChanged(away: Bool) async {
         guard reconciled, !activeTasks.isEmpty else { return }
-        let cellular = UserDefaults.standard.bool(forKey: IOSDownloadTransfer.cellularKey)
+        let cellular = UserDefaults.standard.bool(forKey: DownloadTransfer.cellularKey)
         let tasks = await transfer.allTasks()
         for (id, taskID) in activeTasks {
             guard let record = record(id), let task = tasks.first(where: { $0.taskIdentifier == taskID }) else { continue }
@@ -768,7 +767,7 @@ final class IOSDownloadCenter: ObservableObject {
             case .restart:
                 retire(task)
                 activeTasks[id] = nil
-                try? FileManager.default.removeItem(at: IOSDownloadTransfer.resumeDataURL(id))
+                try? FileManager.default.removeItem(at: DownloadTransfer.resumeDataURL(id))
             }
         }
         ensureTicking()
@@ -845,8 +844,7 @@ final class IOSDownloadCenter: ObservableObject {
 
     /// Room for the file plus 1 GB, so a download never fills the device.
     private func hasRoom(for bytes: Int64) -> Bool {
-        let values = try? Self.directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        guard let free = values?.volumeAvailableCapacityForImportantUsage else { return true }
+        guard let free = DownloadHost.freeSpace(Self.directory) else { return true }
         return free >= bytes + 1_000_000_000
     }
 

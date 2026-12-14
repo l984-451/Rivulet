@@ -181,7 +181,7 @@ private extension BrowseStore {
 struct IOSPlexLibrariesView: View {
     @Binding var selection: IOSLibrarySelection?
     @EnvironmentObject private var browse: BrowseStore
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @ObservedObject private var musicStore = MusicLibraries.shared

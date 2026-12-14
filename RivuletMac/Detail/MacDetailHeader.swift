@@ -134,6 +134,9 @@ struct MacDetailHeader: View {
                     actions.setFavorite(item, !isFavorite)
                 }
             }
+            if item.isPlayable, browse.canDownload(item) {
+                MacDownloadButton(item: item)
+            }
             // Its actions (watched, refresh metadata) need the title on a server.
             if !item.isMetadataOnly {
                 Menu {

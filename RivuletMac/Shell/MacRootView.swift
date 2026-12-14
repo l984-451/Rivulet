@@ -181,6 +181,7 @@ struct MacRootView: View {
                 }
                 Label("Search", systemImage: "magnifyingglass").tag(MacSidebarItem.search)
                 Label("Live TV", systemImage: "play.tv").tag(MacSidebarItem.liveTV)
+                Label("Downloads", systemImage: "arrow.down.circle").tag(MacSidebarItem.downloads)
                 if showFavorites, browse.offersFavorites {
                     Label("Favorites", systemImage: "heart").tag(MacSidebarItem.favorites)
                 }
@@ -302,6 +303,9 @@ struct MacRootView: View {
         switch current {
         case .liveTV:
             MacLiveTVView()
+        // Local records only: it works with no server.
+        case .downloads:
+            MacDownloadsView()
         case _ where !browse.hasServers:
             MacSignInLanding()
         case .home: MacHomeView()
@@ -359,7 +363,7 @@ struct MacRootView: View {
         guard !restoredRow else { return }
         if storedRow.hasPrefix("music:") {
             guard !musicLibraries.isEmpty else { return }
-        } else if !["home", "discover", "search", "live-tv"].contains(storedRow) {
+        } else if !["home", "discover", "search", "live-tv", "downloads"].contains(storedRow) {
             guard !(browse.libraries + browse.photoLibraries).isEmpty, !browse.isLoadingOtherServers else { return }
         }
         restoredRow = true

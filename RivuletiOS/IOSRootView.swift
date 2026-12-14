@@ -529,5 +529,5 @@ private struct TabBarPlacementReporter: ViewModifier {
     IOSRootView(splashGate: LaunchSplashGate(browse: session.browse))
         .environmentObject(session)
         .environmentObject(session.browse)
-        .environmentObject(IOSDownloadCenter.shared)
+        .environmentObject(DownloadCenter.shared)
 }

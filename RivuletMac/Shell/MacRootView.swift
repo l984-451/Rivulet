@@ -21,6 +21,8 @@ struct MacRootView: View {
     @AppStorage("macSelectedRow") private var storedRow = "home"
     @State private var restoredRow = false
     @State private var pendingLink: RivuletLink?
+    /// Why a title link (tmdb= / imdb=) opened nothing.
+    @State private var linkAlert: MacLinkAlert?
     @State private var showingAccount = false
     @State private var shellBox = MacShellBox()
     @FocusedValue(\.macPageRefresh) private var pageRefresh: MacPageRefresh?
@@ -60,6 +62,10 @@ struct MacRootView: View {
         .sheet(isPresented: $showingAccount) { MacAccountView(showsDone: true) }
         .sheet(isPresented: $showingWhatsNew) { MacWhatsNewView(versions: whatsNewVersions, showsContinue: true) }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
+        .alert(linkAlert?.title ?? "", isPresented: Binding(get: { linkAlert != nil }, set: { if !$0 { linkAlert = nil } }),
+               presenting: linkAlert) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { Text(verbatim: $0.message) }
         // Large loads (a large channel list or guide); before the playback host, so the player covers it.
         .overlay(alignment: .top) { LoadingPill() }
         .macPlaybackHost(playback)
@@ -405,6 +411,9 @@ struct MacRootView: View {
             if !plex.isConfigured { pendingLink = nil }
             return
         }
+        if let title = link.title {
+            return await deliverTitleLink(link, title: title)
+        }
         var item = await RivuletLinkResolver.item(for: link, in: browse)
         if item == nil {
             // A saved server address that stopped answering (cold launch): reconnect, retry once.
@@ -418,6 +427,41 @@ struct MacRootView: View {
             DiagLog.error(.deepLink, "Could not resolve \(link.ratingKey)")
             return
         }
+        open(item, for: link)
+    }
+
+    /// A title link opens only when exactly one server has the title, or the one its `server=` names.
+    private func deliverTitleLink(_ link: RivuletLink, title: RivuletLink.Title) async {
+        var outcome = await RivuletLinkResolver.outcome(for: title, server: link.server, in: browse)
+        if outcome == .notFound {
+            // A saved server address that stopped answering (cold launch): reconnect, retry once.
+            await plex.verifyConnection()
+            outcome = await RivuletLinkResolver.outcome(for: title, server: link.server, in: browse)
+        }
+        guard !Task.isCancelled else { return }
+        pendingLink = nil
+        switch outcome {
+        case .found(let item):
+            open(item, for: link)
+        case .notFound:
+            DiagLog.notice(.deepLink, "Title link found nothing")
+            linkAlert = MacLinkAlert(title: String(localized: "Not in Your Libraries"),
+                                     message: String(localized: "None of your servers has this title."))
+        case .ambiguous(let name, let servers):
+            DiagLog.notice(.deepLink, "Title link on \(servers.count) servers")
+            let choices = servers.map { "\($0.name): server=\($0.id)" }.joined(separator: "\n")
+            linkAlert = MacLinkAlert(
+                title: String(localized: "On More Than One Server"),
+                message: String(localized: "“\(name)” is on more than one server. Add one of these to the link:")
+                    + "\n\n" + choices)
+        case .unknownServer(let id):
+            DiagLog.notice(.deepLink, "Title link names a server not signed in")
+            linkAlert = MacLinkAlert(title: String(localized: "Server Not Found"),
+                                     message: String(localized: "No signed-in server has the id \(id)."))
+        }
+    }
+
+    private func open(_ item: MediaItem, for link: RivuletLink) {
         switch link.action {
         case .play: playback.play(item, startOffset: link.startOffset)
         case .detail:
@@ -435,4 +479,10 @@ struct MacRootView: View {
         lastSeenBuild = current
         showingWhatsNew = !whatsNewVersions.isEmpty
     }
+}
+
+/// What the window says about a title link that opened nothing.
+struct MacLinkAlert: Equatable {
+    let title: String
+    let message: String
 }

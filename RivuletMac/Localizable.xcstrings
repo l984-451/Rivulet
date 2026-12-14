@@ -1840,6 +1840,9 @@
         }
       }
     },
+    "None of your servers has this title." : {
+
+    },
     "None of your servers have %@." : {
       "localizations" : {
         "de" : {
@@ -1849,6 +1852,9 @@
           }
         }
       }
+    },
+    "Not in Your Libraries" : {
+
     },
     "Not in Your Library" : {
       "localizations" : {
@@ -2241,6 +2247,9 @@
           }
         }
       }
+    },
+    "Server Not Found" : {
+
     },
     "Server Requests" : {
       "localizations" : {
@@ -3563,6 +3572,9 @@
         }
       }
     },
+    "No signed-in server has the id %@." : {
+
+    },
     "No Subtitles Found" : {
       "localizations" : {
         "de" : {
@@ -3726,6 +3738,9 @@
           }
         }
       }
+    },
+    "“%@” is on more than one server. Add one of these to the link:" : {
+
     },
     "\"%@\" is shared through iCloud. Remove it from this device only, or from every device?" : {
       "localizations" : {
@@ -11991,6 +12006,9 @@
           }
         }
       }
+    },
+    "On More Than One Server" : {
+
     },
     "On now" : {
       "localizations" : {

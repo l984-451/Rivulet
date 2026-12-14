@@ -72,6 +72,11 @@ final class DeepLinkHandler: ObservableObject {
 
     @discardableResult
     func handle(_ link: RivuletLink) -> Task<Void, Never>? {
+        // Title links (tmdb= / imdb=) are resolved on the Mac only so far.
+        guard link.title == nil else {
+            DiagLog.notice(.deepLink, "Title link ignored: not supported on Apple TV")
+            return nil
+        }
         // Signed out there is nothing to wait for: holding it would fire at the next sign-in.
         guard isSignedIn() || providerID(of: link) != nil else { return nil }
         // Any app can open a link, and the key is interpolated into a server path.

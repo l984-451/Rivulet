@@ -30,12 +30,12 @@ struct MacEpisodeCell: View {
                     }
                     .macTileHover()
                 VStack(alignment: .leading, spacing: 2) {
-                    if isNextUp { Text("Up Next").font(.caption.bold()).foregroundStyle(.tint) }
-                    Text(verbatim: title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    if let detail { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary) }
+                    if isNextUp { Text("Up Next").font(MacDetailType.caption.bold()).foregroundStyle(.tint) }
+                    Text(verbatim: title).font(MacDetailType.label).lineLimit(2)
+                    if let detail { Text(verbatim: detail).font(MacDetailType.caption).foregroundStyle(.secondary) }
                 }
                 if let summary = episode.overview, !summary.isEmpty {
-                    Text(verbatim: summary).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                    Text(verbatim: summary).font(MacDetailType.small).foregroundStyle(.secondary).lineLimit(3)
                 }
             }
             .frame(width: width, alignment: .leading)
@@ -78,10 +78,10 @@ struct MacDetailCast: View {
     var body: some View {
         let people = self.people
         if !people.isEmpty {
-            let size: CGFloat = 110
+            let size: CGFloat = 120
             let pixels = Int((size * displayScale).rounded(.up))
             VStack(alignment: .leading, spacing: 10) {
-                Text("Cast & Crew").font(.title3.bold()).padding(.horizontal, MacMetrics.pageMargin)
+                Text("Cast & Crew").font(MacDetailType.section).padding(.horizontal, MacMetrics.pageMargin)
                     .accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: MacMetrics.tileGap) {
@@ -96,12 +96,12 @@ struct MacDetailCast: View {
                                     }
                                     .frame(width: size, height: size)
                                     .clipShape(Circle())
-                                Text(verbatim: person.name).font(.caption.weight(.semibold)).lineLimit(1)
+                                Text(verbatim: person.name).font(MacDetailType.label).lineLimit(1)
                                 if let role = person.role {
-                                    Text(verbatim: role).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(verbatim: role).font(MacDetailType.body).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
-                            .frame(width: size + 20)
+                            .frame(width: size + 30)
                             .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -162,7 +162,7 @@ struct MacDetailExtras: View {
         let extras = self.extras
         if !extras.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Extras").font(.title3.bold()).padding(.horizontal, MacMetrics.pageMargin)
+                Text("Extras").font(MacDetailType.section).padding(.horizontal, MacMetrics.pageMargin)
                     .accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: MacMetrics.tileGap) {
@@ -177,9 +177,9 @@ struct MacDetailExtras: View {
                                             if actions.preparingID == extra.id { ProgressView().controlSize(.small) }
                                         }
                                         .macTileHover()
-                                    Text(verbatim: extra.title).font(.footnote.weight(.semibold)).lineLimit(1)
+                                    Text(verbatim: extra.title).font(MacDetailType.label).lineLimit(1)
                                     if let runtime = runtime(extra) {
-                                        Text(verbatim: runtime).font(.caption).foregroundStyle(.secondary)
+                                        Text(verbatim: runtime).font(MacDetailType.caption).foregroundStyle(.secondary)
                                     }
                                 }
                                 .frame(width: width, alignment: .leading)
@@ -207,39 +207,16 @@ struct MacDetailInformation: View {
         return date.formatted(date: .long, time: .omitted)
     }
 
-    private func languages(_ codes: [String?]) -> String? {
-        var seen = Set<String>()
-        let names = codes.compactMap { $0 }.map { LanguageLabel.display($0) }.filter { seen.insert($0).inserted }
-        return names.isEmpty ? nil : names.joined(separator: ", ")
-    }
-
-    private var rows: [(String, String)] {
-        let source = detail?.mediaSources.first
-        return [
-            (String(localized: "Studio"), detail?.studios.joined(separator: ", ")),
-            (String(localized: "Genre"), (detail?.genres.nilIfEmpty ?? item.genres)?.joined(separator: ", ")),
-            (String(localized: "Rated"), detail?.contentRating ?? item.contentRating),
-            (String(localized: "Released"), item.releaseDate.flatMap(Self.formattedDate)),
-            (String(localized: "Runtime"), item.runtimeText),
-            (String(localized: "Aspect Ratio"), source?.aspectRatioLabel),
-            (String(localized: "Audio"), AudioLanguageSummary.text(source?.audioTracks ?? [], name: { LanguageLabel.display($0) })),
-            (String(localized: "Subtitles"), languages(source?.subtitleTracks.map(\.language) ?? []))
-        ].compactMap { label, value in
-            guard let value, !value.isEmpty else { return nil }
-            return (label, value)
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             if let ratings = detail?.ratings, !ratings.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Ratings").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Ratings").font(MacDetailType.section).accessibilityAddTraits(.isHeader)
                     HStack(alignment: .top, spacing: 28) {
                         ForEach(ratings, id: \.source) { rating in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: rating.badgeText + (rating.scale ?? "")).font(.title2.weight(.semibold))
-                                Text(verbatim: rating.name).font(.subheadline).foregroundStyle(.secondary)
+                                Text(verbatim: rating.name).font(MacDetailType.body).foregroundStyle(.secondary)
                             }
                             .help(rating.detailText)
                             .accessibilityElement(children: .combine)
@@ -249,7 +226,7 @@ struct MacDetailInformation: View {
             }
             if let reviews = detail?.reviews, !reviews.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Critic Reviews").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Critic Reviews").font(MacDetailType.section).accessibilityAddTraits(.isHeader)
                     ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(reviews, id: \.self) { MacReviewCard(review: $0) }
@@ -258,17 +235,19 @@ struct MacDetailInformation: View {
                     .scrollIndicators(.hidden)
                 }
             }
-            if !rows.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Information").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), alignment: .topLeading)],
-                              alignment: .leading, spacing: 14) {
-                        ForEach(rows, id: \.0) { label, value in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: label).font(.subheadline.weight(.semibold))
-                                Text(verbatim: value).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+            // The info sheet's sections (MacTitleInfo), side by side as on the Apple TV app's page.
+            if let detail {
+                let sections = MacTitleInfo.sections(item: item, detail: detail, source: detail.primarySource)
+                if !sections.isEmpty {
+                    HStack(alignment: .top, spacing: 40) {
+                        ForEach(sections) { section in
+                            VStack(alignment: .leading, spacing: 14) {
+                                Text(verbatim: section.title)
+                                    .font(MacDetailType.section)
+                                    .accessibilityAddTraits(.isHeader)
+                                MacTitleInfoRows(section: section)
                             }
-                            .accessibilityElement(children: .combine)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                         }
                     }
                 }
@@ -290,13 +269,23 @@ private struct MacReviewCard: View {
                         .accessibilityLabel(verdict.label)
                 }
                 if let byline = review.byline {
-                    Text(verbatim: byline).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(verbatim: byline).font(MacDetailType.label).lineLimit(1)
                 }
             }
-            Text(verbatim: review.excerpt).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+            Text(verbatim: review.excerpt).font(MacDetailType.body).foregroundStyle(.secondary).lineLimit(4)
         }
         .frame(width: 280, alignment: .topLeading)
         .padding(14)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
+}
+
+/// The detail page's type below the hero, measured off the Apple TV app (macOS 26): 20 pt bold
+/// headings, 13 pt names, labels and text. macOS has no text style at 20 (title2 is 17, title 22).
+enum MacDetailType {
+    static let section = Font.system(size: 20, weight: .bold)
+    static let label = Font.system(size: 13, weight: .medium)
+    static let body = Font.system(size: 13)
+    static let small = Font.system(size: 12)
+    static let caption = Font.system(size: 11)
 }

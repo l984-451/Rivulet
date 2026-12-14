@@ -42,7 +42,9 @@ struct MacSearchView: View {
     var body: some View {
         content
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Movies, Shows, People, and More")
+            // Centred with no title beside it, as in the Apple TV app.
+            .toolbar(removing: .title)
+            .searchable(text: $query, placement: .toolbarPrincipal, prompt: "Movies, Shows, People, and More")
             .searchFocused($fieldFocused)
             .searchScopes($scope) {
                 ForEach(Scope.allCases) { Text($0.title).tag($0) }
@@ -68,24 +70,54 @@ struct MacSearchView: View {
                 ContentUnavailableView.search(text: trimmedQuery)
             }
         } else {
-            List {
-                ForEach(groups) { group in
-                    Section(title(of: group)) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    suggestionRows
+                    ForEach(groups) { group in
+                        Text(verbatim: title(of: group))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 14)
+                            .padding(.leading, 4)
+                            .accessibilityAddTraits(.isHeader)
                         ForEach(group.items) { item in
                             MacTileButton(item: item) { MacSearchRow(item: item) }
-                                .listRowSeparator(.visible)
                         }
                         ForEach(group.people) { person in
                             Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
                                 MacSearchPersonRow(person: person)
                             }
                             .buttonStyle(.plain)
-                            .listRowSeparator(.visible)
                         }
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
-            .listStyle(.inset)
+        }
+    }
+
+    /// Searches to try next, as the Apple TV app lists them above its results: recent searches that
+    /// start with the query, then the top titles. The servers have no suggestion endpoint.
+    private var suggestions: [String] {
+        let query = trimmedQuery
+        let recent = recents.filter { $0.range(of: query, options: [.caseInsensitive, .anchored]) != nil }
+        let titles = groups.flatMap(\.items).filter { $0.kind == .movie || $0.kind == .show }.map(\.displayTitle)
+        var seen: Set<String> = [query.lowercased()]
+        return (recent + titles).filter { seen.insert($0.lowercased()).inserted }.prefix(3).map { $0 }
+    }
+
+    @ViewBuilder
+    private var suggestionRows: some View {
+        ForEach(suggestions, id: \.self) { term in
+            Button { query = term; remember(term) } label: {
+                Label(term, systemImage: "magnifyingglass")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
         }
     }
 
@@ -197,23 +229,23 @@ struct MacSearchPersonRow: View {
                 .frame(width: 54, height: 54)
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: person.name).lineLimit(2)
+                Text(verbatim: person.name).font(.title3).lineLimit(2)
                 if let role = person.role {
                     Text(verbatim: role).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(.quaternary.opacity(hovering ? 0.6 : 0), in: .rect(cornerRadius: 8))
+        // A card per result, as in the Apple TV app; primary-based so it reads in light and dark.
+        .padding(12)
+        .background(Color.primary.opacity(hovering ? 0.1 : 0.06), in: .rect(cornerRadius: 12))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A result row: artwork, title, then kind and year or episode.
+/// A result card: artwork, title, then kind, genre and year, or the episode.
 struct MacSearchRow: View {
     let item: MediaItem
     @State private var hovering = false
@@ -231,6 +263,7 @@ struct MacSearchRow: View {
                 .macWatchState(item)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.displayTitle)
+                    .font(.title3)
                     .lineLimit(2)
                 Text(detail)
                     .font(.subheadline)
@@ -239,9 +272,9 @@ struct MacSearchRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(.quaternary.opacity(hovering ? 0.6 : 0), in: .rect(cornerRadius: 8))
+        // A card per result, as in the Apple TV app; primary-based so it reads in light and dark.
+        .padding(12)
+        .background(Color.primary.opacity(hovering ? 0.1 : 0.06), in: .rect(cornerRadius: 12))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
@@ -249,8 +282,8 @@ struct MacSearchRow: View {
 
     private var detail: String {
         let parts: [String?] = switch item.kind {
-        case .movie: [String(localized: "Movie"), item.year.map(String.init)]
-        case .show: [String(localized: "TV Show"), item.year.map(String.init)]
+        case .movie: [String(localized: "Movie"), item.genres?.first, item.year.map(String.init)]
+        case .show: [String(localized: "TV Show"), item.genres?.first, item.year.map(String.init)]
         case .season: [String(localized: "Season"), item.seriesTitle]
         case .episode: [item.seriesTitle, item.episodeCode]
         default: []

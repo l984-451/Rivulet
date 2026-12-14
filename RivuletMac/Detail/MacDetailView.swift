@@ -20,7 +20,6 @@ struct MacDetailView: View {
     @State private var members: [MediaItem] = []
     @State private var error: String?
     @State private var loadedRevision: Int?
-    @State private var summaryExpanded = false
 
     private var shown: MediaItem { detail?.item ?? item }
 
@@ -32,8 +31,8 @@ struct MacDetailView: View {
         GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    MacDetailHeader(item: shown, detail: detail, playTarget: playTarget,
-                                    isLoading: detail == nil && error == nil, width: proxy.size.width)
+                    MacDetailHeader(item: shown, detail: detail, playTarget: playTarget, summary: summary,
+                                    width: proxy.size.width)
                     if detail == nil, let error {
                         MacErrorView(title: "Couldn't Load", message: error) { await load() }
                     } else {
@@ -42,19 +41,17 @@ struct MacDetailView: View {
                 }
                 .padding(.bottom, 32)
             }
+            // The art runs up under the toolbar, as in the Apple TV app; its buttons float over it.
+            .ignoresSafeArea(.container, edges: .top)
+            .scrollEdgeEffectHidden(true, for: .top)
+            // More Like This and the other rails take the page's headings.
+            .environment(\.macShelfTitleFont, MacDetailType.section)
         }
-        // The page is dark in both modes, like the header art it continues.
-        .background(.black)
-        .environment(\.colorScheme, .dark)
-        .toolbarColorScheme(.dark, for: .windowToolbar)
+        // Still the window's title for the Window menu and VoiceOver, just not drawn.
         .navigationTitle(shown.showTitle)
-        .toolbar {
-            ToolbarItem {
-                Button { Task { await load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .help("Reload this page")
-            }
-        }
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // The shell's Refresh button and View > Refresh (Cmd-R) reload this page.
         .macPageRefresh { Task { await load() } }
         .task(id: browse.watchStateRevision) {
             guard loadedRevision != browse.watchStateRevision else { return }
@@ -71,9 +68,6 @@ struct MacDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, MacMetrics.pageMargin)
-        }
-        if detail != nil || shown.overview != nil {
-            summaryView.padding(.horizontal, MacMetrics.pageMargin)
         }
         // A catalog title (TMDB) has no seasons of its own to list.
         if isSeries, !item.isMetadataOnly { episodesSection }
@@ -92,31 +86,13 @@ struct MacDetailView: View {
         MacDetailInformation(item: shown, detail: detail).padding(.horizontal, MacMetrics.pageMargin)
     }
 
-    @ViewBuilder
-    private var summaryView: some View {
+    /// The hero's synopsis: the Play episode's own description on a show, else the title's.
+    private var summary: MacDetailSummary? {
         let episode = playTarget.flatMap {
             EpisodePicker.episodeDescription(for: $0, overview: nil, on: shown.kind)
         }
-        let summary = episode?.body ?? shown.overview ?? ""
-        VStack(alignment: .leading, spacing: 6) {
-            if let tagline = detail?.tagline, !tagline.isEmpty {
-                Text(verbatim: tagline).font(.headline).foregroundStyle(.secondary)
-            }
-            if !summary.isEmpty {
-                (Text(verbatim: episode.map { $0.prefix + " " } ?? "").bold() + Text(verbatim: summary))
-                    .font(.body)
-                    .lineLimit(summaryExpanded ? nil : 4)
-                    .textSelection(.enabled)
-                if summary.count > 260 {
-                    Button(summaryExpanded ? "Less" : "More") {
-                        withAnimation(.easeInOut(duration: 0.2)) { summaryExpanded.toggle() }
-                    }
-                    .buttonStyle(.link)
-                    .font(.subheadline.bold())
-                }
-            }
-        }
-        .frame(maxWidth: 820, alignment: .leading)
+        guard let body = episode?.body ?? shown.overview, !body.isEmpty else { return nil }
+        return MacDetailSummary(prefix: episode?.prefix, body: body, tagline: detail?.tagline)
     }
 
     // MARK: - Episodes
@@ -173,7 +149,7 @@ struct MacDetailView: View {
             .pickerStyle(.menu)
             .fixedSize()
         } else {
-            Text(verbatim: title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(verbatim: title).font(MacDetailType.section).accessibilityAddTraits(.isHeader)
         }
     }
 

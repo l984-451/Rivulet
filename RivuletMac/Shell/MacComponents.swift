@@ -49,6 +49,8 @@ struct MacImage: View {
 extension EnvironmentValues {
     /// Called when a `MacImage` below has its artwork on screen (the launch splash waits on the hero's).
     @Entry var onArtworkShown: (() -> Void)?
+    /// A shelf's title; the detail page sets the Apple TV app's larger heading.
+    @Entry var macShelfTitleFont: Font = .title3.bold()
 }
 
 /// A MediaItem's artwork, resized by its server to the pixel size the tile draws at.
@@ -161,17 +163,19 @@ struct MacResolvedLogo: View {
 struct MacProgressBar: View {
     let fraction: Double
     var height: CGFloat = 4
+    /// Black inside the white Play button; white over artwork.
+    var color: Color = .white
 
     var body: some View {
         Capsule()
-            .fill(.white.opacity(0.3))
+            .fill(color.opacity(0.3))
             .frame(height: height)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
-                    Capsule().fill(.white).frame(width: proxy.size.width * min(max(fraction, 0), 1))
+                    Capsule().fill(color).frame(width: proxy.size.width * min(max(fraction, 0), 1))
                 }
             }
-            .shadow(color: .black.opacity(0.3), radius: 2)
+            .shadow(color: .black.opacity(color == .white ? 0.3 : 0), radius: 2)
             .accessibilityHidden(true)
     }
 }
@@ -274,7 +278,7 @@ struct MacPosterCard: View {
 
             if showsCaption {
                 Text(item.kind == .episode ? item.showTitle : item.displayTitle)
-                    .font(.footnote.weight(.semibold))
+                    .font(.callout.weight(.semibold))
                     .lineLimit(1)
                 if let caption = item.kind == .episode ? item.episodeCode : item.subtitle {
                     Text(caption)
@@ -436,6 +440,7 @@ struct MacShelfHeader: View {
     /// The row's server, named while more than one is signed in.
     var badge: String?
     @Environment(\.macOpen) private var open
+    @Environment(\.macShelfTitleFont) private var titleFont
 
     var body: some View {
         HStack(spacing: 4) {
@@ -451,7 +456,7 @@ struct MacShelfHeader: View {
 
     private func label(chevron: Bool) -> some View {
         HStack(spacing: 4) {
-            Text(title).font(.title3.bold())
+            Text(title).font(titleFont)
             if let badge {
                 Text(badge)
                     .font(.caption.weight(.semibold))
@@ -681,24 +686,40 @@ extension PlexHomeUser {
     var avatarURL: URL? { thumb.flatMap(URL.init(string:)) }
 }
 
-/// The avatar every page puts at the trailing end of its toolbar; opens the account sheet.
+/// The avatar and name at the foot of the sidebar, as in the Apple TV app; opens the account sheet.
 struct MacAccountButton: View {
     @Environment(\.macOpenAccount) private var openAccount
     @EnvironmentObject private var plex: PlexSession
     /// Its libraries change on every Jellyfin or Emby sign-in and sign-out, which re-reads the name.
     @EnvironmentObject private var browse: BrowseStore
     @ObservedObject private var profiles = PlexUserProfileManager.shared
+    @State private var hovering = false
+
+    private var name: String? {
+        AccountName.resolve(plexProfile: profiles.selectedUser?.displayName,
+                            plexUser: plex.profileDisplayName,
+                            otherServerUsers: AccountName.otherServerUsers)
+    }
 
     var body: some View {
         Button(action: openAccount) {
-            MacAccountAvatar(url: profiles.selectedUser?.avatarURL ?? plex.profileImageURL)
+            HStack(spacing: 10) {
+                MacAccountAvatar(url: profiles.selectedUser?.avatarURL ?? plex.profileImageURL)
+                Text(verbatim: name ?? String(localized: "Account"))
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 8))
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help("Account")
         .accessibilityLabel("Account")
-        .accessibilityValue(AccountName.resolve(plexProfile: profiles.selectedUser?.displayName,
-                                                plexUser: plex.profileDisplayName,
-                                                otherServerUsers: AccountName.otherServerUsers) ?? "")
+        .accessibilityValue(name ?? "")
     }
 }
 

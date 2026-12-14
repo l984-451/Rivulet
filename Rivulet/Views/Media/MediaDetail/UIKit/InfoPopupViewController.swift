@@ -387,55 +387,12 @@ enum InfoPopupContent {
             stack.addArrangedSubview(RatingsGridView.row(detail.ratings))
         }
 
-        let source = detail.primarySource
-        let isContainer = detail.item.kind == .season || detail.item.kind == .show
-
-        // Information
-        var info: [(String, String)] = []
-        if let y = detail.item.year { info.append((String(localized: "Released"), "\(y)")) }
-        // Containers have no runtime; surface episode count + watched progress,
-        // which is the useful "info" for a season/show.
-        if isContainer, let progress = detail.item.childProgress, progress.total > 0 {
-            info.append((String(localized: "Episodes"), "\(progress.total)"))
-            info.append((String(localized: "Watched"), String(localized: "\(progress.played) of \(progress.total)")))
+        // The rows are shared with the Mac and iOS info sheets (TitleInfoSections).
+        let runtime = detail.item.runtime.flatMap { $0 > 0 ? runtimeString($0) : nil }
+        for section in TitleInfoSections.sections(detail: detail, source: detail.primarySource, runtimeText: runtime,
+                                                  languageName: { InfoColumnsView.languageName($0) }) {
+            addSection(title: section.title, rows: section.rows.map { ($0.label, $0.value) }, to: stack)
         }
-        if let rt = detail.item.runtime, rt > 0 { info.append((String(localized: "Run Time"), runtimeString(rt))) }
-        if let r = detail.contentRating, !r.isEmpty { info.append((String(localized: "Rated"), r)) }
-        if let region = detail.regionOfOrigin, !region.isEmpty { info.append((String(localized: "Region of Origin"), region)) }
-        let video = [source?.resolutionBadge, source?.videoTracks.first.flatMap { VersionPicker.codecName($0.codec) }]
-            .compactMap { $0 }
-        if !video.isEmpty { info.append((String(localized: "Video"), video.joined(separator: " · "))) }
-        if let ratio = source?.aspectRatioLabel { info.append((String(localized: "Aspect Ratio"), ratio)) }
-        addSection(title: String(localized: "Information"), rows: info, to: stack)
-
-        // Languages
-        var langs: [(String, String)] = []
-        if let first = source?.audioTracks.first, let n = InfoColumnsView.languageName(first.language) {
-            langs.append((String(localized: "Original Audio"), n))
-        }
-        if let audio = source?.audioTracks, !audio.isEmpty {
-            if let summary = AudioLanguageSummary.text(audio, name: { InfoColumnsView.languageName($0) }) {
-                langs.append((String(localized: "Audio"), summary))
-            }
-        }
-        if let subs = source?.subtitleTracks, !subs.isEmpty {
-            let names = uniqueOrdered(subs.compactMap { t -> String? in
-                guard let n = InfoColumnsView.languageName(t.language) else { return nil }
-                return t.isHearingImpaired ? "\(n) (SDH)" : n
-            })
-            if !names.isEmpty { langs.append((String(localized: "Subtitles"), names.joined(separator: ", "))) }
-        }
-        addSection(title: String(localized: "Languages"), rows: langs, to: stack)
-
-        // Accessibility
-        var access: [(String, String)] = []
-        if source?.subtitleTracks.contains(where: { $0.isHearingImpaired }) ?? false {
-            access.append(("SDH", String(localized: "Subtitles for the deaf and hard of hearing (SDH) refer to subtitles in the original language with the addition of relevant non-dialogue information.")))
-        }
-        if source?.audioTracks.contains(where: { ($0.title ?? $0.extendedTitle ?? "").localizedCaseInsensitiveContains("descri") }) ?? false {
-            access.append(("AD", String(localized: "Audio descriptions (AD) refer to a narration track describing what is happening on screen, to provide context for those who are blind or have low vision.")))
-        }
-        if !access.isEmpty { addSection(title: String(localized: "Accessibility"), rows: access, to: stack) }
         return stack
     }
 
@@ -496,12 +453,6 @@ enum InfoPopupContent {
         let total = Int(seconds.rounded()); let h = total / 3600, m = (total % 3600) / 60
         if h > 0 { return m > 0 ? String(localized: "\(h) hr \(m) min") : String(localized: "\(h) hr") }
         return String(localized: "\(m) min")
-    }
-
-    private static func uniqueOrdered(_ values: [String]) -> [String] {
-        var seen = Set<String>(); var out: [String] = []
-        for v in values where !seen.contains(v) { seen.insert(v); out.append(v) }
-        return out
     }
 
     // MARK: helpers

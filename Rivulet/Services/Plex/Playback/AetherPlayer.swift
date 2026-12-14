@@ -1267,7 +1267,7 @@ final class AetherPlayer: PlayerProtocol {
         let dv = dvMode.hostValues(dualLayerBuilt: Self.buildsFEL)
         appliedDolbyVisionMode = dvMode
         options.foldsDolbyVisionFEL = dv.foldsCurves
-        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnly : .automatic
+        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnlyForProfile7 : .automatic
         options.preferDualLayerDolbyVision = dv.dualLayer && Self.displaySupportsDolbyVision
         // The engine takes it only for SDR below 1080p and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)

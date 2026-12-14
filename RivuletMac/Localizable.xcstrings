@@ -2085,27 +2085,8 @@
         }
       }
     },
-    "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "FEL-Kurven fügt Profil 7 die Helligkeit der Erweiterungsebene hinzu, Standard spielt es als Profil 8.1 ab, und HDR10 spielt jeden Dolby-Vision-Titel als HDR10 ab."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“FEL 曲线”会为 Profile 7 加入增强层的亮度，“标准”按 Profile 8.1 播放，“HDR10”将所有 Dolby Vision 标题都按 HDR10 播放。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「FEL 曲線」會為 Profile 7 加入增強層的亮度，「標準」以 Profile 8.1 播放，「HDR10」則將所有 Dolby Vision 標題都以 HDR10 播放。"
-          }
-        }
-      }
+    "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays its HDR10 base layer." : {
+
     },
     "FILE" : {
       "localizations" : {

@@ -282,7 +282,7 @@ enum SettingsDescriptorStore {
         ),
         "dolbyVision": SettingDescriptor(
             icon: "4k.tv",
-            description: "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10."
+            description: "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays its HDR10 base layer."
         ),
         "dolbyVisionDualLayer": SettingDescriptor(
             icon: "4k.tv",

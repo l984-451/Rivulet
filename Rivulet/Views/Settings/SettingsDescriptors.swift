@@ -502,6 +502,10 @@ enum SettingsDescriptorStore {
             icon: "person.2.circle",
             description: "Asks who is watching when you open Rivulet after being away: on the Home Screen, in another app or on the screensaver. Instant asks every time."
         ),
+        HouseholdDefaults.matchKey: SettingDescriptor(
+            icon: "person.2.badge.gearshape",
+            description: "Opens the Plex profile each Apple TV user used last."
+        ),
         "liveTVSources": SettingDescriptor(
             icon: "tv.and.mediabox",
             description: "Add your own Live TV sources: your Plex server's Live TV or an IPTV playlist from your provider. Rivulet provides no channels of its own."

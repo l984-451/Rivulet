@@ -87,11 +87,12 @@ nonisolated struct PlexProfileSession: Codable, Equatable {
 
     /// A Home profile's own plex.tv token, from its profile switch. Keychain only.
     @MainActor static func profilePlexToken(userID: Int) -> String? {
-        KeychainHelper.get(profileTokenPrefix + String(userID))
+        KeychainHelper.get(profileTokenPrefix + String(userID), scope: HouseholdDefaults.profileKeychainScope)
     }
 
     @MainActor static func saveProfilePlexToken(_ token: String, userID: Int) {
-        KeychainHelper.set(token, forKey: profileTokenPrefix + String(userID))
+        KeychainHelper.set(token, forKey: profileTokenPrefix + String(userID),
+                           scope: HouseholdDefaults.profileKeychainScope)
     }
 
     @MainActor static func deleteProfilePlexTokens() {
@@ -99,12 +100,14 @@ nonisolated struct PlexProfileSession: Codable, Equatable {
     }
 
     @MainActor static func load() -> PlexProfileSession? {
-        KeychainHelper.get(keychainKey).flatMap { try? JSONDecoder().decode(Self.self, from: Data($0.utf8)) }
+        KeychainHelper.get(keychainKey, scope: HouseholdDefaults.profileKeychainScope)
+            .flatMap { try? JSONDecoder().decode(Self.self, from: Data($0.utf8)) }
     }
 
     @MainActor func save() {
         guard let data = try? JSONEncoder().encode(self) else { return }
-        KeychainHelper.set(String(decoding: data, as: UTF8.self), forKey: Self.keychainKey)
+        KeychainHelper.set(String(decoding: data, as: UTF8.self), forKey: Self.keychainKey,
+                           scope: HouseholdDefaults.profileKeychainScope)
     }
 
     @MainActor static func delete() {

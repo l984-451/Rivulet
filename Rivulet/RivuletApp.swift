@@ -17,6 +17,7 @@ import Sentry
 @main
 struct RivuletApp: App {
     init() {
+        AppleTVUsers.install()
         HostPlatform.installUIKit()
         AudioRouteCache.start()
         AetherPlayer.discardsKeptCacheInBackground()

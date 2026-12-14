@@ -181,7 +181,8 @@ enum SettingsContent {
 
     /// Rows a restricted (managed) Plex profile does not get: other servers,
     /// sources, sign-out, and the parental controls themselves.
-    static let ownerOnlyRowIDs: Set<String> = ["cat_servers", "liveTVSources", "hdr_Filtering", "cat_contentFilter", "profilePickerOnLaunch", "iCloudSync"]
+    static let ownerOnlyRowIDs: Set<String> = ["cat_servers", "liveTVSources", "hdr_Filtering", "cat_contentFilter",
+                                               "profilePickerOnLaunch", "iCloudSync", HouseholdDefaults.matchKey]
 
     static func rows(for page: SettingsPage) -> [SettingsRowItem] {
         let rows = allRows(for: page)
@@ -520,6 +521,12 @@ enum SettingsContent {
                             kind: .navigationValue(.homeHeroPicker, value: { homeHeroTitle })),
             toggle("personalizedRecs", "Personalized Recommendations", key: "enablePersonalizedRecommendations", default: false)
         ]
+        if HouseholdDefaults.severalAppleTVUsers, PlexUserProfileManager.shared.hasMultipleProfiles,
+           let picker = rows.firstIndex(where: { $0.id == "profilePickerOnLaunch" }) {
+            rows.insert(SettingsRowItem(id: HouseholdDefaults.matchKey, title: "Match Apple TV User", kind: .toggle(
+                get: { HouseholdDefaults.matchSetting }, set: { HouseholdDefaults.setMatchesAppleTVUser($0) })),
+                        at: picker + 1)
+        }
         rows += [
             .header("Library"),
             toggle("libraryHero", "Hero", key: "showLibraryHero", default: true),

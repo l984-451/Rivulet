@@ -19108,6 +19108,40 @@
         }
       }
     },
+    "Match Apple TV User" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV-Benutzer zuordnen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αντιστοίχιση χρήστη Apple TV"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Associer à l’utilisateur Apple TV"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配 Apple TV 用户"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對應 Apple TV 使用者"
+          }
+        }
+      }
+    },
     "Measuring for Picture Position" : {
       "localizations" : {
         "de" : {
@@ -22316,6 +22350,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 YouTube 中開啟"
+          }
+        }
+      }
+    },
+    "Opens the Plex profile each Apple TV user used last." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnet für jeden Apple TV-Benutzer das zuletzt verwendete Plex-Profil."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ανοίγει για κάθε χρήστη του Apple TV το προφίλ Plex που χρησιμοποίησε τελευταία."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre pour chaque utilisateur de l’Apple TV le dernier profil Plex utilisé."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为每位 Apple TV 用户打开其上次使用的 Plex 用户。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為每位 Apple TV 使用者開啟其上次使用的 Plex 使用者。"
           }
         }
       }

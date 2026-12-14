@@ -15,10 +15,39 @@ enum KeychainHelper {
 
     private static let plexService = "com.rivulet.plex"
 
+    /// Where an item lives on an Apple TV with several users.
+    enum Scope {
+        /// Shared by every Apple TV user.
+        case household
+        /// The current Apple TV user's own.
+        case thisUser
+    }
+
+    /// Set by the tvOS host to reach the store every Apple TV user shares. Empty
+    /// elsewhere, where both scopes are the one keychain.
+    static var householdAttributes: [String: Any] = [:]
+
+    private static var sharesHousehold: Bool { !householdAttributes.isEmpty }
+
+    /// Only the default service is the household's; App Attest's keys stay with each user.
+    private static func isShared(_ scope: Scope, _ service: String) -> Bool {
+        scope == .household && service == plexService && sharesHousehold
+    }
+
     // MARK: - Public API
 
     /// Retrieve a string value from the Keychain
-    static func get(_ key: String, service: String = plexService) -> String? {
+    static func get(_ key: String, service: String = plexService, scope: Scope = .household) -> String? {
+        if isShared(scope, service) {
+            if let data = copy(query(key, service, shared: true)) { return String(data: data, encoding: .utf8) }
+            guard let data = copy(query(key, service)) else { return nil }
+            // Saved before the update, so in this user's own store: move it, so a later
+            // sign-out by another user can't be undone by this copy.
+            if upsert(data, in: query(key, service, shared: true)) == errSecSuccess {
+                SecItemDelete(query(key, service) as CFDictionary)
+            }
+            return String(data: data, encoding: .utf8)
+        }
         if let data = copy(query(key, service)) { return String(data: data, encoding: .utf8) }
         // A Mac item saved before the move sits in the file keychain: move it once.
         guard let data = copy(query(key, service, fileKeychain: true)) else { return nil }
@@ -30,8 +59,14 @@ enum KeychainHelper {
 
     /// Store a string value in the Keychain
     @discardableResult
-    static func set(_ value: String, forKey key: String, service: String = plexService) -> Bool {
+    static func set(_ value: String, forKey key: String, service: String = plexService,
+                    scope: Scope = .household) -> Bool {
         guard let data = value.data(using: .utf8) else { return false }
+        if isShared(scope, service) {
+            let status = upsert(data, in: query(key, service, shared: true))
+            // A build without the capability (the simulator) keeps the user's own store.
+            guard status == errSecMissingEntitlement || status == errSecParam else { return status == errSecSuccess }
+        }
         var status = upsert(data, in: query(key, service))
         // A build with no app identity can't use the data protection keychain.
         if status == errSecMissingEntitlement { status = upsert(data, in: query(key, service, fileKeychain: true)) }
@@ -41,8 +76,13 @@ enum KeychainHelper {
     /// Delete a value from the Keychain
     @discardableResult
     static func delete(_ key: String, service: String = plexService) -> Bool {
-        let statuses = [false, true].map { SecItemDelete(query(key, service, fileKeychain: $0) as CFDictionary) }
-        return statuses.allSatisfy { $0 == errSecSuccess || $0 == errSecItemNotFound || $0 == errSecMissingEntitlement }
+        var statuses = [false, true].map { SecItemDelete(query(key, service, fileKeychain: $0) as CFDictionary) }
+        if isShared(.household, service) {
+            statuses.append(SecItemDelete(query(key, service, shared: true) as CFDictionary))
+        }
+        return statuses.allSatisfy {
+            $0 == errSecSuccess || $0 == errSecItemNotFound || $0 == errSecMissingEntitlement || $0 == errSecParam
+        }
     }
 
     // MARK: - Queries
@@ -50,13 +90,15 @@ enum KeychainHelper {
     /// The data protection keychain, where an item belongs to the app. On the Mac the file keychain
     /// ties each item to the signature that saved it, so every differently signed build asks for each read.
     /// On iOS and tvOS both are the same keychain.
-    private static func query(_ key: String?, _ service: String, fileKeychain: Bool = false) -> [String: Any] {
+    private static func query(_ key: String?, _ service: String, fileKeychain: Bool = false,
+                              shared: Bool = false) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service
         ]
         if let key { query[kSecAttrAccount as String] = key }
         if !fileKeychain { query[kSecUseDataProtectionKeychain as String] = true }
+        if shared { query.merge(householdAttributes) { $1 } }
         return query
     }
 
@@ -90,12 +132,12 @@ enum KeychainHelper {
     /// Store a PIN for a Plex Home user
     @discardableResult
     static func setPin(_ pin: String, forUserUUID uuid: String) -> Bool {
-        set(pin, forKey: pinKeyPrefix + uuid)
+        set(pin, forKey: pinKeyPrefix + uuid, scope: HouseholdDefaults.profileKeychainScope)
     }
 
     /// Retrieve a stored PIN for a Plex Home user
     static func getPin(forUserUUID uuid: String) -> String? {
-        get(pinKeyPrefix + uuid)
+        get(pinKeyPrefix + uuid, scope: HouseholdDefaults.profileKeychainScope)
     }
 
     /// Delete a stored PIN for a Plex Home user
@@ -114,9 +156,14 @@ enum KeychainHelper {
 
     /// Deletes every item whose key starts with `prefix`.
     static func deleteAll(withPrefix prefix: String) {
+        accounts(withPrefix: prefix).forEach { delete($0) }
+    }
+
+    /// Every key starting with `prefix` under the default service, in any store.
+    static func accounts(withPrefix prefix: String) -> Set<String> {
         var accounts = Set<String>()
-        for fileKeychain in [false, true] {
-            var search = query(nil, plexService, fileKeychain: fileKeychain)
+        for (fileKeychain, shared) in [(false, false), (true, false), (false, true)] where !shared || sharesHousehold {
+            var search = query(nil, plexService, fileKeychain: fileKeychain, shared: shared)
             search[kSecMatchLimit as String] = kSecMatchLimitAll
             search[kSecReturnAttributes as String] = true
             var result: CFTypeRef?
@@ -124,8 +171,6 @@ enum KeychainHelper {
                   let items = result as? [[String: Any]] else { continue }
             accounts.formUnion(items.compactMap { $0[kSecAttrAccount as String] as? String })
         }
-        for account in accounts where account.hasPrefix(prefix) {
-            delete(account)
-        }
+        return accounts.filter { $0.hasPrefix(prefix) }
     }
 }

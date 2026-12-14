@@ -18,7 +18,7 @@ enum SettingsUsageTelemetry {
     static var keys: Set<String> {
         SyncCatalog.exactKeys.union([
             "showPosterTitles", "upscaleLowResolution", StereoWithSubwoofer.key, DolbyVisionProfile7Mode.key, SyncCatalog.enabledKey,
-            "profilePickerAfter", PicturePosition.key,
+            "profilePickerAfter", HouseholdDefaults.matchKey, PicturePosition.key,
             PictureNudge.topKey, PictureNudge.bottomKey,
         ]).union(contentFilterCategories.map { "contentFilter.\($0).enabled" })
     }

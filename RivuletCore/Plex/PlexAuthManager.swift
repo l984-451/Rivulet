@@ -122,7 +122,8 @@ class PlexAuthManager: ObservableObject {
         // a Keychain token but no record of a prior session in UserDefaults,
         // this is a fresh install — clear the stale Keychain data so the auth
         // flow starts from a clean state.
-        let hasPersistedSession = userDefaults.bool(forKey: hasPersistedSessionKey)
+        // On tvOS the household copy counts as a prior session: a new Apple TV user and a reinstall keep it.
+        let hasPersistedSession = userDefaults.bool(forKey: hasPersistedSessionKey) || HouseholdDefaults.sharedCopyFound
         let keychainHasToken = KeychainHelper.get(keychainTokenKey) != nil
             || KeychainHelper.get(keychainServerTokenKey) != nil
             || KeychainHelper.get(PlexProfileSession.keychainKey) != nil

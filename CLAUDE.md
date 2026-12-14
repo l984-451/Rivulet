@@ -164,6 +164,7 @@ Standing exceptions:
 - Year in Review on Jellyfin and Emby needs the Playback Reporting plugin (`PlaybackReporting`)
   holding the whole year, and an admin account: the plugin answers 403 to anyone else, and by
   default it deletes rows after 3 months. Without it the servers keep only a last-played date. tvOS draws its own pages; iOS and Mac share `YearInReviewViews`.
+- Apple TV users are tvOS and Plex only: only tvOS has device users, and only Plex has Home profiles.
 - Picture Position is tvOS only: iOS and the Mac app have no projector setups to line up with. It lives in the player's Playback Options pane (the Picture card), not in Settings, and is not synced. Emby has no preview images, so its bars are read from the engine's stills.
 
 **The iPhone tab bar holds at most five**: Home, Discover, Library, Live TV (only while a Live TV
@@ -385,6 +386,15 @@ sidebar.
   Watching sets `setupComplete`; signing out of everything clears it. Its flows
   are the Settings pages themselves, run standalone
   (`SettingsContainerViewController(rootPage:)` + `onExit`): never a second form.
+- **Apple TV users: one Rivulet, a profile each** (`AppleTVUsers`, `HouseholdDefaults`).
+  The app runs as each Apple TV user (`runs-as-current-user-with-user-independent-keychain`),
+  which splits UserDefaults and the Keychain per user. `HouseholdDefaults` mirrors the
+  defaults domain into one shared Keychain item and restores it first thing in
+  `RivuletApp.init`, and `KeychainHelper`'s default scope is the shared Keychain, so
+  servers, sign-ins and settings stay shared. Only `HouseholdDefaults.profileKeys` and the
+  profile Keychain items stay per Apple TV user, while Match Apple TV User is on. A new
+  per-person key joins that list, or it is shared. iCloud sync's keys and App Attest are
+  always per user. A reinstall keeps the setup: the shared copy survives it.
 - **"Profile Picker on Launch" is a hard gate.** `ProfilePickerOverlay` reports a
   chosen profile through `onSelected`; `TVSidebarView` re-presents the picker on
   any other close, so Menu cannot dismiss it into the last profile's content.

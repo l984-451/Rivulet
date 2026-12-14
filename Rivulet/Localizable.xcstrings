@@ -7039,6 +7039,40 @@
         }
       }
     },
+    "Couldn't tune this channel." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Sender konnte nicht eingestellt werden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Δεν ήταν δυνατός ο συντονισμός αυτού του καναλιού."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de syntoniser cette chaîne."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法调谐此频道。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法調諧此頻道。"
+          }
+        }
+      }
+    },
     "Dual Layer" : {
       "localizations" : {
         "de" : {
@@ -24713,6 +24747,43 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "伺服器未能為此影片啟動串流。"
+          }
+        }
+      }
+    },
+    "This channel couldn't be played." : {
+
+    },
+    "This channel has no stream." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Sender hat keinen Stream."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αυτό το κανάλι δεν διαθέτει ροή."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette chaîne n’a pas de flux."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此频道没有流。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此頻道沒有串流。"
           }
         }
       }

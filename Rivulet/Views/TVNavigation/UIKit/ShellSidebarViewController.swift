@@ -513,12 +513,18 @@ final class ShellSidebarProfileCell: UICollectionViewCell {
         if window == nil { clockTimer?.invalidate(); clockTimer = nil } else { refreshClock() }
     }
 
+    /// One shared formatter: building a DateFormatter and its ICU calendar is
+    /// the expensive part, and this ran on every minute, attach and foreground.
+    private static let clockFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("jmm")
+        return formatter
+    }()
+
     /// Redraws the time in the user's 12/24-hour style and re-arms the timer for
     /// the next minute boundary, so there is no per-second tick.
     @objc private func refreshClock() {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("jmm")
-        clockLabel.text = formatter.string(from: Date())
+        clockLabel.text = Self.clockFormatter.string(from: Date())
         clockTimer?.invalidate()
         guard window != nil else { return }
         let next = Calendar.current.nextDate(after: Date(), matching: DateComponents(second: 0),

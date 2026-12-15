@@ -325,10 +325,81 @@ final class ShellSidebarModelTests: XCTestCase {
         counter.observe(arrowBegan: press, arrowFinished: false, touchBegan: false)
         XCTAssertEqual(counter.count, 1, "a repeated .began of the held press is the same gesture")
         counter.observe(arrowBegan: nil, arrowFinished: true, touchBegan: false)
+        XCTAssertEqual(counter.count, 1, "ending or cancelling Left must not make its tail a fresh gesture")
         counter.observe(arrowBegan: press, arrowFinished: false, touchBegan: false)
         XCTAssertEqual(counter.count, 2, "a reused press object after release is a new gesture")
         counter.observe(arrowBegan: next, arrowFinished: false, touchBegan: false)
         counter.observe(arrowBegan: nil, arrowFinished: false, touchBegan: true)
         XCTAssertEqual(counter.count, 4)
+    }
+
+    func test_gestureCounter_swipeTailBelongsToOriginalTouch() {
+        var counter = RemoteGestureCounter()
+        counter.observe(arrowBegan: nil, arrowFinished: false, touchBegan: true)
+        let arrival = counter.count
+        counter.observe(arrowBegan: nil, arrowFinished: false, touchBegan: false)
+        XCTAssertEqual(counter.count, arrival)
+        counter.observe(arrowBegan: nil, arrowFinished: false, touchBegan: true)
+        XCTAssertNotEqual(counter.count, arrival)
+    }
+
+    func test_shelfStopsAtFirstTileUntilFreshLeft() throws {
+        let shell = RootShellViewController()
+        let page = UIViewController()
+        shell.makeContent = { _ in page }
+        shell.loadViewIfNeeded()
+        let guide = try XCTUnwrap(shell.view.layoutGuides.compactMap { $0 as? UIFocusGuide }.first)
+        let edge = try XCTUnwrap(guide.preferredFocusEnvironments.first as? UIView)
+        let row = ShelfRowCell(frame: CGRect(x: 0, y: 0, width: 1920, height: 480))
+        page.view.addSubview(row)
+        row.configure(kind: .poster, realCount: 20, hasSkeleton: false, contentToken: 1, initialOffset: 0)
+        let tiles = try XCTUnwrap(row.rowCollectionView)
+        let cells = try (0...2).map { try XCTUnwrap(tiles.cellForItem(at: IndexPath(item: $0, section: 0))) }
+        var counter = RemoteGestureCounter()
+        func canExit(_ heading: UIFocusHeading) -> Bool {
+            shell.allowsFocusMove(from: cells[0], to: edge, heading: heading, gesture: counter.count)
+        }
+        XCTAssertTrue(row.allowsFocusMove(from: 0, to: edge, heading: .left))
+        XCTAssertTrue(canExit(.left))
+        XCTAssertTrue(canExit(.up))
+
+        for isSwipe in [false, true] {
+            let press = isSwipe ? nil : NSObject()
+            counter.observe(arrowBegan: press, arrowFinished: false, touchBegan: isSwipe)
+            let arrival = counter.count
+            for index in [2, 1] {
+                let next = cells[index - 1]
+                XCTAssertTrue(row.allowsFocusMove(from: index, to: next, heading: .left))
+                XCTAssertTrue(shell.allowsFocusMove(from: cells[index], to: next, heading: .left, gesture: arrival))
+                shell.recordContentFocus(from: cells[index], to: next, gesture: arrival)
+            }
+            counter.observe(arrowBegan: press, arrowFinished: false, touchBegan: false)
+            XCTAssertFalse(canExit(.left))
+            XCTAssertFalse(canExit(.up))
+            XCTAssertTrue(shell.allowsFocusMove(from: page.view, to: edge, heading: .left, gesture: counter.count))
+
+            counter.observe(arrowBegan: nil, arrowFinished: !isSwipe, touchBegan: false)
+            XCTAssertEqual(counter.count, arrival)
+            XCTAssertFalse(canExit(.left))
+
+            counter.observe(arrowBegan: press, arrowFinished: false, touchBegan: isSwipe)
+            XCTAssertEqual(counter.count, arrival + 1)
+            XCTAssertTrue(canExit(.left), isSwipe ? "Fresh swipe" : "Fresh press")
+            XCTAssertTrue(canExit(.up))
+        }
+    }
+
+    func test_leftAtVisibleEdgeRecoversEarlierTile() throws {
+        let row = ShelfRowCell(frame: CGRect(x: 0, y: 0, width: 1920, height: 480))
+        let kind = ShelfRowCell.TileKind.poster
+        let offset = 8 * kind.pitch + kind.leading
+        row.configure(kind: .poster, realCount: 20, hasSkeleton: false, contentToken: 1, initialOffset: offset)
+        let tiles = try XCTUnwrap(row.rowCollectionView)
+        tiles.layoutIfNeeded()
+        XCTAssertFalse(tiles.indexPathsForVisibleItems.contains(IndexPath(item: 7, section: 0)))
+        XCTAssertTrue(tiles.indexPathsForVisibleItems.contains(IndexPath(item: 8, section: 0)))
+        XCTAssertFalse(row.allowsFocusMove(from: 8, to: UIView(), heading: .left))
+        XCTAssertLessThan(tiles.contentOffset.x, offset)
+        XCTAssertTrue(tiles.indexPathsForVisibleItems.contains(IndexPath(item: 7, section: 0)))
     }
 }

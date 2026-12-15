@@ -660,6 +660,14 @@ final class PlexHomeViewController: UIViewController {
     /// a page landing under the focused cell reconfigures it in place instead
     /// of deleting it out from under the engine.
     private var gridItems: [MediaItem?] = []
+    /// Bumped on every gridItems write (through writeGridItems/writeGridSlot);
+    /// the memos below are versioned by it.
+    private var gridContentVersion = 0
+    /// mapGridSlots(gridItems) cached per version: a burst of applies over an
+    /// unchanged grid reuses one array instead of copying every slot again (#348/#349).
+    private var gridMaterializedMemo: (version: Int, items: [MediaItem])?
+    /// Positional grid slot ids cached per count; gridSlotID is mode-independent.
+    private var gridSlotIDsMemo: (count: Int, ids: [HomeItemID])?
     /// Authoritative library item count from Plex (drives the sort-header
     /// count and the slot array's length).
     private var totalGridCount = 0
@@ -1633,8 +1641,8 @@ final class PlexHomeViewController: UIViewController {
                 let countChanged = total != self.gridItems.count
                 if countChanged {
                     self.totalGridCount = total
-                    self.gridItems = Array(self.gridItems.prefix(total))
-                        + Array(repeating: nil, count: max(0, total - self.gridItems.count))
+                    self.writeGridItems(Array(self.gridItems.prefix(total))
+                        + Array(repeating: nil, count: max(0, total - self.gridItems.count)))
                 }
                 // A reload can land after the grid shrank below this page's
                 // start: the range stays empty instead of trapping on start..<end.
@@ -1642,7 +1650,7 @@ final class PlexHomeViewController: UIViewController {
                     start: start, returned: result.items.count, slotCount: self.gridItems.count
                 )
                 for (offset, item) in result.items.enumerated() where slots.contains(start + offset) {
-                    self.gridItems[start + offset] = item
+                    self.writeGridSlot(start + offset, item)
                 }
                 // Same slot count: the identities are unchanged, so patch the page into the
                 // rendered sections instead of rebuilding a snapshot of every slot in the library.
@@ -1993,7 +2001,7 @@ final class PlexHomeViewController: UIViewController {
             for await batch in FavoritesFeed.arrivals(from: PersonalHomeRows.providers, kinds: PersonalRows.favoriteKinds) {
                 guard let self, generation == self.gridGeneration else { return }
                 if isFirst {
-                    self.gridItems = FavoritesPage.arrived(self.favoritesLoaded, batch)
+                    self.writeGridItems(FavoritesPage.arrived(self.favoritesLoaded, batch))
                     if self.favoritesHero.isEmpty { self.favoritesHero = self.heroForFavorites() }
                     self.reapplyFavorites()
                     self.updateHomeState()
@@ -2002,7 +2010,7 @@ final class PlexHomeViewController: UIViewController {
                 }
             }
             guard let self, generation == self.gridGeneration else { return }
-            if !isFirst { self.gridItems = fresh }
+            if !isFirst { self.writeGridItems(fresh) }
             self.pageZero = .loaded
             self.reapplyFavorites(refreshHero: true, repaint: !isFirst)
             self.updateHomeState()
@@ -2088,7 +2096,7 @@ final class PlexHomeViewController: UIViewController {
     /// nowhere. The `.grid` focus branch turns it back on.
     private func resetGrid() {
         gridGeneration += 1
-        gridItems = []
+        writeGridItems([])
         totalGridCount = 0
         gridPagesRequested = []
         pendingGridFocusItem = nil
@@ -2100,7 +2108,7 @@ final class PlexHomeViewController: UIViewController {
     /// reconfigure is required: `grid-N` ids are the same in both states, so
     /// the apply alone leaves the old posters on screen.
     private func showCollectionsInGrid() {
-        gridItems = libraryCollections
+        writeGridItems(libraryCollections)
         totalGridCount = libraryCollections.count
         applySnapshot(animated: false)
         refreshSortHeaderCount()
@@ -4015,7 +4023,7 @@ final class PlexHomeViewController: UIViewController {
                 // have no slots: a tile is its title, so an arrival inserts.
                 ids = favoritesPage
                     ? section.items.map { HomeItemID(sectionID: section.id, itemID: "\($0.ref.providerID)|\($0.ref.itemID)") }
-                    : section.items.indices.map(Self.gridSlotID)
+                    : positionalGridSlotIDs(count: section.items.count)
             case .watchlistGrid:
                 // Entry ids are stable and unique per watchlist entry, so a
                 // removal deletes exactly its own tile.
@@ -4032,13 +4040,18 @@ final class PlexHomeViewController: UIViewController {
                 ids = [HomeItemID(sectionID: section.id, itemID: "year-in-review")]
             }
 
-            // Diffable data source crashes on duplicate identifiers.
-            // Plex hubs occasionally return the same ratingKey twice
-            // (cross-library cameos, hub merges, etc.) — keep the first
-            // occurrence and drop the rest.
-            var seen = Set<HomeItemID>()
-            let deduped = ids.filter { seen.insert($0).inserted }
-            snapshot.appendItems(deduped, toSection: section.id)
+            if case .grid = section.kind, !favoritesPage {
+                // Positional ids are unique by construction; no dedupe pass.
+                snapshot.appendItems(ids, toSection: section.id)
+            } else {
+                // Diffable data source crashes on duplicate identifiers.
+                // Plex hubs occasionally return the same ratingKey twice
+                // (cross-library cameos, hub merges, etc.) — keep the first
+                // occurrence and drop the rest.
+                var seen = Set<HomeItemID>()
+                let deduped = ids.filter { seen.insert($0).inserted }
+                snapshot.appendItems(deduped, toSection: section.id)
+            }
         }
         dataSource.apply(snapshot, animatingDifferences: animated)
         revendHomeMediaHeroIfChanged(sections)
@@ -4863,10 +4876,10 @@ final class PlexHomeViewController: UIViewController {
         // One titled grid; the header is supplementary, so the grid stays
         // section 0 (`topSectionIndex`) and Menu never stages a return-to-top.
         if case .collection(let item) = mode {
-            return gridItems.isEmpty ? [] : [.grid(items: mapGridSlots(gridItems), title: item.title)]
+            return gridItems.isEmpty ? [] : [.grid(items: materializedGridItems(), title: item.title)]
         }
         if case .playlists = mode {
-            return gridItems.isEmpty ? [] : [.grid(items: mapGridSlots(gridItems))]
+            return gridItems.isEmpty ? [] : [.grid(items: materializedGridItems())]
         }
         // Favorites as a library page: the hero of its own titles, the header (count, sort, filter)
         // and the poster grid of movies and shows. The square albums keep a row of their own below it
@@ -4885,7 +4898,7 @@ final class PlexHomeViewController: UIViewController {
         }
         // Title, Play and Shuffle ride the header cell; `topSectionIndex` keeps Menu dismissing.
         if case .playlist(let playlist) = mode {
-            return gridItems.isEmpty ? [] : [.sortHeader(title: playlist.title), .grid(items: mapGridSlots(gridItems))]
+            return gridItems.isEmpty ? [] : [.sortHeader(title: playlist.title), .grid(items: materializedGridItems())]
         }
         if case .search = mode {
             return computeSearchSections()
@@ -5270,7 +5283,7 @@ final class PlexHomeViewController: UIViewController {
         // empty grid section lays out at zero height). gridItems arrives
         // mapped; unloaded slots become placeholders for the cell.
         sections.append(.sortHeader(title: libraryTitle))
-        sections.append(.grid(items: mapGridSlots(gridItems)))
+        sections.append(.grid(items: materializedGridItems()))
 
         return sections
     }
@@ -5357,6 +5370,38 @@ final class PlexHomeViewController: UIViewController {
     /// becomes `MediaItem.gridPlaceholder`.
     private func mapGridSlots(_ slots: [MediaItem?]) -> [MediaItem] {
         slots.map { $0 ?? .gridPlaceholder }
+    }
+
+    // Every gridItems write goes through these two so the versioned memos
+    // below cannot go stale.
+
+    private func writeGridItems(_ newValue: [MediaItem?]) {
+        gridItems = newValue
+        gridContentVersion += 1
+        gridMaterializedMemo = nil
+    }
+
+    private func writeGridSlot(_ index: Int, _ item: MediaItem?) {
+        gridItems[index] = item
+        gridContentVersion += 1
+        gridMaterializedMemo = nil
+    }
+
+    /// mapGridSlots(gridItems), memoized: unchanged grid → one array shared
+    /// by every apply in the burst, not one copy per apply.
+    private func materializedGridItems() -> [MediaItem] {
+        if let memo = gridMaterializedMemo, memo.version == gridContentVersion { return memo.items }
+        let items = mapGridSlots(gridItems)
+        gridMaterializedMemo = (gridContentVersion, items)
+        return items
+    }
+
+    /// Positional slot ids for a grid of `count`, cached per count.
+    private func positionalGridSlotIDs(count: Int) -> [HomeItemID] {
+        if let memo = gridSlotIDsMemo, memo.count == count { return memo.ids }
+        let ids = (0..<count).map(Self.gridSlotID)
+        gridSlotIDsMemo = (count, ids)
+        return ids
     }
 
     private func mediaItemMapper() -> (PlexMetadata) -> MediaItem {
@@ -7477,7 +7522,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
     /// Puts edited entries on the playlist page in place; slot ids are positional, so reconfigure.
     private func showPlaylistEntries(_ entries: [PlaylistEntry]) {
         playlistEntries = entries
-        gridItems = entries.map(\.item)
+        writeGridItems(entries.map(\.item))
         totalGridCount = entries.count
         applySnapshot(animated: false)
         reconfigureGridSlots(0..<gridItems.count)

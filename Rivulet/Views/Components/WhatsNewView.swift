@@ -157,11 +157,11 @@ struct WhatsNewView: View {
     static let changelogs: [(version: String, features: [String])] = [
         ("1.4.1 (142)", [
             "Each Apple TV user opens Rivulet in the Plex profile they used last",
-            "New Startup Controls and Pause Screen settings. @askthedads @baumerdev",
+            "Hide the controls at start, or turn off the Pause Screen. @askthedads @baumerdev",
             "Rivulet is available in Simplified and Traditional Chinese",
             "German covers the newest screens and settings. @DennisR-git",
             "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",
-            "Pick a different app icon again in Settings > Appearance",
+            "New App Icon setting in Appearance, with new icons by @tresby",
             "Updated AetherEngine to 7.83.0",
             "## Fixes",
             "Subtitles keep the format you picked, such as SRT, in every subtitle mode",

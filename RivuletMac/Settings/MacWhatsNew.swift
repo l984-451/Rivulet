@@ -8,6 +8,15 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.1 (142)", [
+            "Download movies and episodes to watch offline, under Downloads in the sidebar",
+            "Rivulet is available in Simplified and Traditional Chinese",
+            "German covers the newest screens and settings. @DennisR-git",
+            "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",
+            "Updated AetherEngine to 7.83.0",
+            "## Fixes",
+            "Subtitles keep the format you picked, such as SRT, in every subtitle mode",
+        ]),
         ("1.4.1 (141)", [
             "Send Diagnostics, in Settings > General, sends a report to help fix a bug",
             "## Fixes",

@@ -155,6 +155,20 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.1 (142)", [
+            "Each Apple TV user opens Rivulet in the Plex profile they used last",
+            "New Startup Controls and Pause Screen settings. @askthedads @baumerdev",
+            "Rivulet is available in Simplified and Traditional Chinese",
+            "German covers the newest screens and settings. @DennisR-git",
+            "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",
+            "Updated AetherEngine to 7.83.0",
+            "## Fixes",
+            "Subtitles keep the format you picked, such as SRT, in every subtitle mode",
+            "Long 4K titles recover from a freeze without turning subtitles on",
+            "A Live TV channel that can't play now says so instead of staying black",
+            "A tap on a 1st-gen Siri Remote's edge no longer skips; a click does. @baumerdev",
+            "Posters shine when focused on Apple TV HD and the first Apple TV 4K. @danieldjupvik",
+        ]),
         ("1.4.1 (141)", [
             "## Fixes",
             "Plex videos playing directly no longer stall a few minutes in",

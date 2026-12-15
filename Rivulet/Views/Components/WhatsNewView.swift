@@ -161,6 +161,7 @@ struct WhatsNewView: View {
             "Rivulet is available in Simplified and Traditional Chinese",
             "German covers the newest screens and settings. @DennisR-git",
             "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",
+            "Pick a different app icon again in Settings > Appearance",
             "Updated AetherEngine to 7.83.0",
             "## Fixes",
             "Subtitles keep the format you picked, such as SRT, in every subtitle mode",
@@ -168,6 +169,7 @@ struct WhatsNewView: View {
             "A Live TV channel that can't play now says so instead of staying black",
             "A tap on a 1st-gen Siri Remote's edge no longer skips; a click does. @baumerdev",
             "Posters shine when focused on Apple TV HD and the first Apple TV 4K. @danieldjupvik",
+            "A photo slideshow no longer crashes on a video that can't play",
         ]),
         ("1.4.1 (141)", [
             "## Fixes",

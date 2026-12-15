@@ -464,7 +464,9 @@ final class PhotoViewerViewController: UIViewController {
         } onFailedToStart: { [weak self] in
             guard let self else { return }
             playingShowClip = false
-            advanceSlide()
+            // A clip that can't start ends the show, as on iOS and Mac. Advancing
+            // here recursed through every clip that failed the same way.
+            stopSlideshow()
         }
     }
 

@@ -12,30 +12,38 @@ struct IOSMiniPlayer: View {
 
     var body: some View {
         if let track = now.track {
-            HStack(spacing: 12) {
+            HStack(spacing: 2) {
                 Button(action: open) {
                     HStack(spacing: 12) {
                         IOSMusicArt(url: track.artwork.poster, pixels: 180)
                             .frame(width: 36, height: 36)
                             .clipShape(.rect(cornerRadius: 6))
-                        Text(track.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(track.title).font(.subheadline.weight(.semibold))
+                            if placement != .inline, let artist = track.artistName {
+                                Text(artist).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Now Playing")
-                .accessibilityValue(track.title)
+                .accessibilityValue([track.title, track.artistName].compactMap { $0 }.joined(separator: ", "))
                 playPause
                 if placement != .inline {
                     Button { MusicQueue.shared.skipToNext() } label: {
                         Image(systemName: "forward.fill").font(.title3)
+                            .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Next")
                 }
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 16)
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
         }
     }
 
@@ -47,7 +55,7 @@ struct IOSMiniPlayer: View {
                 Image(systemName: now.isPlaying ? "pause.fill" : "play.fill").font(.title3)
             }
         }
-        .frame(width: 32)
+        .frame(width: 44, height: 44)
         .accessibilityLabel(now.isPlaying ? String(localized: "Pause") : String(localized: "Play"))
     }
 }

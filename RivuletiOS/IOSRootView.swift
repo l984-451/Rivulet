@@ -15,6 +15,7 @@ struct IOSRootView: View {
     @ObservedObject private var musicStore = MusicLibraries.shared
     /// Music libraries Settings > Library has not hidden.
     private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
+    @Namespace private var musicZoom
     @State private var showingNowPlaying = false
     @State private var showingAccount = false
     @State private var showingWhatsNew = false
@@ -120,8 +121,11 @@ struct IOSRootView: View {
         .overlay(alignment: .top) { LoadingPill() }
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .musicMiniPlayer(isEnabled: musicNow.track != nil) { showingNowPlaying = true }
-        .sheet(isPresented: $showingNowPlaying) { IOSNowPlayingSheet() }
+        .musicMiniPlayer(isEnabled: musicNow.track != nil, namespace: musicZoom) { showingNowPlaying = true }
+        .sheet(isPresented: $showingNowPlaying) {
+            IOSNowPlayingSheet()
+                .navigationTransition(.zoom(sourceID: "nowPlaying", in: musicZoom))
+        }
         .musicHost(showingNowPlaying: $showingNowPlaying)
         .environment(\.openAccount) { showingAccount = true }
         .environment(\.openDownloads, openDownloads)

@@ -4,13 +4,19 @@
 import Combine
 import SwiftUI
 
-/// Apple Music's Library page: a Recently Added shelf over Playlists, Artists, Albums, Songs and Genres.
+/// Library shortcuts stay available while the recent albums load.
 struct IOSMusicLibraryPage: View {
     let library: MediaLibrary
     /// Only a tab root shows the avatar; a page pushed from the Library list does not.
     var showsAccount = false
     @EnvironmentObject private var browse: BrowseStore
     @StateObject private var recent: MusicListingModel
+    @State private var editing = false
+    @AppStorage("iosMusicShortcuts") private var shortcuts = MusicShortcut.allCases.map(\.rawValue).joined(separator: ",")
+
+    private var visible: [MusicShortcut] {
+        shortcuts.split(separator: ",").compactMap { MusicShortcut(rawValue: String($0)) }
+    }
 
     init(library: MediaLibrary, showsAccount: Bool = false) {
         self.library = library
@@ -21,61 +27,130 @@ struct IOSMusicLibraryPage: View {
     }
 
     var body: some View {
-        List {
-            if !recent.entries.isEmpty {
-                Section {
-                    shelf
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                } header: {
-                    NavigationLink(value: IOSMusicRoute.destination(library, .recentlyAdded)) {
-                        HStack(spacing: 4) {
-                            Text("Recently Added").font(.title3.weight(.bold))
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                    .textCase(nil)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(visible, id: \.self) { item in
+                    shortcut(item.title, symbol: item.symbol, route: item.route(in: library))
                 }
-            }
-            Section {
-                ForEach(MusicLibraryDestination.categories.filter { $0 != .recentlyAdded }, id: \.self) { destination in
-                    NavigationLink(value: IOSMusicRoute.destination(library, destination)) {
-                        Label(destination.title, systemImage: destination.symbol ?? "music.note")
-                    }
-                }
-                NavigationLink(value: IOSMusicRoute.genres(library)) {
-                    Label("Genres", systemImage: "guitars")
-                }
-            }
-        }
-        .overlay {
-            if recent.entries.isEmpty {
-                IOSMusicStatus(isLoading: recent.isLoading, failed: recent.failed, isEmpty: false) { recent.refresh() }
-            }
-        }
-        .navigationTitle(browse.labels.title(library.title, providerID: library.providerID))
-        .toolbar { if showsAccount { IOSAccountToolbarItem() } }
-        .refreshable { recent.refresh() }
-        .onChange(of: MusicProviderRegistry.shared.generation) { recent.refresh() }
-    }
 
-    private var shelf: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 14) {
-                ForEach(recent.entries.prefix(24), id: \.ref) { entry in
-                    if case .album(let album) = entry {
-                        NavigationLink(value: IOSMusicRoute.album(album)) {
-                            IOSMusicTile(url: album.artwork.poster, title: album.title, subtitle: album.artistName)
-                                .frame(width: 150)
+                NavigationLink(value: IOSMusicRoute.destination(library, .recentlyAdded)) {
+                    HStack(spacing: 6) {
+                        Text("Recently Added").font(.title2.bold())
+                        Image(systemName: "chevron.right").font(.body.bold()).foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 26)
+                .padding(.bottom, 14)
+                .accessibilityAddTraits(.isHeader)
+
+                if recent.entries.isEmpty {
+                    IOSMusicStatus(isLoading: recent.isLoading, failed: recent.failed, isEmpty: true) { recent.refresh() }
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                } else {
+                    LazyVGrid(columns: IOSMusicTile.columns, spacing: 18) {
+                        ForEach(recent.entries.prefix(24), id: \.ref) { entry in
+                            if case .album(let album) = entry {
+                                IOSAlbumLink(album: album, subtitle: album.artistName)
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 4)
+            .padding(.bottom, 20)
         }
+        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(browse.labels.title(library.title, providerID: library.providerID))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Edit") { editing = true }
+            }
+            if showsAccount { IOSAccountToolbarItem() }
+        }
+        .sheet(isPresented: $editing) {
+            MusicShortcutEditor(visible: visible) { shortcuts = $0.map(\.rawValue).joined(separator: ",") }
+        }
+        .refreshable { recent.refresh() }
+        .onChange(of: MusicProviderRegistry.shared.generation) { recent.refresh() }
+    }
+
+    private func shortcut(_ title: String, symbol: String, route: IOSMusicRoute) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).foregroundStyle(.pink).frame(width: 30)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+            }
+            .font(.title3)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) { Color.secondary.opacity(0.25).frame(height: 0.5).padding(.leading, 42) }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Stable keys keep the user's choice independent of the current language and server.
+private enum MusicShortcut: String, CaseIterable {
+    case playlists, artists, albums, songs, genres
+
+    var destination: MusicLibraryDestination? {
+        switch self {
+        case .playlists: .playlists
+        case .artists: .artists
+        case .albums: .albums
+        case .songs: .songs
+        case .genres: nil
+        }
+    }
+
+    var title: String { destination?.title ?? String(localized: "Genres") }
+    var symbol: String { destination?.symbol ?? "guitars" }
+
+    func route(in library: MediaLibrary) -> IOSMusicRoute {
+        destination.map { .destination(library, $0) } ?? .genres(library)
+    }
+}
+
+private struct MusicShortcutEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var order: [MusicShortcut]
+    @State private var selected: Set<MusicShortcut>
+    let save: ([MusicShortcut]) -> Void
+
+    init(visible: [MusicShortcut], save: @escaping ([MusicShortcut]) -> Void) {
+        _order = State(initialValue: visible + MusicShortcut.allCases.filter { !visible.contains($0) })
+        _selected = State(initialValue: Set(visible))
+        self.save = save
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(selection: $selected) {
+                ForEach(order, id: \.self) { item in
+                    Label(item.title, systemImage: item.symbol)
+                }
+                .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Edit Library")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        save(order.filter(selected.contains))
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .tint(.pink)
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -107,13 +182,24 @@ struct IOSMusicGenresView: View {
 }
 
 extension View {
-    /// The mini player above the tab bar, only while a song is loaded. `isEnabled` needs iOS 26.1; 26.0 has none.
+    /// The mini player above the tab bar, only while a song is loaded. `isEnabled` needs iOS 26.1; 26.0 uses an inset to keep the same tab hierarchy.
     @ViewBuilder
-    func musicMiniPlayer(isEnabled: Bool, open: @escaping () -> Void) -> some View {
+    func musicMiniPlayer(isEnabled: Bool, namespace: Namespace.ID, open: @escaping () -> Void) -> some View {
         if #available(iOS 26.1, *) {
-            tabViewBottomAccessory(isEnabled: isEnabled) { IOSMiniPlayer(open: open) }
+            tabViewBottomAccessory(isEnabled: isEnabled) {
+                IOSMiniPlayer(open: open)
+                    .matchedTransitionSource(id: "nowPlaying", in: namespace)
+            }
         } else {
-            self
+            safeAreaInset(edge: .bottom) {
+                if isEnabled {
+                    IOSMiniPlayer(open: open)
+                        .frame(height: 54)
+                        .glassEffect()
+                        .matchedTransitionSource(id: "nowPlaying", in: namespace)
+                        .padding(.horizontal, 12)
+                }
+            }
         }
     }
 
@@ -139,9 +225,7 @@ extension View {
 private struct IOSMusicHost: ViewModifier {
     @Binding var showingNowPlaying: Bool
     @EnvironmentObject private var browse: BrowseStore
-    @ObservedObject private var session = IOSMusicSession.shared
     @ObservedObject private var now = IOSMusicNowState.shared
-    @State private var playlistName = ""
 
     func body(content: Content) -> some View {
         content
@@ -150,9 +234,29 @@ private struct IOSMusicHost: ViewModifier {
             .onChange(of: now.track == nil) { _, none in if none { showingNowPlaying = false } }
             // A film starting needs the screen: the sheet would block its cover.
             .onReceive(NotificationCenter.default.publisher(for: .plexPlaybackStarted)) { _ in showingNowPlaying = false }
-            .alert("Couldn't Play", isPresented: Binding(get: { session.failure != nil }, set: { if !$0 { session.failure = nil } }),
+            .modifier(IOSMusicAlerts(enabled: !showingNowPlaying))
+            .task(id: "\(MusicProviderRegistry.shared.generation)|\(browse.sessionGeneration)|\(browse.hasServers)") {
+                if browse.hasServers {
+                    await MusicLibraries.shared.reload()
+                    await MusicActions.loadPlaylists()
+                } else {
+                    MusicLibraries.shared.clear()
+                }
+            }
+    }
+}
+
+/// Present from whichever surface is frontmost, including the player sheet.
+struct IOSMusicAlerts: ViewModifier {
+    var enabled = true
+    @ObservedObject private var session = IOSMusicSession.shared
+    @State private var playlistName = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Couldn't Play", isPresented: Binding(get: { enabled && session.failure != nil }, set: { if enabled && !$0 { session.failure = nil } }),
                    actions: { Button("OK") {} }, message: { Text(session.failure ?? "") })
-            .alert("New Playlist", isPresented: Binding(get: { session.newPlaylist != nil }, set: { if !$0 { session.newPlaylist = nil } })) {
+            .alert("New Playlist", isPresented: Binding(get: { enabled && session.newPlaylist != nil }, set: { if enabled && !$0 { session.newPlaylist = nil } })) {
                 TextField("Name", text: $playlistName)
                 Button("Create") {
                     let name = playlistName.trimmingCharacters(in: .whitespaces)
@@ -162,14 +266,6 @@ private struct IOSMusicHost: ViewModifier {
                     playlistName = ""
                 }
                 Button("Cancel", role: .cancel) { playlistName = "" }
-            }
-            .task(id: "\(MusicProviderRegistry.shared.generation)|\(browse.sessionGeneration)|\(browse.hasServers)") {
-                if browse.hasServers {
-                    await MusicLibraries.shared.reload()
-                    await MusicActions.loadPlaylists()
-                } else {
-                    MusicLibraries.shared.clear()
-                }
             }
     }
 }

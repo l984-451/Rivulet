@@ -30,6 +30,15 @@ struct IOSAlbumPage: View {
             if detail == nil { IOSMusicStatus(isLoading: !failed, failed: failed, isEmpty: false) { Task { await load() } } }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !tracks.isEmpty {
+                Menu {
+                    IOSMusicQueueActions(tracks: { [tracks] in tracks }, providerID: album.ref.providerID)
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+            }
+        }
         .task { await load() }
         .onDisappear { MusicActions.cancelPendingPlay() }
     }
@@ -43,7 +52,7 @@ struct IOSAlbumPage: View {
                 .padding(.bottom, 10)
             Text(album.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
             if let artist = artistName {
-                Text(artist).font(.title3).foregroundStyle(Color.accentColor)
+                Text(artist).font(.title3).foregroundStyle(.pink)
             }
             if let line = caption {
                 Text(line).font(.footnote).foregroundStyle(.secondary)

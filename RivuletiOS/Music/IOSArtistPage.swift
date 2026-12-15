@@ -10,8 +10,6 @@ struct IOSArtistPage: View {
     @State private var failed = false
     @State private var bioExpanded = false
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 16, alignment: .top)]
-
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -20,13 +18,9 @@ struct IOSArtistPage: View {
                     if let bio = detail.bio, !bio.isEmpty { bioView(bio) }
                     if !detail.albums.isEmpty {
                         section("Albums") {
-                            LazyVGrid(columns: columns, spacing: 20) {
+                            LazyVGrid(columns: IOSMusicTile.columns, spacing: 20) {
                                 ForEach(detail.albums) { album in
-                                    NavigationLink(value: IOSMusicRoute.album(album)) {
-                                        IOSMusicTile(url: album.artwork.poster, title: album.title,
-                                                     subtitle: album.year.map(String.init))
-                                    }
-                                    .buttonStyle(.plain)
+                                    IOSAlbumLink(album: album, subtitle: album.year.map(String.init))
                                 }
                             }
                         }

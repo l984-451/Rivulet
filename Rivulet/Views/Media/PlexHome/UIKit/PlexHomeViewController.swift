@@ -4065,6 +4065,7 @@ final class PlexHomeViewController: UIViewController {
 
     /// Resting scroll offset per shelf section, restored across cell reuse.
     private var shelfOffsets: [HomeSectionID: CGFloat] = [:]
+    private var shelfHeaderLift = ShelfHeaderLift.State<HomeSectionID>()
 
     private func isShelfKind(_ kind: HomeSectionKind) -> Bool {
         switch kind {
@@ -4074,11 +4075,10 @@ final class PlexHomeViewController: UIViewController {
         }
     }
 
-    private func shelfHeaderText(sectionID: HomeSectionID) -> UIView? {
-        guard let index = sectionsSnapshot.firstIndex(where: { $0.id == sectionID }) else { return nil }
-        let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
-                                                      at: IndexPath(item: 0, section: index))
-        return (header as? HubHeaderView)?.textView
+    private func shelfHeader(sectionID: HomeSectionID) -> HubHeaderView? {
+        guard let index = dataSource.index(for: sectionID) else { return nil }
+        return collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                                at: IndexPath(item: 0, section: index)) as? HubHeaderView
     }
 
     private func shelfSection(id: HomeSectionID) -> HomeSectionData? {
@@ -4159,7 +4159,11 @@ final class PlexHomeViewController: UIViewController {
         cell.onOffsetChanged = { [weak self] offset in
             self?.shelfOffsets[sectionID] = offset
         }
-        cell.liftingHeader = { [weak self] in self?.shelfHeaderText(sectionID: sectionID) }
+        cell.onHeaderFocusChanged = { [weak self] row, target, coordinator in
+            guard let self else { return }
+            shelfHeaderLift.update(section: sectionID, row: row, target: target,
+                                   in: collectionView, with: coordinator, header: shelfHeader)
+        }
         cell.configure(
             kind: section.kind == .continueWatching ? .continueWatching
                 : section.kind == .liveChannels ? .homeLive
@@ -7062,13 +7066,13 @@ final class PlexHomeViewController: UIViewController {
 // MARK: - Delegate
 
 extension PlexHomeViewController: UICollectionViewDelegate {
-    /// Moving up, a row takes focus before its header is on screen: lift the header as it appears.
     func collectionView(_ collectionView: UICollectionView, willDisplaySupplementaryView view: UICollectionReusableView,
                         forElementKind elementKind: String, at indexPath: IndexPath) {
         guard elementKind == UICollectionView.elementKindSectionHeader,
-              let row = collectionView.cellForItem(at: IndexPath(item: 0, section: indexPath.section)) as? ShelfRowCell
+              let sectionID = dataSource.sectionIdentifier(for: indexPath.section),
+              let header = view as? HubHeaderView
         else { return }
-        row.refreshHeaderLift(header: (view as? HubHeaderView)?.textView)
+        shelfHeaderLift.display(header, section: sectionID, in: collectionView)
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {

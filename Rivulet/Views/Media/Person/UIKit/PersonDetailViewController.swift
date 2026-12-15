@@ -66,6 +66,7 @@ final class PersonDetailViewController: UIViewController {
 
     /// Resting horizontal offset per shelf, restored across cell reuse.
     private var shelfOffsets: [Section: CGFloat] = [:]
+    private var shelfHeaderLift = ShelfHeaderLift.State<Section>()
 
     // MARK: - Views
 
@@ -346,7 +347,11 @@ final class PersonDetailViewController: UIViewController {
     }
 
     private func configureShelf(_ cell: ShelfRowCell, section: Section, entries: [FilmographyEntry]) {
-        cell.liftingHeader = { [weak self] in self?.shelfHeaderText(for: section) }
+        cell.onHeaderFocusChanged = { [weak self] row, target, coordinator in
+            guard let self else { return }
+            shelfHeaderLift.update(section: section, row: row, target: target,
+                                   in: collectionView, with: coordinator, header: shelfHeader)
+        }
         cell.cellProvider = { [weak self] innerCV, indexPath in
             guard let self else {
                 return innerCV.dequeueReusableCell(withReuseIdentifier: PosterCell.reuseID, for: indexPath)
@@ -388,12 +393,10 @@ final class PersonDetailViewController: UIViewController {
             captionHeight: MediaRowMetrics.posterCaptionSpace)
     }
 
-    /// The section header's title text, which lifts over a focused first tile.
-    private func shelfHeaderText(for section: Section) -> UIView? {
-        guard let index = sections.firstIndex(of: section) else { return nil }
-        let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
-                                                      at: IndexPath(item: 0, section: index))
-        return (header as? HubHeaderView)?.textView
+    private func shelfHeader(for section: Section) -> HubHeaderView? {
+        guard let index = dataSource.index(for: section.rawValue) else { return nil }
+        return collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                                at: IndexPath(item: 0, section: index)) as? HubHeaderView
     }
 
     private func entries(for section: Section) -> [FilmographyEntry] {
@@ -511,13 +514,14 @@ final class PersonDetailViewController: UIViewController {
 }
 
 extension PersonDetailViewController: UICollectionViewDelegate {
-    /// Moving up, a row takes focus before its header is on screen: lift the header as it appears.
     func collectionView(_ collectionView: UICollectionView, willDisplaySupplementaryView view: UICollectionReusableView,
                         forElementKind elementKind: String, at indexPath: IndexPath) {
         guard elementKind == UICollectionView.elementKindSectionHeader,
-              let row = collectionView.cellForItem(at: IndexPath(item: 0, section: indexPath.section)) as? ShelfRowCell
+              let sectionID = dataSource.sectionIdentifier(for: indexPath.section),
+              let section = Section(rawValue: sectionID),
+              let header = view as? HubHeaderView
         else { return }
-        row.refreshHeaderLift(header: (view as? HubHeaderView)?.textView)
+        shelfHeaderLift.display(header, section: section, in: collectionView)
     }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,

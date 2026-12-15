@@ -31,6 +31,7 @@ final class IOSMusicNowState: ObservableObject {
     static let shared = IOSMusicNowState()
     @Published private(set) var track: MusicTrack?
     @Published private(set) var state: MusicPlaybackState = .idle
+    @Published private(set) var hasLyrics = false
     @Published private(set) var overrides: [MediaItemRef: Bool] = [:]
     private var bag = Set<AnyCancellable>()
 
@@ -40,6 +41,7 @@ final class IOSMusicNowState: ObservableObject {
         let queue = MusicQueue.shared
         queue.$currentTrack.removeDuplicates { $0?.ref == $1?.ref }.sink { [weak self] in self?.track = $0 }.store(in: &bag)
         queue.$playbackState.removeDuplicates().sink { [weak self] in self?.state = $0 }.store(in: &bag)
+        queue.$currentLyrics.map { $0?.isEmpty == false }.removeDuplicates().assign(to: &$hasLyrics)
         queue.$favoriteOverrides.sink { [weak self] in self?.overrides = $0 }.store(in: &bag)
     }
 }
@@ -61,6 +63,7 @@ struct IOSMusicArt: View {
 
     var body: some View {
         IOSPlexImage(url: url.map { ArtworkSizing.fitted($0, maxPixel: pixels) })
+            .id(url)
             .overlay {
                 if url == nil { Image(systemName: symbol).font(.title2).foregroundStyle(.secondary) }
             }
@@ -70,23 +73,47 @@ struct IOSMusicArt: View {
 
 /// An album, playlist or artist tile: square art (a circle for an artist) over a title and a line.
 struct IOSMusicTile: View {
+    static let columns = [GridItem(.adaptive(minimum: 138), spacing: 14, alignment: .top)]
+
     let url: URL?
     let title: String
     var subtitle: String?
     var isArtist = false
 
     var body: some View {
-        VStack(alignment: isArtist ? .center : .leading, spacing: 4) {
+        VStack(alignment: isArtist ? .center : .leading, spacing: 2) {
             IOSMusicArt(url: url, symbol: isArtist ? "music.mic" : "music.note")
                 .clipShape(isArtist ? AnyShape(Circle()) : AnyShape(.rect(cornerRadius: 8)))
                 .padding(.bottom, 4)
-            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+            Text(title).font(.subheadline).lineLimit(1)
             if let subtitle {
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: isArtist ? .center : .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct IOSAlbumLink: View {
+    let album: MusicAlbum
+    let subtitle: String?
+
+    var body: some View {
+        NavigationLink(value: IOSMusicRoute.album(album)) {
+            IOSMusicTile(url: album.artwork.poster, title: album.title, subtitle: subtitle)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Play", systemImage: "play.fill") { MusicActions.play(tracks) }
+            Button("Shuffle", systemImage: "shuffle") { MusicActions.play(tracks, shuffled: true) }
+            Divider()
+            IOSMusicQueueActions(tracks: tracks, providerID: album.ref.providerID)
+        }
+    }
+
+    private func tracks() async throws -> [MusicTrack] {
+        try await MusicProviderRegistry.shared.provider(for: album.ref)?.tracks(for: album.ref) ?? []
     }
 }
 
@@ -114,6 +141,9 @@ struct IOSMusicPlayButtons: View {
             Button(action: shuffle) { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
         }
         .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 12))
+        .font(.body.weight(.semibold))
+        .tint(.pink)
         .controlSize(.large)
     }
 }
@@ -131,34 +161,48 @@ struct IOSMusicTrackRow: View {
 
     var body: some View {
         let isCurrent = now.track?.ref == track.ref
-        let _ = now.overrides
-        Button(action: play) {
-            HStack(spacing: 12) {
-                leading(isCurrent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).foregroundStyle(isCurrent ? Color.accentColor : .primary).lineLimit(1)
-                    if let line = subtitle {
-                        Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        HStack(spacing: 0) {
+            Button(action: play) {
+                HStack(spacing: 12) {
+                    leading(isCurrent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title).foregroundStyle(isCurrent ? Color.pink : .primary).lineLimit(1)
+                        if let line = subtitle {
+                            Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if MusicQueue.shared.isFavorite(track) {
+                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.pink)
+                            .accessibilityLabel("Favorite")
+                    }
+                    if number != nil {
+                        Text(musicClock(track.duration)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 8)
-                if MusicQueue.shared.isFavorite(track) {
-                    Image(systemName: "star.fill").font(.caption).foregroundStyle(.secondary)
-                        .accessibilityLabel("Favorite")
-                }
-                Text(musicClock(track.duration)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            Menu {
+                actions
+            } label: {
+                Image(systemName: "ellipsis").font(.body.bold()).frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .tint(.primary)
+            .accessibilityLabel("More for \(track.title)")
         }
-        .buttonStyle(.plain)
-        .contextMenu {
-            let favorite = MusicQueue.shared.isFavorite(track)
-            Button(favorite ? String(localized: "Unfavorite") : String(localized: "Favorite"),
-                   systemImage: favorite ? "star.slash" : "star") { _ = MusicQueue.shared.toggleFavorite(track) }
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { MusicActions.playNext { [track] in [track] } }
-            Button("Play After", systemImage: "text.line.last.and.arrowtriangle.forward") { MusicActions.playAfter { [track] in [track] } }
-            IOSAddToPlaylistMenu(tracks: { [track] in [track] }, providerID: track.ref.providerID)
-        }
+        .contextMenu { actions }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        let favorite = MusicQueue.shared.isFavorite(track)
+        Button(favorite ? String(localized: "Unfavorite") : String(localized: "Favorite"),
+               systemImage: favorite ? "star.slash" : "star") { _ = MusicQueue.shared.toggleFavorite(track) }
+        IOSMusicQueueActions(tracks: { [track] in [track] }, providerID: track.ref.providerID)
     }
 
     private var subtitle: String? {
@@ -171,8 +215,8 @@ struct IOSMusicTrackRow: View {
         if let number {
             ZStack {
                 if isCurrent {
-                    Image(systemName: "speaker.wave.2.fill").symbolEffect(.variableColor.iterative, isActive: now.isPlaying)
-                        .foregroundStyle(Color.accentColor)
+                    Image(systemName: "waveform").symbolEffect(.variableColor.iterative, isActive: now.isPlaying)
+                        .foregroundStyle(.pink)
                 } else {
                     Text("\(number)").monospacedDigit().foregroundStyle(.secondary)
                 }
@@ -185,11 +229,22 @@ struct IOSMusicTrackRow: View {
                 .overlay {
                     if isCurrent {
                         RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.4))
-                        Image(systemName: "speaker.wave.2.fill").foregroundStyle(.white)
+                        Image(systemName: "waveform").foregroundStyle(.white)
                             .symbolEffect(.variableColor.iterative, isActive: now.isPlaying)
                     }
                 }
         }
+    }
+}
+
+struct IOSMusicQueueActions: View {
+    let tracks: MusicActions.TrackSource
+    let providerID: String
+
+    var body: some View {
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { MusicActions.playNext { try await tracks() } }
+        Button("Play After", systemImage: "text.line.last.and.arrowtriangle.forward") { MusicActions.playAfter { try await tracks() } }
+        IOSAddToPlaylistMenu(tracks: { try await tracks() }, providerID: providerID)
     }
 }
 

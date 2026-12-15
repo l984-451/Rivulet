@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// One Music destination: albums and artists as a grid, playlists and songs as a list. Paged by the shared listing.
+/// One Music destination: albums as a grid, artists, playlists and songs as lists. Paged by the shared listing.
 struct IOSMusicListView: View {
     @StateObject private var model: MusicListingModel
 
@@ -13,7 +13,7 @@ struct IOSMusicListView: View {
             destination: destination))
     }
 
-    private var isList: Bool { model.destination == .songs || model.destination == .playlists }
+    private var isList: Bool { [.artists, .songs, .playlists].contains(model.destination) }
 
     var body: some View {
         Group {
@@ -25,7 +25,7 @@ struct IOSMusicListView: View {
             }
         }
         .navigationTitle(model.destination.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar { toolbar }
         .refreshable { model.refresh() }
         .onChange(of: MusicProviderRegistry.shared.generation) { model.refresh() }
@@ -48,32 +48,16 @@ struct IOSMusicListView: View {
     private var grid: some View {
         ScrollView {
             header.padding(.horizontal, 20).padding(.bottom, 8)
-            let isArtist = model.destination == .artists
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: isArtist ? 120 : 150), spacing: 16, alignment: .top)], spacing: 20) {
-                ForEach(model.entries.indices, id: \.self) { index in
-                    entryTile(model.entries[index])
-                        .onAppear { model.loadMoreIfNeeded(displaying: index) }
+            LazyVGrid(columns: IOSMusicTile.columns, spacing: 18) {
+                ForEach(model.entries.enumerated(), id: \.element.ref) { index, entry in
+                    if case .album(let album) = entry {
+                        IOSAlbumLink(album: album, subtitle: album.subtitleLine)
+                            .onAppear { model.loadMoreIfNeeded(displaying: index) }
+                    }
                 }
             }
             .padding(.horizontal, 20)
-        }
-    }
-
-    @ViewBuilder
-    private func entryTile(_ entry: MusicLibraryEntry) -> some View {
-        switch entry {
-        case .album(let album):
-            NavigationLink(value: IOSMusicRoute.album(album)) {
-                IOSMusicTile(url: album.artwork.poster, title: album.title, subtitle: album.subtitleLine)
-            }
-            .buttonStyle(.plain)
-        case .artist(let artist):
-            NavigationLink(value: IOSMusicRoute.artist(artist)) {
-                IOSMusicTile(url: artist.artwork.poster, title: artist.name, isArtist: true)
-            }
-            .buttonStyle(.plain)
-        case .playlist, .track:
-            EmptyView()
+            .padding(.bottom, 20)
         }
     }
 
@@ -82,8 +66,8 @@ struct IOSMusicListView: View {
             header
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-            ForEach(model.entries.indices, id: \.self) { index in
-                row(model.entries[index], at: index)
+            ForEach(model.entries.enumerated(), id: \.element.ref) { index, entry in
+                row(entry, at: index)
                     .onAppear { model.loadMoreIfNeeded(displaying: index) }
             }
         }
@@ -107,7 +91,26 @@ struct IOSMusicListView: View {
                     }
                 }
             }
-        case .album, .artist:
+            .contextMenu {
+                Button("Play", systemImage: "play.fill") {
+                    MusicActions.play { try await MusicActions.playlistTracks(playlist) }
+                }
+                Button("Shuffle", systemImage: "shuffle") {
+                    MusicActions.play(playlist: playlist, loaded: [], total: nil, hasMorePages: true, shuffled: true)
+                }
+                Divider()
+                IOSMusicQueueActions(tracks: { try await MusicActions.playlistTracks(playlist) }, providerID: playlist.ref.providerID)
+            }
+        case .artist(let artist):
+            NavigationLink(value: IOSMusicRoute.artist(artist)) {
+                HStack(spacing: 14) {
+                    IOSMusicArt(url: artist.artwork.poster, pixels: 180, symbol: "music.microphone")
+                        .frame(width: 54, height: 54)
+                        .clipShape(Circle())
+                    Text(artist.name).lineLimit(2)
+                }
+            }
+        case .album:
             EmptyView()
         }
     }

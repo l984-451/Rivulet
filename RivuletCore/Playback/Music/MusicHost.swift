@@ -9,6 +9,8 @@ import MediaPlayer
 /// (macOS has no audio session) still plays.
 @MainActor
 enum MusicHost {
+    /// Hosts opt in only where the listener can configure transitions.
+    static var crossfadeDuration: () -> CrossfadeDuration = { .off }
     /// Makes the app's playback audio session active. `owner` names the caller for logs.
     static var activateAudioSession: (_ owner: String) -> Void = { _ in }
     /// Asks the output route for this many channels, so surround files are not left at stereo.

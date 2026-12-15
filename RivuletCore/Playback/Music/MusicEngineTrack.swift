@@ -26,9 +26,9 @@ final class MusicEngineTrack {
         set { engine?.volume = newValue }
     }
 
-    /// Starts the track at `gainDB` (lifts included, behind the engine's limiter). `onFailure`
+    /// Opens the track paused at `gainDB` (lifts included, behind the engine's limiter). `onFailure`
     /// runs when the engine cannot open it.
-    func load(url: URL, headers: [String: String], gainDB: Double?, onFailure: @escaping () -> Void) {
+    func load(url: URL, headers: [String: String], gainDB: Double?, onReady: @escaping () -> Void, onFailure: @escaping () -> Void) {
         stop()
         // The engine otherwise trusts the system alone, so a raw-IP Plex server would not play (#337).
         EngineTLS.serverTrustEvaluator = { PlexCertificateDelegate.trustsServer($0) }
@@ -69,12 +69,14 @@ final class MusicEngineTrack {
         loadTask = Task { @MainActor in
             do {
                 var options = LoadOptions(httpHeaders: headers, audioOnly: true)
+                // The queue starts a preloaded track only when its overlap begins.
+                options.autoplay = false
                 options.preferredDecodePath = .software
                 options.normalizationGainDB = gainDB
                 options.sourceOpenPolicy = SourceOpenBudget.policy
                 _ = try await engine.load(url: url, options: options)
                 guard !Task.isCancelled else { return }
-                engine.play()
+                onReady()
             } catch {
                 guard !Task.isCancelled else { return }
                 print("[MusicEngineTrack] load failed: \(error)")

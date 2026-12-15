@@ -7,6 +7,7 @@ import MediaPlayer
 extension MusicHost {
     /// iOS's answers for the shared music playback; call at launch, before `MusicQueue.shared`.
     static func installIOS() {
+        crossfadeDuration = { MusicAudioProcessor.crossfadeDuration }
         activateAudioSession = { _ in
             let session = AVAudioSession.sharedInstance()
             if session.category != .playback || session.routeSharingPolicy != .longFormAudio {

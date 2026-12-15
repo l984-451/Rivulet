@@ -106,7 +106,7 @@ final class MusicQueue: ObservableObject {
 
     // MARK: - Private State
 
-    private let player: MusicPlayer
+    private var player: MusicPlayer
     private let nowPlayingBridge = MusicNowPlayingBridge()
     private var cancellables = Set<AnyCancellable>()
     private var originalQueue: [MusicTrack] = []
@@ -126,7 +126,7 @@ final class MusicQueue: ObservableObject {
     private var reportTrack: MusicTrack?
     private var reportKey = UUID().uuidString
     /// The track queued in the player behind the current one, with the reporter it plays under.
-    private var prepared: (track: MusicTrack, reporter: (any ProgressReporter)?)?
+    private var prepared: (track: MusicTrack, reporter: (any ProgressReporter)?, standby: MusicPlayer?)?
     private var prepareTask: Task<Void, Never>?
     /// A next track that could not join the player's queue (engine codec, no URL): it loads cold.
     private var unpreparable: MediaItemRef?
@@ -136,7 +136,6 @@ final class MusicQueue: ObservableObject {
     init(player: MusicPlayer? = nil) {
         let player = player ?? MusicPlayer()
         self.player = player
-        player.onAdvance = { [weak self] in self?.playerAdvanced() }
         bindPlayerState()
         observeVideoPlayback()
     }
@@ -236,6 +235,15 @@ final class MusicQueue: ObservableObject {
         currentTrack = current
         startPlayback(track: current)
         showNowPlaying = true
+    }
+
+    /// Only apply a list gesture to the queue it began on. Playback can advance mid-drag.
+    func editUpcoming(_ displayed: [MusicTrack], edit: (inout [MusicTrack]) -> Void) {
+        guard let currentTrack, queue == displayed else { return }
+        edit(&queue)
+        // A manual edit changes the order Shuffle should return to. Edits made
+        // while shuffled keep the original ordering of the surviving tracks.
+        if !isShuffled { originalQueue = history + [currentTrack] + queue }
     }
 
     /// Add tracks to play next, in their order (front of queue). One publish for the lot.
@@ -530,6 +538,7 @@ final class MusicQueue: ObservableObject {
     // MARK: - Private Helpers
 
     private func startPlayback(track: MusicTrack) {
+        player.finishCrossfade()
         endReport(at: currentTime)
         dropPrepared()
         unpreparable = nil
@@ -563,7 +572,7 @@ final class MusicQueue: ObservableObject {
                     playbackState = .idle
                     return
                 }
-                player.load(url: url, headers: [:], useEngine: MusicCodecPolicy.needsEngine(codec: track.audioCodec),
+                player.load(url: url, headers: stream.headers, useEngine: MusicCodecPolicy.needsEngine(codec: track.audioCodec),
                             gainDB: MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil)
                 reporter = provider.progressReporter(for: track.ref, stream: stream)
                 reportTrack = track
@@ -607,6 +616,7 @@ final class MusicQueue: ObservableObject {
     }
 
     private func bindPlayerState() {
+        player.onAdvance = { [weak self] in self?.playerAdvanced() }
         player.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
@@ -652,7 +662,7 @@ final class MusicQueue: ObservableObject {
     }
 
     private func onTrackEnded() {
-        prepared = nil
+        dropPrepared()
         finishTrack()
         loadFollowingTrack()
     }
@@ -683,19 +693,48 @@ final class MusicQueue: ObservableObject {
         }
     }
 
-    // MARK: - Gapless
+    // MARK: - Track transitions
+
+    /// A track may already be buffered when the listener changes the setting.
+    func crossfadeSettingChanged() {
+        dropPrepared()
+        unpreparable = nil
+        if MusicHost.crossfadeDuration() == .off { player.finishCrossfade() }
+        prepareNextIfDue()
+    }
+
+    private func crossfadeIfDue(_ standby: MusicPlayer) {
+        guard scanLevel == 0, !videoOwnsNowPlaying, playbackState == .playing,
+              player.canCrossfade, standby.readyForCrossfade else { return }
+        let remaining = player.duration - player.playbackTime
+        let window = MusicHost.crossfadeDuration().overlap(from: player.duration, to: standby.duration)
+        guard remaining > 0, remaining <= window else { return }
+
+        let previous = player
+        previous.onAdvance = nil
+        cancellables.removeAll()
+        player = standby
+        standby.startCrossfade(from: previous, seconds: remaining)
+        bindPlayerState()
+        playerAdvanced()
+    }
 
     /// Resolves the next track and queues it in the player once the current one is within
     /// `MusicGapless.leadTime` of its end. Returns the task for tests.
     @discardableResult
     func prepareNextIfDue() -> Task<Void, Never>? {
+        if let standby = prepared?.standby {
+            crossfadeIfDue(standby)
+            return nil
+        }
         guard prepared == nil, prepareTask == nil, scanLevel == 0, !videoOwnsNowPlaying,
               playbackState == .playing || playbackState == .paused,
-              player.canEnqueue, MusicGapless.isDue(currentTime: currentTime, duration: duration),
+              MusicGapless.isDue(currentTime: currentTime, duration: duration),
+              player.canEnqueue || MusicHost.crossfadeDuration() != .off,
               let current = currentTrack,
               let next = MusicGapless.upcoming(current: current, queue: queue, history: history, repeatMode: repeatMode),
               next.ref != unpreparable else { return nil }
-        guard MusicGapless.canJoinQueue(next) else {
+        guard MusicHost.crossfadeDuration() != .off || MusicGapless.canJoinQueue(next) else {
             unpreparable = next.ref
             return nil
         }
@@ -717,14 +756,24 @@ final class MusicQueue: ObservableObject {
         guard !Task.isCancelled, !videoOwnsNowPlaying, currentTrack?.ref == current.ref,
               MusicGapless.upcoming(current: currentTrack, queue: queue, history: history, repeatMode: repeatMode)?.ref == next.ref
         else { return }
-        guard let url = stream.source.streamURL,
-              player.enqueueNext(url: url, headers: [:],
-                                 gainDB: MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil)
-        else {
+        guard let url = stream.source.streamURL else {
             unpreparable = next.ref
             return
         }
-        prepared = (next, provider.progressReporter(for: next.ref, stream: stream))
+        let gain = MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil
+        let standby: MusicPlayer?
+        if MusicHost.crossfadeDuration() != .off {
+            let incoming = MusicPlayer()
+            incoming.prepareForCrossfade(url: url, headers: stream.headers, useEngine: !MusicGapless.canJoinQueue(next), gainDB: gain)
+            standby = incoming
+        } else {
+            guard player.enqueueNext(url: url, headers: stream.headers, gainDB: gain) else {
+                unpreparable = next.ref
+                return
+            }
+            standby = nil
+        }
+        prepared = (next, provider.progressReporter(for: next.ref, stream: stream), standby)
     }
 
     /// Drops the queued track when an edit changes what comes next.
@@ -738,6 +787,7 @@ final class MusicQueue: ObservableObject {
         prepareTask?.cancel()
         prepareTask = nil
         guard prepared != nil || player.hasEnqueued else { return }
+        prepared?.standby?.stop()
         prepared = nil
         player.dropEnqueued()
     }

@@ -10,6 +10,8 @@ enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
         ("1.4.1 (142)", [
             "Music has a refreshed Library and Now Playing, with queue editing and crossfade",
+            "Choose Discover or any library for the tab next to Home, in Account > Library",
+            "Rivulet reopens on the tab and library you used last",
             "Rivulet is available in Simplified and Traditional Chinese",
             "German covers the newest screens and settings. @DennisR-git",
             "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",

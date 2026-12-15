@@ -10,11 +10,44 @@ struct IOSLibrarySettingsView: View {
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     /// The tvOS sidebar's key, so sync and a shared profile agree.
     @AppStorage("showFavoritesTab") private var showFavorites = false
+    @AppStorage(IOSSecondTab.key) private var secondTab = IOSSecondTab.discover
+    @AppStorage(IOSSecondTab.titleKey) private var secondTabTitle = ""
+    @AppStorage(IOSSecondTab.iconKey) private var secondTabIcon = ""
 
     static let showPlaylistsKey = "iosShowPlaylists"
 
+    /// Libraries Settings has not hidden, music included, in sidebar order.
+    private var tabLibraries: [MediaLibrary] {
+        (browse.shownLibraries + browse.shownMusic(music.libraries)).sidebarOrder(servers: browse.providerOrder)
+    }
+
+    /// Keeps the picked library's name and symbol for the tab bar to show while it loads at launch.
+    private var secondTabChoice: Binding<String> {
+        Binding(get: { secondTab }, set: { id in
+            secondTab = id
+            let library = tabLibraries.first { IOSSecondTab.id($0) == id }
+            secondTabTitle = library.map { browse.labels.title($0.title, providerID: $0.providerID) } ?? ""
+            secondTabIcon = library.map { IOSSecondTab.icon($0, isMusic: music.libraries.contains($0)) } ?? ""
+        })
+    }
+
     var body: some View {
         Form {
+            Section {
+                Picker("Second Tab", selection: secondTabChoice) {
+                    Text("Discover").tag(IOSSecondTab.discover)
+                    ForEach(tabLibraries, id: \.self) { library in
+                        Text(verbatim: browse.labels.title(library.title, providerID: library.providerID))
+                            .tag(IOSSecondTab.id(library))
+                    }
+                    // A library that is hidden or not loaded yet stays named until another is picked.
+                    if secondTab != IOSSecondTab.discover, !tabLibraries.contains(where: { IOSSecondTab.id($0) == secondTab }) {
+                        Text(verbatim: secondTabTitle).tag(secondTab)
+                    }
+                }
+            } footer: {
+                Text("The tab next to Home: Discover, or any of your libraries.")
+            }
             Section {
                 Toggle("Playlists", isOn: $showPlaylists)
             } footer: {

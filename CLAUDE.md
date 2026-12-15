@@ -167,10 +167,16 @@ Standing exceptions:
 - Apple TV users are tvOS and Plex only: only tvOS has device users, and only Plex has Home profiles.
 - Picture Position is tvOS only: iOS and the Mac app have no projector setups to line up with. It lives in the player's Playback Options pane (the Picture card), not in Settings, and is not synced. Emby has no preview images, so its bars are read from the engine's stills.
 
-**The iPhone tab bar holds at most five**: Home, Discover, Library, Live TV (only while a Live TV
-source exists, as tvOS's sidebar) and Search. Music libraries sit under Library, never a tab of
-their own. There is no tab setting: iPad users drag a library into the top bar through the
-system's tab customization (`IOSRootView`).
+**The iPhone tab bar holds at most five**: Home, the second tab, Library, Live TV (only while a
+Live TV source exists, as tvOS's sidebar) and Search. The second tab is Discover unless Account >
+Library picks a library for it (`IOSSecondTab`), music included; otherwise music libraries sit
+under Library. iPad users can also drag a library into the top bar through the system's tab
+customization (`IOSRootView`). Launch reopens the tab used last (`iosLastTab`) and the Library
+tab's last library (`iosLastLibrary`).
+- **The selected Plex server's providerID is not stable across launches.** Until a server is
+  picked in the session, `MediaProviderRegistry` builds it from a hash of the saved URL, which
+  changes when the URL does. A stored library id can miss: match the library's id and name too,
+  as `IOSRootView.secondLibrary` does.
 
 ## Platform Boundary (tvOS / iOS)
 

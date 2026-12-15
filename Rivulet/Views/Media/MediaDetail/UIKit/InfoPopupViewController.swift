@@ -375,7 +375,10 @@ enum InfoPopupContent {
             // Seasons (and some shows) carry no synopsis of their own on Plex,
             // which left the popup showing only the title. Say so rather than
             // render a blank card.
-            let placeholder = label(String(localized: "No information found on Plex."), size: 24, weight: .regular,
+            let emptyMessage = detail.item.isMetadataOnly
+                ? String(localized: "No description available.")
+                : String(localized: "No information found on Plex.")
+            let placeholder = label(emptyMessage, size: 24, weight: .regular,
                                      color: .white.withAlphaComponent(0.5), lines: 0)
             stack.addArrangedSubview(placeholder)
             stack.setCustomSpacing(22, after: placeholder)
@@ -407,6 +410,8 @@ enum InfoPopupContent {
         if !video.isEmpty { info.append((String(localized: "Video"), video.joined(separator: " · "))) }
         if let ratio = source?.aspectRatioLabel { info.append((String(localized: "Aspect Ratio"), ratio)) }
         addSection(title: String(localized: "Information"), rows: info, to: stack)
+        // A title not in the library has no file, so no tracks to describe.
+        if detail.item.isMetadataOnly { return stack }
 
         // Languages
         var langs: [(String, String)] = []

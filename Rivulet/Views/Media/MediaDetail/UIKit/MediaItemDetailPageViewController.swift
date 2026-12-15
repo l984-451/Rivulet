@@ -34,6 +34,7 @@ final class MediaItemDetailPageViewController: UIViewController {
     private let themeVideo = ThemeVideoBackdropView()
     private let scrim = ScrimGradientView()
     private let textColumn = UIStackView()
+    private let creditsView = HeroCreditsView(frame: .zero)
 
     // Scroll: a fixed backdrop behind a transparent scroll view. The scroll
     // content is the hero page (one viewport) + the below-fold info columns.
@@ -334,7 +335,14 @@ final class MediaItemDetailPageViewController: UIViewController {
 
         // 6. Actions.
         textColumn.setCustomSpacing(32, after: dateRow)
-        textColumn.addArrangedSubview(makeActionRow())
+        let actions = makeActionRow()
+        textColumn.addArrangedSubview(actions)
+        parent.addSubview(creditsView)
+        NSLayoutConstraint.activate([
+            creditsView.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -PreviewCarouselGeometry.expandedChromeInset),
+            creditsView.bottomAnchor.constraint(equalTo: actions.bottomAnchor),
+            creditsView.leadingAnchor.constraint(greaterThanOrEqualTo: textColumn.trailingAnchor, constant: 10)
+        ])
     }
 
     /// The below-fold: a darkened panel (over the fixed backdrop) with the title
@@ -578,6 +586,7 @@ final class MediaItemDetailPageViewController: UIViewController {
         // The seed can be stale on open; `detail` is a fresh read, so reuse it.
         applyWatchState(from: detail.item)
         setGenres(detail.genres.isEmpty ? fallbackGenres : detail.genres)
+        if item.kind == .episode { creditsView.setCredits(directors: detail.directors) }
         infoColumns.configure(detail: detail)
         showExtras(detail)
         if scrollStage > 0 { setScrollStage(scrollStage) }

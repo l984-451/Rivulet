@@ -161,6 +161,7 @@ struct HomeSectionData {
     var people: [MediaPerson] = []
     /// The Favorite Channels row.
     var liveCards: [LiveCardItem] = []
+    var isFeatured = false
 
     /// True when this section holds music (artist/album/track). Sections are
     /// content-uniform (a whole row / library is music or not), so the first
@@ -552,6 +553,7 @@ final class PlexHomeViewController: UIViewController {
     /// A provider library's own rows (Continue Watching, Recently Added), the
     /// counterpart of `dataStore.libraryItemsByKey[key]` for Plex.
     private var providerLibraryRows: CachedHomeRail = []
+    private var providerLibraryOrder = AnswerOrder<MediaLibrary>()
     /// MediaItem hero for a provider library, and for a Home of other servers only.
     private var providerHeroItems: [MediaItem] = []
 
@@ -569,6 +571,7 @@ final class PlexHomeViewController: UIViewController {
     private var ambientView: AmbientBackdropView!
     private var backgroundBlurView: UIVisualEffectView!
     private var backdropView: HeroBackdropView!
+    private var featuredHeroShowcaseTravel: CGFloat?
     private var collectionView: UICollectionView!
     private lazy var nativeScroll = NativeFocusScrollCoordinator(scrollView: collectionView)
     private var dataSource: UICollectionViewDiffableDataSource<HomeSectionID, HomeItemID>!
@@ -630,6 +633,7 @@ final class PlexHomeViewController: UIViewController {
         var hasReachedEnd: Bool
     }
     private var paginationStates: [HomeSectionID: PaginationState] = [:]
+    private var featuredShelves: [HomeSectionID: TVFeaturedShelf] = [:]
 
     /// Continue Watching cards hidden ahead of the server: Remove, and Mark as
     /// Watched on a title with no successor (`hideFromContinueWatching`). Each
@@ -787,6 +791,7 @@ final class PlexHomeViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        refreshHeroShowcaseTravel()
         // Diagnostic only — the embedded orthogonal scrollers are NOT
         // configured or driven in any way (the layout owns them and reverts
         // external writes; the shelf margin lives in the section contentInsets
@@ -1353,6 +1358,7 @@ final class PlexHomeViewController: UIViewController {
               let serverURL = authManager.selectedServerURL,
               let token = authManager.selectedServerToken else { return }
         isLoadingLibraryHubs = (dataStore.libraryHubs[key] == nil)
+        let ticket = dataStore.libraryHubOrder.ask()
         updateHomeState()
         // The Collections list (type 18), fetched beside the hubs and awaited
         // before the apply. No sort: the server's titleSort order is
@@ -1367,10 +1373,14 @@ final class PlexHomeViewController: UIViewController {
             let hubs = try await PlexNetworkManager.shared.getLibraryHubs(
                 serverURL: serverURL, authToken: token, sectionId: key
             )
-            dataStore.libraryHubs[key] = hubs
-            // Project to the MediaItem rail the library page renders from; also bumps libraryHubsVersion and
-            // writes the flat library cache for next launch.
-            dataStore.projectLibraryItems(forKey: key)
+            guard !Task.isCancelled, authManager.selectedServerToken == token else {
+                isLoadingLibraryHubs = false
+                return
+            }
+            if dataStore.libraryHubOrder.takes(ticket, for: key) {
+                dataStore.libraryHubs[key] = hubs
+                dataStore.projectLibraryItems(forKey: key)
+            }
             libraryHubsError = nil
         } catch {
             // Keep stale content if we have any; only surface the error when
@@ -1412,14 +1422,17 @@ final class PlexHomeViewController: UIViewController {
     }
 
     /// The provider half of `refreshThisLibraryHubs`: rows, collections and
-    /// hero for a non-Plex library. A failed fetch keeps what was there.
+    /// hero for a secondary server's library. A failed fetch keeps what was there.
     private func refreshProviderLibrary(_ library: MediaLibrary) async {
         guard let provider = MediaProviderRegistry.shared.provider(for: library.providerID) else { return }
+        let ticket = providerLibraryOrder.ask()
         async let rows = provider.hubs(in: library)
         async let collections = provider.collections(in: library)
         var heroChanged = false
         do {
-            providerLibraryRows = try await rows.map(ServerDataStore.row)
+            let fetched = try await rows
+            guard !Task.isCancelled, providerLibraryOrder.takes(ticket, for: library) else { return }
+            providerLibraryRows = fetched.map(ServerDataStore.row)
             let hero = Self.heroItems(from: providerLibraryRows)
             heroChanged = hero.map(\.ref.itemID) != providerHeroItems.map(\.ref.itemID)
             providerHeroItems = hero
@@ -3021,16 +3034,12 @@ final class PlexHomeViewController: UIViewController {
         switch section.kind {
         case .hero:
             return makeHeroSectionLayout()
-        case .continueWatching, .recentlyAdded, .recommendations, .discoverList, .searchGrid:
-            return makeHubSectionLayout(section: section, isContinueWatching: section.kind == .continueWatching)
-        case .watchlist:
-            return makeHubSectionLayout(section: section, isContinueWatching: false)
-        case .searchPeople:
-            return makeHubSectionLayout(section: section, isContinueWatching: false, tile: MediaRowMetrics.person)
+        case .continueWatching, .recentlyAdded, .recommendations, .discoverList, .searchGrid, .searchPeople, .watchlist:
+            return makeHubSectionLayout(section: section)
         case .liveChannels:
             // The Live TV card: its frame is its artwork.
             let card = CGSize(width: MediaRowMetrics.liveWidth, height: MediaRowMetrics.liveHeight)
-            return makeHubSectionLayout(section: section, isContinueWatching: false,
+            return makeHubSectionLayout(section: section,
                                         tile: MediaRowMetrics.Tile(art: card, growth: .zero))
         case .recommendationsLoading, .recommendationsError:
             return makeRecommendationsStateLayout()
@@ -3041,7 +3050,7 @@ final class PlexHomeViewController: UIViewController {
         case .searchPrompt, .searchState:
             return makeSearchFullWidthLayout()
         case .yearInReview:
-            return makeHubSectionLayout(section: section, isContinueWatching: false, tile: MediaRowMetrics.yearInReview)
+            return makeHubSectionLayout(section: section, tile: MediaRowMetrics.yearInReview)
         }
     }
 
@@ -3186,12 +3195,9 @@ final class PlexHomeViewController: UIViewController {
 
     /// One full-width ShelfRowCell per hub section, scrolling itself rather than an orthogonal section
     /// (see ShelfRowCell for why and for the landing math).
-    private func makeHubSectionLayout(section: HomeSectionData, isContinueWatching: Bool,
+    private func makeHubSectionLayout(section: HomeSectionData,
                                       tile override: MediaRowMetrics.Tile? = nil) -> NSCollectionLayoutSection {
-        let tile = override ?? (isContinueWatching
-            ? MediaRowMetrics.continueWatching
-            : section.isEpisodeRow ? EpisodeCollectionCell.searchTile
-            : (section.isMusic ? MediaRowMetrics.music : MediaRowMetrics.poster))
+        let tile = override ?? Self.shelfTileKind(for: section).tile ?? MediaRowMetrics.poster
         let rowHeight = tile.frame.height + MediaRowMetrics.focusGrowthPadding  // room for focus growth
             + (override == nil ? Self.shelfCaptionHeight(section) : 0)
 
@@ -3978,8 +3984,14 @@ final class PlexHomeViewController: UIViewController {
         }
         let computeStart = ProcessInfo.processInfo.systemUptime
         let sections = computeSections()
+        featuredShelves = featuredShelves.filter { id, _ in sections.contains { $0.id == id && $0.isFeatured } }
         let computeMs = Int((ProcessInfo.processInfo.systemUptime - computeStart) * 1000)
         if computeMs > 200 { StartupTimer.mark("  computeSections \(computeMs)ms") }
+        let featuredTitleChanged = sections.contains { section in
+            section.isFeatured && sectionsSnapshot.contains {
+                $0.id == section.id && $0.title != section.title
+            }
+        }
         sectionsSnapshot = sections
 
         let applyStart = ProcessInfo.processInfo.systemUptime
@@ -4040,7 +4052,10 @@ final class PlexHomeViewController: UIViewController {
             let deduped = ids.filter { seen.insert($0).inserted }
             snapshot.appendItems(deduped, toSection: section.id)
         }
-        dataSource.apply(snapshot, animatingDifferences: animated)
+        dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
+            self?.refreshHeroShowcaseTravel()
+        }
+        if featuredTitleChanged { reconfigureVisibleHeaders() }
         revendHomeMediaHeroIfChanged(sections)
         // Shelf rows keep a single diffable identity, so content growth /
         // refresh inside a row must be pushed to the visible cells by hand.
@@ -4088,6 +4103,9 @@ final class PlexHomeViewController: UIViewController {
     /// Who a shelf tile is, by item and server: what a press checks against the tile on screen.
     static func shelfIdentity(_ section: HomeSectionData, at index: Int) -> String? {
         guard index >= 0 else { return nil }
+        if section.isFeatured {
+            return section.items[safe: index].map { "\(section.id.raw)|\($0.ref.itemID)" }
+        }
         switch section.kind {
         case .watchlist: return section.watchlistItems[safe: index]?.id
         case .searchPeople: return section.people[safe: index].map { "\($0.providerID)|\($0.id)" }
@@ -4107,8 +4125,15 @@ final class PlexHomeViewController: UIViewController {
 
     /// Content identity for a shelf row — reload only when this changes. `count` hashes only
     /// the first tiles, so the row can tell an appended page from a real change.
-    private func shelfContentToken(_ section: HomeSectionData, count: Int = .max) -> Int {
+    static func shelfContentToken(_ section: HomeSectionData, count: Int = .max) -> Int {
         var hasher = Hasher()
+        func combineArtwork(_ artwork: MediaArtwork?) {
+            hasher.combine(artwork?.poster)
+            hasher.combine(artwork?.backdrop)
+            hasher.combine(artwork?.thumbnail)
+            hasher.combine(artwork?.logo)
+        }
+
         if section.kind == .watchlist {
             for item in section.watchlistItems.prefix(count) { hasher.combine(item.id) }
         } else if section.kind == .searchPeople {
@@ -4130,8 +4155,16 @@ final class PlexHomeViewController: UIViewController {
                 hasher.combine(item.childProgress)
                 hasher.combine(item.userState.isPlayed)
                 // A poster changed on the server keeps the same items.
-                hasher.combine(item.artwork)
-                hasher.combine(item.grandparentArtwork)
+                combineArtwork(item.artwork)
+                combineArtwork(item.grandparentArtwork)
+                if section.isFeatured {
+                    hasher.combine(item.artwork.square)
+                    hasher.combine(item.kind)
+                    hasher.combine(item.title)
+                    hasher.combine(item.genres)
+                    hasher.combine(item.runtime)
+                    hasher.combine(item.editionTitle)
+                }
             }
         }
         return hasher.finalize()
@@ -4161,16 +4194,13 @@ final class PlexHomeViewController: UIViewController {
         }
         cell.liftingHeader = { [weak self] in self?.shelfHeaderText(sectionID: sectionID) }
         cell.configure(
-            kind: section.kind == .continueWatching ? .continueWatching
-                : section.kind == .liveChannels ? .homeLive
-                : section.kind == .searchPeople ? .person
-                : section.isEpisodeRow ? .episode : (section.isMusic ? .music : .poster),
+            kind: Self.shelfTileKind(for: section),
             realCount: shelfRealCount(section),
-            hasSkeleton: paginationStates[section.id]?.isLoadingMore == true,
-            contentToken: shelfContentToken(section),
+            hasSkeleton: featuredShelves[section.id]?.isLoading ?? (paginationStates[section.id]?.isLoadingMore == true),
+            contentToken: Self.shelfContentToken(section),
             initialOffset: shelfOffsets[sectionID] ?? 0,
             captionHeight: Self.shelfCaptionHeight(section),
-            contentTokenPrefix: { [weak self] count in self?.shelfContentToken(section, count: count) ?? 0 },
+            contentTokenPrefix: { count in Self.shelfContentToken(section, count: count) },
             identities: (0..<shelfRealCount(section)).compactMap { Self.shelfIdentity(section, at: $0) }
         )
         if section.kind == .liveChannels, let inner = cell.rowCollectionView {
@@ -4179,6 +4209,18 @@ final class PlexHomeViewController: UIViewController {
                 card.configure(section.liveCards[path.item])
             }
             cell.recordVisibleTileIdentities()
+        }
+    }
+
+    private static func shelfTileKind(for section: HomeSectionData) -> ShelfRowCell.TileKind {
+        if section.isFeatured { return .featured }
+        switch section.kind {
+        case .continueWatching: return .continueWatching
+        case .liveChannels: return .homeLive
+        case .searchPeople: return .person
+        default:
+            if section.isEpisodeRow { return .episode }
+            return section.isMusic ? .music : .poster
         }
     }
 
@@ -4196,7 +4238,7 @@ final class PlexHomeViewController: UIViewController {
     /// Rows of posters and Continue Watching carry a title line under each tile; music, people
     /// and the episode cards in search (titled already) do not.
     private static func shelfCaptionHeight(_ section: HomeSectionData) -> CGFloat {
-        guard !section.isMusic else { return 0 }
+        guard !section.isMusic, !section.isFeatured else { return 0 }
         switch section.kind {
         case .continueWatching, .recentlyAdded, .recommendations, .discoverList, .watchlist:
             return MediaRowMetrics.posterCaptionSpace
@@ -4238,7 +4280,7 @@ final class PlexHomeViewController: UIViewController {
                 cell.animateRemoval(at: pending.index,
                                     newRealCount: shelfRealCount(section),
                                     newSkeleton: paginationStates[section.id]?.isLoadingMore == true,
-                                    contentToken: shelfContentToken(section),
+                                    contentToken: Self.shelfContentToken(section),
                                     identities: (0..<shelfRealCount(section)).compactMap { Self.shelfIdentity(section, at: $0) })
             } else {
                 configureShelfRow(cell, sectionID: section.id)
@@ -4262,6 +4304,15 @@ final class PlexHomeViewController: UIViewController {
         // snapshot we were bound to; hand back nil for a blank poster rather
         // than trapping on the subscript.
         guard indexPath.item < shelfRealCount(section) else { return nil }
+
+        if section.isFeatured {
+            let cell = innerCV.dequeueReusableCell(
+                withReuseIdentifier: FeaturedMediaCell.reuseID, for: indexPath) as! FeaturedMediaCell
+            Perf.interval(.cellPrepare, key: perfKey) {
+                cell.configure(item: section.items[indexPath.item])
+            }
+            return cell
+        }
 
         switch section.kind {
         case .liveChannels:
@@ -4378,6 +4429,10 @@ final class PlexHomeViewController: UIViewController {
     /// a tile within 5 of the loaded tail displays, fetch the next page.
     private func shelfWillDisplay(sectionID: HomeSectionID, itemIndex: Int) {
         guard let section = shelfSection(id: sectionID) else { return }
+        if let shelf = featuredShelves[sectionID] {
+            if let item = section.items[safe: itemIndex] { shelf.willDisplay(item) }
+            return
+        }
         switch section.kind {
         case .continueWatching, .recentlyAdded:
             break
@@ -4951,27 +5006,16 @@ final class PlexHomeViewController: UIViewController {
                 sections.append(.liveChannels(cards: LiveTVDataStore.shared.homeFavoriteCards))
                 continue
             }
-            let id = HomeSectionID(raw: hub.id)
-            let merged = mergedItems(forSection: id, initial: hub.items)
-            var items = merged.items
+            var section = hubSection(hub, provider: kind, refresh: dataStore.promotedRefresh)
             if hub.isContinueWatching {
                 // One title in two of this server's libraries is one card (#470).
-                let cards = ContinueWatchingMerge.merge([items], keys: { $0.identity ?? [] }, watched: \.userState.lastViewedAt)
+                let cards = ContinueWatchingMerge.merge([section.items], keys: { $0.identity ?? [] }, watched: \.userState.lastViewedAt)
                     .filter { card in !card.copies.contains { pendingCWRemovals.contains($0.ref) } }
                 for card in cards where !card.others.isEmpty { cwOthers[card.item.ref] = card.others }
-                items = cards.map(\.item)
+                section.items = cards.map(\.item)
                 // Its only card is hidden: the row leaves with it, as the merged row does.
-                if items.isEmpty { continue }
+                if section.items.isEmpty { continue }
             }
-            var section = HomeSectionData.hub(
-                id: id,
-                title: hub.title,
-                items: items,
-                isContinueWatching: hub.isContinueWatching,
-                hubKey: hub.hubKey,
-                hubIdentifier: hub.hubIdentifier,
-                totalSize: merged.totalSize ?? hub.totalSize
-            )
             section.sourceBadge = labelsServers
                 ? Self.serverName(providerID: hub.items.first?.ref.providerID, kind: kind) : nil
             sections.append(section)
@@ -5175,9 +5219,7 @@ final class PlexHomeViewController: UIViewController {
 
     /// Library-mode section assembly: hero (from the library's own hubs) +
     /// one row per library hub, in Plex's order — its Continue Watching,
-    /// Recently Added/Released, genre rows, etc. No watchlist row, no
-    /// recommendations. Rows reuse the home's hub pipeline verbatim, so they
-    /// get `mergedItems` pagination (hubKey) for free.
+    /// Recently Added/Released, genre rows, etc.
     private func computeLibrarySections(libraryKey key: String, libraryTitle: String) -> [HomeSectionData] {
         var sections: [HomeSectionData] = []
 
@@ -5199,27 +5241,23 @@ final class PlexHomeViewController: UIViewController {
         let firstHubRow = sections.count
         var hubRowKinds: [(isContinueWatching: Bool, isRecent: Bool)] = []
         let hubRows = providerLibrary == nil ? (dataStore.libraryItemsByKey[key] ?? []) : providerLibraryRows
+        let kind = providerLibrary.flatMap { MediaProviderRegistry.shared.kind(of: $0.providerID) } ?? .plex
+        let refresh = if let providerLibrary {
+            providerLibraryOrder.acceptedTicket(for: providerLibrary)
+        } else {
+            dataStore.libraryRefreshes[key]
+        }
         for hub in hubRows {
             if !showRecentRows, Self.isRecentRow(hub) { continue }
             if !showDiscoveryRows, !isEssentialRow(hub) { continue }
-            let id = HomeSectionID(raw: hub.id)
-            let merged = mergedItems(forSection: id, initial: hub.items)
-            var items = merged.items
+            var section = hubSection(hub, provider: kind, refresh: refresh ?? 0)
             if hub.isContinueWatching, !pendingCWRemovals.isEmpty {
-                items.removeAll { pendingCWRemovals.contains($0.ref) }
+                section.items.removeAll { pendingCWRemovals.contains($0.ref) }
                 // Its only card is hidden: the row leaves with it.
-                if items.isEmpty { continue }
+                if section.items.isEmpty { continue }
             }
             hubRowKinds.append((isContinueWatching: hub.isContinueWatching, isRecent: Self.isRecentRow(hub)))
-            sections.append(.hub(
-                id: id,
-                title: hub.title,
-                items: items,
-                isContinueWatching: hub.isContinueWatching,
-                hubKey: hub.hubKey,
-                hubIdentifier: hub.hubIdentifier,
-                totalSize: merged.totalSize ?? hub.totalSize
-            ))
+            sections.append(section)
         }
 
         // Collections: placed after the gates, so it follows whatever CW and
@@ -5313,6 +5351,38 @@ final class PlexHomeViewController: UIViewController {
             return true
         }
         return (hub.title ?? "").lowercased().contains("continue")
+    }
+
+    private func hubSection(_ hub: CachedHomeHub, provider: MediaProviderKind, refresh: Int) -> HomeSectionData {
+        let id = HomeSectionID(raw: hub.id)
+        let merged: (items: [MediaItem], totalSize: Int?)
+        let featured = hub.featuredHub(provider: provider, refresh: refresh)
+        if let featured {
+            let shelf = featuredShelves[id] ?? TVFeaturedShelf(
+                hub: featured, registry: .shared, secondaryProviderID: providerLibrary?.providerID,
+                visible: { [weak self] in self?.visibleShelfItems(id) ?? [] },
+                onChange: { [weak self] in self?.setNeedsSnapshotApply() }
+            )
+            shelf.update(featured)
+            featuredShelves[id] = shelf
+            merged = (shelf.items, shelf.total)
+        } else {
+            merged = mergedItems(forSection: id, initial: hub.items)
+        }
+        var section = HomeSectionData.hub(
+            id: id, title: hub.title, items: merged.items, isContinueWatching: hub.isContinueWatching,
+            hubKey: hub.hubKey, hubIdentifier: hub.hubIdentifier, totalSize: merged.totalSize ?? hub.totalSize
+        )
+        section.isFeatured = featured != nil
+        return section
+    }
+
+    private func visibleShelfItems(_ id: HomeSectionID) -> Set<MediaItemRef> {
+        guard let index = sectionsSnapshot.firstIndex(where: { $0.id == id }),
+              let row = collectionView.cellForItem(at: IndexPath(item: 0, section: index)) as? ShelfRowCell,
+              let inner = row.rowCollectionView else { return [] }
+        let items = sectionsSnapshot[index].items
+        return Set(inner.indexPathsForVisibleItems.compactMap { items[safe: $0.item]?.id })
     }
 
     /// Merged items (initial plus paginated-in) and total size for a section, seeding its state on
@@ -6259,8 +6329,7 @@ final class PlexHomeViewController: UIViewController {
         if openMusicIfNeeded(section.items[indexPath.item]) { return }
         // The library grid is sparse (unloaded slots are placeholders), so the
         // carousel gets only what has loaded, with the tapped slot remapped to
-        // its index in that list. Every other section maps 1:1 and keeps its
-        // nil index map, which the shelf entry morph reads as "all tiles".
+        // its index in that list.
         let allIDs = sourceItemIDs(for: section)
         // A Titles grid can hold collection tiles (the library's Collections setting); paging onto one
         // in the carousel would offer to play it.
@@ -6268,6 +6337,14 @@ final class PlexHomeViewController: UIViewController {
             !section.items[$0].isGridPlaceholder && section.items[$0].kind != .collection
         }
         guard let selected = loaded.firstIndex(of: indexPath.item) else { return }
+        let sourceIndexMap: [Int: Int]?
+        if section.kind == .grid {
+            sourceIndexMap = [indexPath.item: selected]
+        } else if section.isFeatured, loaded.count != section.items.count {
+            sourceIndexMap = Dictionary(uniqueKeysWithValues: loaded.enumerated().map { ($0.element, $0.offset) })
+        } else {
+            sourceIndexMap = nil
+        }
 
         presentPreviewOverlay(
             items: loaded.map { section.items[$0] },
@@ -6275,7 +6352,7 @@ final class PlexHomeViewController: UIViewController {
             sourceRowID: section.id.raw,
             sourceItemID: allIDs[indexPath.item],
             sourceIndexPath: indexPath,
-            sourceIndexMap: section.kind == .grid ? [indexPath.item: selected] : nil,
+            sourceIndexMap: sourceIndexMap,
             sourceItemIDs: loaded.map { allIDs[$0] }
         )
     }
@@ -6558,48 +6635,60 @@ final class PlexHomeViewController: UIViewController {
             guard items.indices.contains(selectedIndex) else { return }
             if items[selectedIndex].kind == .season { selectMediaItem(items[selectedIndex]); return }
         }
-        // Capture the source cell's frame in window coordinates so the
-        // entry-morph has something to interpolate from.
-        var sourceFrames: [PreviewSourceTarget: CGRect] = [:]
         let sourceTarget = PreviewSourceTarget(rowID: sourceRowID, itemID: sourceItemID)
-        if let inWindow = tileFrameInWindow(at: sourceIndexPath) {
-            sourceFrames[sourceTarget] = inWindow
-        }
-        let entrySnapshots = previewEntrySnapshots(
+        var entrySnapshots = previewEntrySnapshots(
             at: sourceIndexPath,
             itemIndexMap: sourceIndexMap
         ).filter { !skipPreview || $0.itemIndex == selectedIndex }
+        let isFeatured = sectionsSnapshot[safe: sourceIndexPath.section]?.isFeatured == true
+        let sourceFrame: CGRect?
+        if isFeatured {
+            sourceFrame = entrySnapshots.first { $0.itemIndex == selectedIndex }?.sourceFrame
+            // A neighbouring snapshot cannot stand in for a tile still lifting.
+            if sourceFrame == nil { entrySnapshots.removeAll() }
+        } else {
+            sourceFrame = tileFrameInWindow(at: sourceIndexPath)
+        }
+        let hasEntrySnapshots = !entrySnapshots.isEmpty
+        let opensWithFade = skipPreview && !hasEntrySnapshots
         // No tile to fly from: the blur-faded detail.
-        if skipPreview, entrySnapshots.isEmpty {
+        if opensWithFade, !isFeatured {
             presentStandaloneExpandedDetail(items[selectedIndex])
             return
         }
 
         suppressPreviewPresentationFocusMemory()
         let carouselVC = PreviewCarouselViewController(
-            items: items,
-            selectedIndex: selectedIndex,
-            sourceFrame: sourceFrames[sourceTarget] ?? .zero,
+            items: opensWithFade ? [items[selectedIndex]] : items,
+            selectedIndex: opensWithFade ? 0 : selectedIndex,
+            sourceFrame: sourceFrame ?? .zero,
             sourceTarget: sourceTarget,
             entrySnapshots: entrySnapshots,
-            sourceItemIDs: sourceItemIDs,
-            opensExpanded: skipPreview,
+            sourceItemIDs: opensWithFade ? nil : sourceItemIDs,
+            standaloneDetail: opensWithFade,
+            opensExpanded: skipPreview && !opensWithFade,
             onPrepareDismiss: { [weak self] sourceTarget in
                 self?.preparePreviewRestoreForPendingDismiss(sourceTarget)
             },
             onDismiss: { [weak self] sourceTarget in
-                self?.showPreviewTiles()
+                self?.previewHiding = nil
                 if let sourceTarget {
                     self?.pendingPreviewRestore = sourceTarget
                 }
                 self?.applyPendingPreviewRestoreIfNeeded()
             }
         )
-        carouselVC.onTeardown = { [weak self] in self?.showPreviewTiles() }
+        carouselVC.onTeardown = { [weak self] in
+            guard let self else { return }
+            self.previewHiding = nil
+            // External dismissal skips the callbacks that restore focus to a specific tile.
+            if self.pendingPreviewRestore == nil { self.finishPendingPreviewRestore() }
+        }
         // The row's tiles as they are now, for the exit after paging: shown
         // for the capture, hidden again under the still-opaque carousel.
-        carouselVC.freshEntrySnapshots = { [weak self] target in
-            guard let self, let path = target.flatMap(self.indexPath(for:)) else { return [] }
+        carouselVC.freshEntrySnapshots = { [weak self] target, selected in
+            guard isFeatured || hasEntrySnapshots,
+                  let self, let path = self.indexPath(for: target) else { return [] }
             // The row may have changed under the carousel: pair tiles to cards by ID.
             var indexMap = sourceIndexMap
             if let sourceItemIDs {
@@ -6610,50 +6699,49 @@ final class PlexHomeViewController: UIViewController {
                     indexMap?[row] = cardIndex[id]
                 }
             }
-            let (hiddenRow, hiddenItem) = (self.previewHiddenRowID, self.previewHiddenItem)
-            self.showPreviewTiles()
+            let previousHiding = self.previewHiding
+            self.previewHiding = nil
             let fresh = self.previewEntrySnapshots(
                 at: path, itemIndexMap: indexMap, freshlyShown: true)
-            (self.previewHiddenRowID, self.previewHiddenItem) = (hiddenRow, hiddenItem)
-            self.applyPreviewTileHiding()
+                .filter { !skipPreview || $0.itemIndex == selected }
+            if isFeatured, fresh.contains(where: { $0.itemIndex == selected }) {
+                self.previewHiding = (target.rowID, .items(Set(fresh.compactMap(\.sourceRowIndex))))
+            } else {
+                self.previewHiding = previousHiding
+            }
             return fresh
         }
         var topVC: UIViewController = self
         while let presented = topVC.presentedViewController { topVC = presented }
-        // animated: false — the carousel's spring morph IS the
-        // transition. Modal transitions would compose on top.
-        topVC.present(carouselVC, animated: false) { [weak self, weak carouselVC] in
+        // Only the standalone detail uses a modal transition.
+        topVC.present(carouselVC, animated: opensWithFade) { [weak self, weak carouselVC] in
             self?.resetVisibleFocusAppearance(except: nil)
             // The flying cards are on screen now and stand in for the tiles.
-            guard let self, carouselVC?.presentingViewController != nil, !entrySnapshots.isEmpty else { return }
-            self.previewHiddenRowID = sourceRowID
-            self.previewHiddenItem = skipPreview ? sourceIndexPath.item : nil
-            self.applyPreviewTileHiding()
+            guard let self, carouselVC?.presentingViewController != nil, hasEntrySnapshots else { return }
+            if isFeatured {
+                self.previewHiding = (sourceRowID, .items(Set(entrySnapshots.compactMap(\.sourceRowIndex))))
+            } else {
+                self.previewHiding = (sourceRowID, skipPreview ? .items([sourceIndexPath.item]) : .all)
+            }
         }
     }
 
     // MARK: - Tiles hidden under the preview carousel
 
-    /// Row whose tiles are hidden while the carousel flies them (nil: none).
-    private var previewHiddenRowID: String?
-    /// The one tile hidden in that row when only it flies (Skip Preview); nil hides the row.
-    private var previewHiddenItem: Int?
+    private var previewHiding: (rowID: String, tiles: ShelfRowCell.PreviewHiding)? {
+        didSet { applyPreviewTileHiding() }
+    }
 
-    /// Apply `previewHiddenRowID` to the realized shelf rows.
+    private func previewHiding(for rowID: String?) -> ShelfRowCell.PreviewHiding {
+        guard let previewHiding, previewHiding.rowID == rowID else { return .none }
+        return previewHiding.tiles
+    }
+
     private func applyPreviewTileHiding() {
         for case let row as ShelfRowCell in collectionView.visibleCells {
             let section = collectionView.indexPath(for: row)?.section ?? -1
-            row.previewHiddenItem = previewHiddenItem
-            row.tilesHiddenForPreview = previewHiddenRowID != nil
-                && sectionsSnapshot.indices.contains(section)
-                && sectionsSnapshot[section].id.raw == previewHiddenRowID
+            row.previewHiding = previewHiding(for: sectionsSnapshot[safe: section]?.id.raw)
         }
-    }
-
-    private func showPreviewTiles() {
-        previewHiddenRowID = nil
-        previewHiddenItem = nil
-        applyPreviewTileHiding()
     }
 
     // MARK: - Focus restoration after preview dismiss
@@ -6668,10 +6756,7 @@ final class PlexHomeViewController: UIViewController {
     private func preparePreviewRestoreForPendingDismiss(_ target: PreviewSourceTarget?) {
         guard let target else { return }
         pendingPreviewRestore = target
-        if collectionView.remembersLastFocusedIndexPath {
-            shouldRestoreCollectionFocusMemoryAfterPreview = true
-            collectionView.remembersLastFocusedIndexPath = false
-        }
+        suppressPreviewPresentationFocusMemory()
         _ = preparePreviewRestoreLayout(for: target, routeFocus: false)
         // The restore scroll may have realized the row afresh.
         applyPreviewTileHiding()
@@ -6724,10 +6809,12 @@ final class PlexHomeViewController: UIViewController {
                 }
                 collectionView.layoutIfNeeded()
                 if let row = collectionView.cellForItem(at: rowPath) as? ShelfRowCell {
+                    let section = sectionsSnapshot[indexPath.section]
+                    let savedOffset = section.isFeatured ? shelfOffsets[section.id] : nil
                     if routeFocus {
-                        row.prepareFocusRestore(on: indexPath.item)
+                        row.prepareFocusRestore(on: indexPath.item, savedOffset: savedOffset)
                     } else {
-                        row.prepareFocusRestoreLayout(on: indexPath.item)
+                        row.prepareFocusRestoreLayout(on: indexPath.item, savedOffset: savedOffset)
                     }
                 }
             } else {
@@ -6860,11 +6947,11 @@ final class PlexHomeViewController: UIViewController {
     /// slice of the hero's bottom (metadata, action row, dots) stays on screen,
     /// so the hero rests at the SAME offset whether row 1 is Continue Watching
     /// or a poster row (centring it instead moved the hero ~84pt between them).
-    /// Deeper rows centre, like the SwiftUI version's `scrollTo(anchor: .center)`.
+    /// Featured and deeper rows centre to keep the tall lockup in view.
     private func restingOffsetY(forSection sectionIndex: Int) -> CGFloat? {
         guard sectionsSnapshot.indices.contains(sectionIndex) else { return nil }
         let target: CGFloat
-        if let heroIndex = heroSectionIndex, sectionIndex == heroIndex + 1 {
+        if !sectionsSnapshot[sectionIndex].isFeatured, let heroIndex = heroSectionIndex, sectionIndex == heroIndex + 1 {
             guard let heroAttrs = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: heroIndex))
             else { return nil }
             // Ends the showcase transition here: backdrop floor at meetY, row title at ~390, as Apple's.
@@ -7160,9 +7247,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         // apply in between only reaches visible rows: bind it to the data as it is now.
         if let row = cell as? ShelfRowCell, isShelfKind(section.kind) { configureShelfRow(row, sectionID: section.id) }
         // A row coming back on screen follows the carousel's current state.
-        (cell as? ShelfRowCell)?.previewHiddenItem = previewHiddenItem
-        (cell as? ShelfRowCell)?.tilesHiddenForPreview =
-            previewHiddenRowID != nil && section.id.raw == previewHiddenRowID
+        (cell as? ShelfRowCell)?.previewHiding = previewHiding(for: section.id.raw)
         switch section.kind {
         case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
              .searchPrompt, .searchState, .yearInReview, .searchGrid, .searchPeople, .watchlistGrid:
@@ -7923,24 +8008,45 @@ extension PlexHomeViewController: UICollectionViewDelegate {
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard scrollView === collectionView else { return }
         nativeScroll.didEndDragging(willDecelerate: decelerate)
+        if !decelerate { refreshHeroShowcaseTravel(dragEnded: true) }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === collectionView else { return }
         nativeScroll.didEndScrolling()
+        refreshHeroShowcaseTravel()
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === collectionView else { return }
         nativeScroll.didEndScrolling()
+        refreshHeroShowcaseTravel()
+    }
+
+    private func refreshHeroShowcaseTravel(dragEnded: Bool = false) {
+        guard collectionView.bounds.height > 0, nativeScroll.targetOffset == nil,
+              dragEnded || !collectionView.isDragging, !collectionView.isDecelerating else { return }
+        var travel: CGFloat?
+        if let heroIndex = heroSectionIndex,
+           let firstShelf = sectionsSnapshot[safe: heroIndex + 1], firstShelf.isFeatured {
+            let index = heroIndex + 1
+            guard dataSource.sectionIdentifier(for: index) == firstShelf.id,
+                  let rest = restingOffsetY(forSection: index) else { return }
+            travel = rest
+        }
+        guard travel != featuredHeroShowcaseTravel else { return }
+        featuredHeroShowcaseTravel = travel
+        applyHeroShowcase(at: collectionView.contentOffset.y)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === collectionView else { return }
-        let offset = scrollView.contentOffset.y
-        let shelfTop = Self.heroBackdropFloor
-        backdropView.applyScrollOffset(offset, shelfTop: shelfTop)
-        let showcase = HeroBackdropView.showcasePercentage(offset, shelfTop: shelfTop)
+        applyHeroShowcase(at: scrollView.contentOffset.y)
+    }
+
+    private func applyHeroShowcase(at offset: CGFloat) {
+        let showcase = backdropView.applyScrollOffset(offset, shelfTop: Self.heroBackdropFloor,
+                                                      showcaseTravel: featuredHeroShowcaseTravel)
         for case let heroCell as HeroOverlayCell in collectionView.visibleCells {
             heroCell.overlay.applyShowcase(showcase)
         }

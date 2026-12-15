@@ -598,6 +598,10 @@ extension PlexMetadata {
         Image?.first(where: { $0.type == "clearLogo" })?.url
     }
 
+    nonisolated var squareArtworkPath: String? {
+        Image?.first(where: { $0.type == "backgroundSquare" && $0.url?.isEmpty == false })?.url
+    }
+
     /// Preferred show/series title for hero branding.
     var seriesTitleForDisplay: String? {
         switch type {

@@ -14,14 +14,14 @@ enum MediaRowMetrics {
 
     /// The app-wide content margin: hero, shelf headers, tile artwork, the
     /// expanded detail (`PreviewCarouselGeometry.expandedChromeInset`), popups.
-    static let rowLeading: CGFloat = 80
+    nonisolated static let rowLeading: CGFloat = 80
     static let rowTrailing: CGFloat = rowLeading
 
     /// Gap between the artwork of neighbouring tiles.
-    static let tileGap: CGFloat = 40
+    nonisolated static let tileGap: CGFloat = 40
 
     /// Width of a tile covering `span` of `columns` grid columns.
-    static func gridWidth(columns: Int, span: Int = 1) -> CGFloat {
+    nonisolated static func gridWidth(columns: Int, span: Int = 1) -> CGFloat {
         let column = (1920 - 2 * rowLeading - CGFloat(columns - 1) * tileGap) / CGFloat(columns)
         return (column * CGFloat(span) + tileGap * CGFloat(span - 1)).rounded(.down)
     }
@@ -39,10 +39,10 @@ enum MediaRowMetrics {
     // growth differs per tile (`Tile.growth`), so a cell is the frame Apple's
     // focused tile fills, the TVUIKit host stays at `Tile.hostSize` and a small
     // scale on focus (`Tile.focusScale`) trims it down to the cell.
-    static let focusGrowth: CGFloat = 40
+    nonisolated static let focusGrowth: CGFloat = 40
 
     /// A tile: its resting artwork, and the lockup frame (the cell) around it.
-    struct Tile {
+    nonisolated struct Tile: Sendable {
         enum Lockup { case poster, card }
         let art: CGSize
         var lockup = Lockup.poster
@@ -103,6 +103,15 @@ enum MediaRowMetrics {
     }()
     static let cwWidth = continueWatching.frame.width
     static let cwHeight = continueWatching.frame.height
+
+    nonisolated static let featuredFullCount = 3
+    nonisolated static let featured: Tile = {
+        let width = gridWidth(columns: featuredFullCount)
+        return Tile(art: CGSize(width: width, height: width * 5 / 4),
+                    growth: CGSize(width: tileGap, height: 60))
+    }()
+    nonisolated static let featuredFocusedArtworkSize = CGSize(width: featured.frame.height * 4 / 5,
+                                                               height: featured.frame.height)
 
     /// Year in Review banner: one card from margin to margin, 4:1.
     static let yearInReview: Tile = {

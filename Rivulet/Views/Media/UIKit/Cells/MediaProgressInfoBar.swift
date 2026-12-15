@@ -18,10 +18,12 @@ final class MediaProgressInfoBar: UIView {
     private let infoLabel = UILabel()
     private let stack = UIStackView()
 
-    private var progressFillWidthConstraint: NSLayoutConstraint!
+    private let expandsProgressTrack: Bool
+    private lazy var progressFillWidthConstraint = progressFill.widthAnchor.constraint(equalToConstant: 0)
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(expandsProgressTrack: Bool = false) {
+        self.expandsProgressTrack = expandsProgressTrack
+        super.init(frame: .zero)
         isUserInteractionEnabled = false
         backgroundColor = .clear
 
@@ -59,7 +61,12 @@ final class MediaProgressInfoBar: UIView {
         stack.addArrangedSubview(infoLabel)
         addSubview(stack)
 
-        progressFillWidthConstraint = progressFill.widthAnchor.constraint(equalToConstant: 0)
+        if expandsProgressTrack {
+            infoLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        } else {
+            // TVCardView can lay out its content host at width 0 on the first pass.
+            progressContainer.widthAnchor.constraint(equalToConstant: Self.barSize.width).withPriority(999).isActive = true
+        }
 
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -67,9 +74,6 @@ final class MediaProgressInfoBar: UIView {
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            // Width at 999: TVCardView lays its content host out at width 0
-            // on the first pass; a required width there spams constraint breaks.
-            progressContainer.widthAnchor.constraint(equalToConstant: Self.barSize.width).withPriority(999),
             progressContainer.heightAnchor.constraint(equalToConstant: Self.barSize.height),
             progressBackground.topAnchor.constraint(equalTo: progressContainer.topAnchor),
             progressBackground.bottomAnchor.constraint(equalTo: progressContainer.bottomAnchor),
@@ -91,6 +95,9 @@ final class MediaProgressInfoBar: UIView {
     /// edge, and its mid-line above the bottom edge.
     static let leadingInset: CGFloat = 16
     static let centerFromBottom: CGFloat = 27.5
+
+    var showsProgress: Bool { !progressContainer.isHidden }
+    var infoText: String? { infoLabel.text }
 
     /// Glyph, label and bar fill go full white on the focused card. Call it
     /// inside the focus animation coordinator.
@@ -156,7 +163,7 @@ final class MediaProgressInfoBar: UIView {
     func reset() {
         playIcon.isHidden = true
         progressContainer.isHidden = true
-        progressFillWidthConstraint.constant = 0
+        setFillFraction(0)
         infoLabel.text = nil
         setFocused(false)
     }
@@ -168,17 +175,23 @@ final class MediaProgressInfoBar: UIView {
     /// item with no real play progress ("up next" episodes etc.) shows
     /// neither — just the info text.
     private func apply(progressFraction: Double?, infoText: String) {
-        if let p = progressFraction {
-            playIcon.isHidden = false
-            progressContainer.isHidden = false
-            // Apple draws any progress as at least 2 percent.
-            progressFillWidthConstraint.constant = Self.barSize.width * CGFloat(max(p, 0.02))
-        } else {
-            playIcon.isHidden = true
-            progressContainer.isHidden = true
-            progressFillWidthConstraint.constant = 0
-        }
+        playIcon.isHidden = progressFraction == nil
+        progressContainer.isHidden = progressFraction == nil
+        // Apple draws any progress as at least 2 percent.
+        setFillFraction(progressFraction.map { CGFloat(max($0, 0.02)) } ?? 0)
         infoLabel.text = infoText
+    }
+
+    private func setFillFraction(_ fraction: CGFloat) {
+        if !expandsProgressTrack {
+            progressFillWidthConstraint.constant = Self.barSize.width * fraction
+            return
+        }
+        progressFillWidthConstraint.isActive = false
+        progressFillWidthConstraint = fraction > 0
+            ? progressFill.widthAnchor.constraint(equalTo: progressBackground.widthAnchor, multiplier: fraction)
+            : progressFill.widthAnchor.constraint(equalToConstant: 0)
+        progressFillWidthConstraint.isActive = true
     }
 
     // MARK: - Formatters

@@ -119,7 +119,8 @@ enum PlexMediaMapper {
             poster: artworkURL(meta.thumb ?? meta.bestThumb, serverURL: serverURL, authToken: authToken),
             backdrop: artworkURL(meta.bestArt, serverURL: serverURL, authToken: authToken),
             thumbnail: artworkURL(meta.thumb, serverURL: serverURL, authToken: authToken),
-            logo: artworkURL(meta.clearLogoPath, serverURL: serverURL, authToken: authToken)
+            logo: artworkURL(meta.clearLogoPath, serverURL: serverURL, authToken: authToken),
+            square: artworkURL(meta.squareArtworkPath, serverURL: serverURL, authToken: authToken)
         )
     }
 
@@ -585,6 +586,9 @@ enum PlexMediaMapper {
         authToken: String
     ) -> MediaHub {
         let style: MediaHub.HubStyle = {
+            if PlexHub.isFeaturedHub(hub.hubIdentifier, isContinueWatching: hub.isContinueWatching, provider: .plex) {
+                return .featured
+            }
             switch hub.type {
             case "hero": return .hero
             case "clip": return .clip

@@ -17,4 +17,13 @@ nonisolated struct MediaArtwork: Hashable, Sendable, Codable {
     let backdrop: URL?
     let thumbnail: URL?
     let logo: URL?
+    let square: URL?
+
+    init(poster: URL?, backdrop: URL?, thumbnail: URL?, logo: URL?, square: URL? = nil) {
+        self.poster = poster
+        self.backdrop = backdrop
+        self.thumbnail = thumbnail
+        self.logo = logo
+        self.square = square
+    }
 }

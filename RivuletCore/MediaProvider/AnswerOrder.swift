@@ -10,6 +10,8 @@ nonisolated struct AnswerOrder<Key: Hashable> {
     private var last = 0
     private var held: [Key: Int] = [:]
 
+    func acceptedTicket(for key: Key) -> Int? { held[key] }
+
     /// A ticket for a question about to be asked.
     mutating func ask() -> Int {
         last += 1

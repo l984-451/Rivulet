@@ -15,17 +15,9 @@ final class PosterCell: UICollectionViewCell {
 
     private let overlayContainer = UIView()
 
-    /// A show's unwatched episodes.
-    private let unwatchedBadge = SourceBadgeView(style: .onArtwork)
     private let sourceBadge = SourceBadgeView(style: .onArtwork)
-    /// Plex edition ("Director's Cut"), so two editions sharing a poster tell apart.
-    private let editionBadge = SourceBadgeView(style: .onArtwork)
-    /// Top-leading column: the server badge.
     private let topBadges = UIStackView()
-    /// Top-trailing column: unwatched count, then edition badge. Shown on focus; a dot stands in at rest.
-    private let trailingBadges = UIStackView()
-    /// Drawn glass, not a UIVisualEffectView: one per cell is a measured cost (see `bottomInfoBlur`).
-    private let trailingDot = UIView()
+    private let trailingBadges = ArtworkTrailingBadgesView()
     private let failureIcon = UIImageView()
     /// The title on the failure card, so an item with no artwork is still named.
     private let failureTitle = UILabel()
@@ -146,27 +138,8 @@ final class PosterCell: UICollectionViewCell {
         progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
         overlayContainer.addSubview(progressInfoBar)
 
-        // Unwatched count then edition badge: top-trailing, 10pt inset. Hidden badges collapse.
         trailingBadges.translatesAutoresizingMaskIntoConstraints = false
-        trailingBadges.axis = .vertical
-        trailingBadges.alignment = .trailing
-        trailingBadges.spacing = 6
-        trailingBadges.addArrangedSubview(unwatchedBadge)
-        trailingBadges.addArrangedSubview(editionBadge)
         overlayContainer.addSubview(trailingBadges)
-
-        trailingDot.translatesAutoresizingMaskIntoConstraints = false
-        trailingDot.isUserInteractionEnabled = false
-        trailingDot.alpha = 0
-        trailingDot.backgroundColor = UIColor(white: 1, alpha: 0.35)
-        trailingDot.layer.cornerRadius = 6
-        trailingDot.layer.borderWidth = 1
-        trailingDot.layer.borderColor = UIColor(white: 1, alpha: 0.5).cgColor
-        trailingDot.layer.shadowColor = UIColor.black.cgColor
-        trailingDot.layer.shadowOpacity = 0.35
-        trailingDot.layer.shadowRadius = 3
-        trailingDot.layer.shadowOffset = CGSize(width: 0, height: 1)
-        overlayContainer.addSubview(trailingDot)
 
         // Server badge: top-leading, 10pt inset.
         topBadges.translatesAutoresizingMaskIntoConstraints = false
@@ -225,10 +198,6 @@ final class PosterCell: UICollectionViewCell {
             trailingBadges.topAnchor.constraint(equalTo: overlayContainer.topAnchor, constant: 10),
             trailingBadges.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -10),
             trailingBadges.leadingAnchor.constraint(greaterThanOrEqualTo: overlayContainer.leadingAnchor, constant: 10),
-            trailingDot.topAnchor.constraint(equalTo: overlayContainer.topAnchor, constant: 14),
-            trailingDot.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -14),
-            trailingDot.widthAnchor.constraint(equalToConstant: 12),
-            trailingDot.heightAnchor.constraint(equalToConstant: 12),
             topBadges.topAnchor.constraint(equalTo: overlayContainer.topAnchor, constant: 10),
             topBadges.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor, constant: 10),
             topBadges.trailingAnchor.constraint(lessThanOrEqualTo: overlayContainer.trailingAnchor, constant: -10),
@@ -265,12 +234,12 @@ final class PosterCell: UICollectionViewCell {
         let nowFocused = context.nextFocusedView === self
                       || context.nextFocusedView?.isDescendant(of: self) == true
         // Start the badges from the dot's corner at their current size.
-        if nowFocused { UIView.performWithoutAnimation { revealTrailingBadges(false) } }
+        if nowFocused { UIView.performWithoutAnimation { trailingBadges.setFocused(false) } }
         coordinator.addCoordinatedAnimations({
             self.posterView.transform = nowFocused ? self.tile.focusScale : .identity
             self.progressInfoBar.setFocused(nowFocused)
             self.caption.setFocused(nowFocused)
-            self.revealTrailingBadges(nowFocused)
+            self.trailingBadges.setFocused(nowFocused)
         }, completion: { [weak self] in
             guard let self, !nowFocused else { return }
             // TVPosterView's own unfocus sometimes leaves the poster enlarged; enforce the end state.
@@ -302,11 +271,11 @@ final class PosterCell: UICollectionViewCell {
         setSquare(["artist", "album", "track"].contains(item.type ?? ""))
         let url = posterURL(for: item)
         failureTitleText = item.title
-        setEdition(item.editionTitle)
+        trailingBadges.setEdition(item.editionTitle)
         loadImage(from: url, item: item)
         configureProgressBar(item: item)
         configureWatchedBadge(item: item)
-        revealTrailingBadges(isFocused)
+        trailingBadges.setFocused(isFocused)
     }
 
     /// MediaItem path. All artwork URLs are already resolved — no serverURL/token needed.
@@ -317,11 +286,11 @@ final class PosterCell: UICollectionViewCell {
         let url = item.grandparentArtwork?.poster
             ?? (item.kind == .season ? item.parentArtwork?.poster : nil) ?? item.artwork.poster
         failureTitleText = item.title
-        setEdition(item.editionTitle)
+        trailingBadges.setEdition(item.editionTitle)
         loadImage(from: url, failureKind: item.kind)
         configureProgressBar(item: item)
         configureWatchedBadge(item: item)
-        revealTrailingBadges(isFocused)
+        trailingBadges.setFocused(isFocused)
     }
 
     /// The title line (`PosterCaption.set`); call after `configure`.
@@ -333,12 +302,7 @@ final class PosterCell: UICollectionViewCell {
     /// The badge's text while it shows (tests).
     var sourceBadgeText: String? { sourceBadge.isHidden ? nil : sourceBadge.text }
 
-    private func setEdition(_ edition: String?) {
-        editionBadge.text = MediaItem.shortEdition(edition)
-    }
-
-    /// The edition badge's text while it shows (tests).
-    var editionBadgeText: String? { editionBadge.isHidden ? nil : editionBadge.text }
+    var editionBadgeText: String? { trailingBadges.editionText }
 
     /// Music tiles are 1:1 square; everything else keeps the 2:3 poster ratio.
     private func setSquare(_ square: Bool) {
@@ -376,16 +340,16 @@ final class PosterCell: UICollectionViewCell {
         clearArtwork()
         progressInfoBar.isHidden = true; bottomInfoBlur?.isHidden = true
         progressInfoBar.reset()
-        unwatchedBadge.text = nil
+        trailingBadges.setUnwatchedCount(nil)
         sourceBadge.text = nil
-        editionBadge.text = nil
+        trailingBadges.setEdition(nil)
         watchedGlyph.isHidden = true
         failureIcon.isHidden = true
         failureIcon.image = nil
         failureTitle.isHidden = true
         failureTitle.text = nil
         caption.set(nil)
-        revealTrailingBadges(false)
+        trailingBadges.setFocused(false)
         // A recycled cell must not inherit a prior occupant's stranded focus
         // (enlarged) appearance — clear any leftover scale transform.
         resetStaleFocusAppearance()
@@ -690,41 +654,22 @@ final class PosterCell: UICollectionViewCell {
     /// own soft shadow.
     private func showWatchedGlyph() {
         watchedGlyph.isHidden = false
-        unwatchedBadge.text = nil
+        trailingBadges.setUnwatchedCount(nil)
     }
 
     /// Unwatched TV show → count badge, top-right.
     private func showUnwatchedCount(_ count: Int) {
-        unwatchedBadge.text = count.formatted()
+        trailingBadges.setUnwatchedCount(count)
         watchedGlyph.isHidden = true
     }
 
     private func hideWatchedIndicators() {
-        unwatchedBadge.text = nil
+        trailingBadges.setUnwatchedCount(nil)
         watchedGlyph.isHidden = true
     }
 
-    /// The trailing badges show on focus; at rest a dot says the tile has something there.
-    private func revealTrailingBadges(_ focused: Bool) {
-        let hasBadge = trailingBadges.arrangedSubviews.contains { !$0.isHidden }
-        trailingBadges.alpha = focused ? 1 : 0
-        trailingBadges.transform = focused ? .identity : Self.shrunk(trailingBadges.bounds.size)
-        // The dot swells as it fades, so it reads as growing into the badges.
-        trailingDot.alpha = hasBadge && !focused ? 1 : 0
-        trailingDot.transform = focused ? CGAffineTransform(scaleX: 1.8, y: 1.8) : .identity
-    }
-
-    /// Half size, pinned at the top-trailing corner.
-    private static func shrunk(_ size: CGSize) -> CGAffineTransform {
-        let scale: CGFloat = 0.5
-        return CGAffineTransform(translationX: size.width * (1 - scale) / 2, y: -size.height * (1 - scale) / 2)
-            .scaledBy(x: scale, y: scale)
-    }
-
-    /// The unwatched count while it shows (tests).
-    var unwatchedBadgeText: String? { unwatchedBadge.isHidden ? nil : unwatchedBadge.text }
-    /// Whether the resting dot shows (tests).
-    var showsTrailingDot: Bool { trailingDot.alpha > 0 }
+    var unwatchedBadgeText: String? { trailingBadges.unwatchedText }
+    var showsTrailingDot: Bool { trailingBadges.showsDot }
 }
 
 extension PosterCell: PreviewSourceTile {

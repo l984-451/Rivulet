@@ -282,7 +282,7 @@ struct IOSPlexLibraryView: View {
     @AppStorage private var pageRaw: String
     /// Same key as the tvOS library hero setting.
     @AppStorage("showLibraryHero") private var showHero = true
-    @State private var rows: [MediaHub] = []
+    @State private var rowLoader = LibraryRowLoader()
 
     enum Page: String, CaseIterable {
         case recommended, browse, folders
@@ -307,13 +307,13 @@ struct IOSPlexLibraryView: View {
         library.offersFolders(on: browse.provider(for: library.providerID)) ? Page.allCases : [.recommended, .browse]
     }
     private var page: Page { Page(rawValue: pageRaw).flatMap { pages.contains($0) ? $0 : nil } ?? .recommended }
-    private var heroItems: [MediaItem] { page == .recommended && showHero ? HomeHero.libraryItems(rows) : [] }
+    private var heroItems: [MediaItem] { page == .recommended && showHero ? HomeHero.libraryItems(rowLoader.rows) : [] }
 
     var body: some View {
         let heroItems = heroItems
         Group {
             switch page {
-            case .recommended: IOSPlexLibraryRecommendedView(library: library, rows: $rows, heroItems: heroItems)
+            case .recommended: IOSPlexLibraryRecommendedView(library: library, rowLoader: rowLoader, heroItems: heroItems)
             case .browse: IOSPlexLibraryBrowseView(library: library)
             case .folders: IOSFolderListView(library: library)
             }
@@ -344,7 +344,7 @@ struct IOSPlexLibraryView: View {
 /// so switching pages and back keeps them.
 private struct IOSPlexLibraryRecommendedView: View {
     let library: MediaLibrary
-    @Binding var rows: [MediaHub]
+    let rowLoader: LibraryRowLoader
     let heroItems: [MediaItem]
     @EnvironmentObject private var browse: BrowseStore
     @State private var isLoading = false
@@ -353,8 +353,8 @@ private struct IOSPlexLibraryRecommendedView: View {
 
     var body: some View {
         Group {
-            if !rows.isEmpty {
-                IOSPlexHeroFeed(rows: rows, heroItems: heroItems) { await reload() }
+            if !rowLoader.rows.isEmpty {
+                IOSPlexHeroFeed(rows: rowLoader.rows, heroItems: heroItems) { await reload() }
             } else {
                 ScrollView {
                     placeholder.containerRelativeFrame([.horizontal, .vertical])
@@ -385,7 +385,7 @@ private struct IOSPlexLibraryRecommendedView: View {
         defer { isLoading = false }
         do {
             guard let provider = browse.provider(for: library.providerID) else { throw MediaProviderError.unreachable }
-            rows = try await HomeFeed.libraryRows(provider, library)
+            guard try await rowLoader.load(provider, library) else { return }
             error = nil
             loadedRevision = browse.watchStateRevision
         } catch let error where isCancellationError(error) && Task.isCancelled {

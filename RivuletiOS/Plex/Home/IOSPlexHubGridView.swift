@@ -78,11 +78,3 @@ struct IOSPlexHubGridView: View {
         }
     }
 }
-
-extension Array where Element == MediaItem {
-    /// Drops repeats by id, keeping the first; ForEach needs unique ids.
-    func uniqued() -> [MediaItem] {
-        var seen = Set<MediaItemRef>()
-        return filter { seen.insert($0.id).inserted }
-    }
-}

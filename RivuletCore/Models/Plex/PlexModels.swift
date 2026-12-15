@@ -319,6 +319,12 @@ nonisolated struct PlexHub: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension PlexHub {
+    nonisolated static func isFeaturedHub(_ identifier: String?, isContinueWatching: Bool,
+                                          provider: MediaProviderKind) -> Bool {
+        guard provider == .plex, !isContinueWatching, let identifier else { return false }
+        return identifier == "movie.curated" || identifier.hasPrefix("movie.curated.")
+    }
+
     /// Matched on identifier like tvOS `PlexDataStore.isContinueWatchingFamily`,
     /// never on the localized title. On Deck is in the family.
     nonisolated var isContinueWatching: Bool {

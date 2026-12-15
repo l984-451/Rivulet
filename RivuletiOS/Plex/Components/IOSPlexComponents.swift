@@ -46,6 +46,7 @@ struct IOSPlexImage: View {
 extension EnvironmentValues {
     /// Called when an `IOSPlexImage` below has its artwork on screen (the launch splash waits on the hero's).
     @Entry var onArtworkShown: (() -> Void)?
+    @Entry fileprivate var compactFeaturedCards = false
 }
 
 /// An item's artwork, transcoded to the pixel size the tile draws at. Widths
@@ -67,7 +68,7 @@ struct IOSPlexArtwork: View {
     /// The exact URL this view requests, so a prefetch warms the same cache entry.
     static func url(_ plex: PlexSession, item: PlexMetadata, kind: PlexSession.ArtworkKind,
                     width: CGFloat, aspectRatio: CGFloat, scale: CGFloat) -> URL? {
-        let pixels = max(1, Int((width * scale / 120).rounded(.up))) * 120
+        let pixels = ArtworkSizing.pixelLength(width, scale: scale)
         return plex.artworkURL(for: item, kind: kind, width: pixels, height: Int(CGFloat(pixels) / aspectRatio))
     }
 }
@@ -108,7 +109,7 @@ struct IOSItemArtwork: View {
     /// Widths round up to 120px steps so nearby tile sizes share one cache entry.
     static func url(_ browse: BrowseStore, item: MediaItem, kind: BrowseStore.ArtworkKind,
                     width: CGFloat, aspectRatio: CGFloat, scale: CGFloat) -> URL? {
-        let pixels = max(1, Int((width * scale / 120).rounded(.up))) * 120
+        let pixels = ArtworkSizing.pixelLength(width, scale: scale)
         return browse.artworkURL(for: item, kind: kind, width: pixels, height: Int(CGFloat(pixels) / aspectRatio))
     }
 }
@@ -186,44 +187,26 @@ struct IOSPlexResolvedLogo: View {
 extension View {
     /// Progress bar along the bottom, or the watched check when there is no bar. A show with
     /// episodes left wears their count instead (#658).
-    func plexWatchState(_ item: MediaItem) -> some View {
-        overlay(alignment: .bottom) {
+    func plexWatchState(_ item: MediaItem, style: MediaBadges.Style = .watchOnly) -> some View {
+        let featured = style == .featured
+        return overlay(alignment: .bottom) {
             if let fraction = item.progressBarFraction {
-                ProgressView(value: fraction)
-                    .tint(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.35), in: Capsule())
-                    .padding(6)
+                let bar = ProgressView(value: fraction).tint(.white)
+                if featured {
+                    bar.padding(.horizontal, 18)
+                        .padding(.bottom, 14)
+                } else {
+                    bar.padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .padding(6)
+                }
             }
         }
         .overlay(alignment: .topTrailing) {
-            if let count = item.unwatchedEpisodeCount {
-                UnwatchedCountPill(count: count)
-            } else if item.progressBarFraction == nil, item.isWatched {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.subheadline)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .black.opacity(0.55))
-                    .padding(6)
-            }
+            MediaBadges(item: item, style: style, checkmarkFont: featured ? .title3 : .subheadline)
+                .padding(featured ? 14 : 6)
         }
-    }
-}
-
-/// A show's unwatched episodes, in the edition badge's dark capsule.
-private struct UnwatchedCountPill: View {
-    let count: Int
-
-    var body: some View {
-        Text(count, format: .number)
-            .font(.caption2.weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(.black.opacity(0.55), in: Capsule())
-            .padding(6)
     }
 }
 
@@ -263,8 +246,7 @@ struct IOSPlexPosterCard: View {
                 aspectRatio: ratio
             )
             .modifier(TileSize(width: width, ratio: ratio))
-            .plexWatchState(item)
-            .overlay(alignment: .topTrailing) { editionBadge }
+            .plexWatchState(item, style: .poster)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .tileHover(cornerRadius: 10)
             .plexZoomSource(item)
@@ -291,22 +273,6 @@ struct IOSPlexPosterCard: View {
 
     /// Plex edition ("Director's Cut"), so two editions sharing a poster tell apart (#413).
     private var edition: String? { MediaItem.shortEdition(item.editionTitle) }
-
-    @ViewBuilder
-    private var editionBadge: some View {
-        if let edition {
-            Text(edition)
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(6)
-                // Below the watched check, which shares this corner.
-                .padding(.top, item.progressBarFraction == nil && item.isWatched ? 22 : 0)
-        }
-    }
 }
 
 /// Continue Watching, the tvOS card: art at the Apple TV app's ~1.29:1, the
@@ -496,7 +462,7 @@ struct IOSPlexShelfHeader: View {
 /// their width from the row's container.
 struct IOSShelfGeometry {
     enum Kind {
-        case poster, landscape, person
+        case poster, landscape, person, featured
 
         /// Smallest tile before the row drops to the next smaller odd count.
         func minimumTile(wide: Bool) -> CGFloat {
@@ -504,6 +470,7 @@ struct IOSShelfGeometry {
             case .poster: wide ? 140 : 105
             case .landscape: wide ? 210 : 280
             case .person: wide ? 96 : 84
+            case .featured: FeaturedShelfLayout.minimumWidth
             }
         }
 
@@ -519,13 +486,25 @@ struct IOSShelfGeometry {
     /// system large title and toolbar sit on it too.
     static let leading: CGFloat = 20
     let tileWidth: CGFloat
+    let spacing: CGFloat
+    let compactFeaturedCards: Bool
     /// True when `maximumShare` narrowed the tile below the row equation.
     let isCapped: Bool
 
     /// `textScale` grows the minimum with Dynamic Type, so larger text gets fewer, wider tiles.
-    init(width: CGFloat, kind: Kind, textScale: CGFloat = 1) {
+    init(width: CGFloat, kind: Kind, textScale: CGFloat = 1, compactHeight: Bool = false) {
         let content = width - 2 * Self.leading
         let minimum = kind.minimumTile(wide: width >= 600) * max(1, textScale)
+        if kind == .featured {
+            let layout = FeaturedShelfLayout(width: width, margin: Self.leading, minimum: minimum, compactHeight: compactHeight)
+            tileWidth = layout.tileWidth
+            spacing = layout.gap
+            compactFeaturedCards = layout.compact
+            isCapped = false
+            return
+        }
+        compactFeaturedCards = false
+        spacing = Self.gap
         func tile(_ count: Int) -> CGFloat { (content - CGFloat(count - 1) * Self.gap) / CGFloat(count) }
         // Three smaller tiles, down to 60% of the minimum, beat one oversized tile.
         var count = tile(3) >= minimum * 0.6 ? 3 : 1
@@ -571,6 +550,7 @@ struct IOSShelfRow<Items: RandomAccessCollection, Header: View, Tile: View>: Vie
     @State private var width: CGFloat = 0
     /// Bound so a width change re-anchors on the same tile, on the new pitch.
     @State private var anchor: Items.Element.ID?
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric private var textScale: CGFloat = 1
 
     init(kind: IOSShelfGeometry.Kind, items: Items, initialID: Items.Element.ID? = nil,
@@ -585,7 +565,8 @@ struct IOSShelfRow<Items: RandomAccessCollection, Header: View, Tile: View>: Vie
     }
 
     var body: some View {
-        let geometry = IOSShelfGeometry(width: width, kind: kind, textScale: textScale)
+        let geometry = IOSShelfGeometry(width: width, kind: kind, textScale: textScale,
+                                        compactHeight: verticalSizeClass == .compact)
         VStack(alignment: .leading, spacing: 10) {
             header().padding(.horizontal, IOSShelfGeometry.leading)
             if geometry.tileWidth > 0, geometry.isCapped {
@@ -603,12 +584,14 @@ struct IOSShelfRow<Items: RandomAccessCollection, Header: View, Tile: View>: Vie
                 .scrollIndicators(.hidden)
             } else if geometry.tileWidth > 0 {
                 ScrollView(.horizontal) {
-                    LazyHStack(alignment: .top, spacing: IOSShelfGeometry.gap) {
+                    LazyHStack(alignment: .top, spacing: geometry.spacing) {
                         ForEach(items) { tile($0, geometry.tileWidth) }
                     }
                     .scrollTargetLayout()
                 }
                 .contentMargins(.horizontal, IOSShelfGeometry.leading, for: .scrollContent)
+                .scrollClipDisabled(kind == .featured)
+                .environment(\.compactFeaturedCards, geometry.compactFeaturedCards)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollPosition(id: $anchor, anchor: .leading)
                 .scrollIndicators(.hidden)
@@ -637,6 +620,15 @@ struct IOSPlexShelfView: View {
                 IOSPlexContinueCard(item: item, width: width)
                     .task(id: width) { await prefetchAhead(of: item, width: width) }
             }
+        } else if hub.style == .featured {
+            FeaturedShelf(hub: hub) { items, logos, retry, visibilityChanged in
+                IOSPlexRail(title: hub.title, route: route, kind: .featured, items: items,
+                            badge: browse.labels.badge(providerID: hub.providerID), retry: retry) { item, width in
+                    IOSFeaturedCard(item: item, items: items, logos: logos, width: width)
+                        .onAppear { visibilityChanged(item, true) }
+                        .onDisappear { visibilityChanged(item, false) }
+                }
+            }
         } else {
             IOSPlexRail(title: hub.title, route: route, kind: .poster, items: items,
                         badge: browse.labels.badge(providerID: hub.providerID)) {
@@ -657,6 +649,28 @@ struct IOSPlexShelfView: View {
     }
 }
 
+private struct IOSFeaturedCard: View {
+    let item: MediaItem
+    let items: [MediaItem]
+    let logos: FeaturedLogos
+    let width: CGFloat
+    @Environment(\.compactFeaturedCards) private var compact
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        let bounds = compact ? CGSize(width: width * 0.56, height: width * 0.26) : CGSize(width: 224, height: 96)
+        FeaturedMediaCard(item: item, items: items, logos: logos, logoBounds: bounds,
+                          fallbackFont: .title2.bold(), width: width,
+                          compact: compact && sizeClass == .compact,
+                          footerInset: compact ? nil : 18,
+                          cached: { IOSArtworkCache.shared.cachedImage(for: $0)?.cgImage },
+                          load: { await IOSArtworkCache.shared.image(for: $0)?.cgImage })
+            .plexWatchState(item, style: .featured)
+            .tileHover(cornerRadius: 20)
+            .plexZoomSource(item)
+    }
+}
+
 /// Titled row of items; each tile pushes its detail and has the item menu.
 struct IOSPlexRail<Tile: View>: View {
     let title: String
@@ -664,6 +678,7 @@ struct IOSPlexRail<Tile: View>: View {
     let kind: IOSShelfGeometry.Kind
     let items: [MediaItem]
     var badge: String? = nil
+    var retry: (() -> Void)?
     /// The item a tile opens; Discover opens your own copy of a TMDB title.
     var destination: (MediaItem) -> MediaItem = { $0 }
     @ViewBuilder let tile: (MediaItem, CGFloat) -> Tile
@@ -672,13 +687,21 @@ struct IOSPlexRail<Tile: View>: View {
     private var zoomScope: String { route?.hub.id ?? title }
 
     var body: some View {
+        let isPadFeatured = kind == .featured && UIDevice.current.userInterfaceIdiom == .pad
         IOSShelfRow(kind: kind, items: items) {
-            IOSPlexShelfHeader(title: title, route: route, badge: badge)
+            HStack {
+                IOSPlexShelfHeader(title: title, route: isPadFeatured ? nil : route, badge: badge)
+                if let retry {
+                    Spacer()
+                    Button("Retry", action: retry).fixedSize()
+                }
+            }
         } tile: { item, width in
             NavigationLink(value: IOSPlexDetailRoute(item: destination(item), scope: zoomScope, source: item)) { tile(item, width) }
                 .buttonStyle(.plain)
                 .plexContextMenu(item)
         }
+        .hoverEffectDisabled(isPadFeatured)
         .environment(\.plexZoomScope, zoomScope)
     }
 }

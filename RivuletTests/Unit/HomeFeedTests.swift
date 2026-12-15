@@ -225,6 +225,47 @@ final class HomeFeedTests: XCTestCase {
     }
 
     @MainActor
+    func test_loader_refreshesOnlySuccessfullyReplacedFeaturedRows() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        func featured(_ id: String, _ range: ClosedRange<Int>) -> MediaHub {
+            MediaHub(id: id, providerID: plex.id, title: id, style: .featured,
+                     items: range.map { item(String($0)) }, pagingKey: "/hubs/\(id)", isPromoted: true)
+        }
+        plex.libraryList = [library("1"), library("2")]
+        plex.hubsByLibrary = ["1": [featured("one", 1...24)], "2": [featured("two", 31...54)]]
+        let loader = HomeFeedLoader()
+        var shelves: [MediaHub] = []
+        loader.onChange = { shelves = $0.shelves }
+
+        try await loader.load(selected: plex, secondary: [])
+        let first = try XCTUnwrap(shelves.first)
+        let original = FeaturedShelfPages.Feed(first)
+        let second = FeaturedShelfPages.Feed(try XCTUnwrap(shelves.last))
+        var pages = FeaturedShelfPages()
+        pages.apply(PagedResult(items: [item("25"), item("26")], total: 26, nextPage: nil),
+                    request: Page(offset: 24, limit: 24), hub: first)
+
+        plex.hubsByLibrary["1"] = [featured("one", 2...25)]
+        plex.failingHubLibraries = ["1"]
+        try await loader.load(selected: plex, secondary: [])
+        XCTAssertEqual(FeaturedShelfPages.Feed(try XCTUnwrap(shelves.first)), original)
+        XCTAssertNotEqual(FeaturedShelfPages.Feed(try XCTUnwrap(shelves.last)), second)
+        let retained = shelves
+        loader.publish()
+        XCTAssertEqual(shelves, retained)
+
+        plex.failingHubLibraries = []
+        try await loader.load(selected: plex, secondary: [])
+        let recovered = try XCTUnwrap(shelves.first)
+        let updated = FeaturedShelfPages.Feed(recovered)
+        XCTAssertNotEqual(updated, original)
+        let request = try XCTUnwrap(pages.reload(from: original, to: updated, pending: nil))
+        XCTAssertEqual(request.offset, 24)
+        pages.apply(PagedResult(items: [item("26")], total: 25, nextPage: nil), request: request, hub: recovered)
+        XCTAssertEqual((recovered.items + pages.extra).map(\.ref.itemID), (2...26).map { String($0) })
+    }
+
+    @MainActor
     func test_loader_throwsTheSelectedServersFailure() async {
         let plex = StubMediaProvider(id: "plex:a", kind: .plex)
         plex.librariesError = MediaProviderError.unreachable

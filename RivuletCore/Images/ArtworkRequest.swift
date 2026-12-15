@@ -5,6 +5,20 @@ import Foundation
 
 /// How the iOS and Mac artwork loaders ask for an image.
 nonisolated enum ArtworkRequest {
+    static let urlCache = makeCache()
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = urlCache
+        return URLSession(configuration: config, delegate: PlexCertificateDelegate(), delegateQueue: nil)
+    }()
+
+    @concurrent static func data(for url: URL) async -> Data? {
+        if url.isFileURL { return try? Data(contentsOf: url) }
+        guard let (data, response) = try? await session.data(for: request(for: url)),
+              ((response as? HTTPURLResponse)?.statusCode ?? 200) < 400 else { return nil }
+        return data
+    }
+
     /// The Plex token rides a header, so the URL URLCache writes to disk never holds it.
     static func request(for url: URL) -> URLRequest {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),

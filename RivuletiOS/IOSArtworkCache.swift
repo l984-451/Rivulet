@@ -19,12 +19,6 @@ actor IOSArtworkCache {
         var waiters: Int
     }
     private var downloads: [URL: Download] = [:]
-    /// Trusts the self-signed certificates a raw-IP or plex.direct server presents, as the API client does.
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.urlCache = ArtworkRequest.makeCache()
-        return URLSession(configuration: config, delegate: PlexCertificateDelegate(), delegateQueue: nil)
-    }()
 
     private init() {
         images.countLimit = 400
@@ -44,14 +38,7 @@ actor IOSArtworkCache {
         }
 
         let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
-            // A downloaded poster reads straight from disk.
-            let fetched = url.isFileURL
-                ? (try? Data(contentsOf: url)).map { ($0, URLResponse()) }
-                : try? await Self.session.data(for: ArtworkRequest.request(for: url))
-            guard let (data, response) = fetched,
-                  ((response as? HTTPURLResponse)?.statusCode ?? 200) < 400 else {
-                return nil
-            }
+            guard let data = await ArtworkRequest.data(for: url) else { return nil }
             // Decode here, off the main thread, instead of at first draw.
             var image = UIImage(data: data)
             if image == nil {

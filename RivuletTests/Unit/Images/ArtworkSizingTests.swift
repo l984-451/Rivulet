@@ -2,6 +2,13 @@ import XCTest
 @testable import Rivulet
 
 final class ArtworkSizingTests: XCTestCase {
+    func test_tileSizesShareCacheBucketsUntilTheyNeedMorePixels() {
+        XCTAssertEqual(ArtworkSizing.pixelLength(0, scale: 2), 120)
+        XCTAssertEqual(ArtworkSizing.pixelLength(159, scale: 3), 480)
+        XCTAssertEqual(ArtworkSizing.pixelLength(240, scale: 2), 480)
+        XCTAssertEqual(ArtworkSizing.pixelLength(240.5, scale: 2), 600)
+    }
+
     private func fitted(_ string: String) -> String {
         ArtworkSizing.fitted(URL(string: string)!, maxPixel: 900).absoluteString
     }

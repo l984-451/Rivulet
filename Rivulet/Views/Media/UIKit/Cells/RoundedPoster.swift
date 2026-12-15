@@ -96,11 +96,11 @@ nonisolated enum RoundedPoster {
         }
     }
 
-    static func render(_ source: CGImage, shape: Shape) -> UIImage {
+    static func render(_ source: CGImage, shape: Shape, fade: CGGradient? = nil) -> UIImage {
         let size = shape.size, radius = shape.radius
         let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: shape.scale)
         format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: radius).addClip()
             let srcW = CGFloat(source.width), srcH = CGFloat(source.height)
             let fill = max(size.width / srcW, size.height / srcH)
@@ -108,6 +108,9 @@ nonisolated enum RoundedPoster {
             UIImage(cgImage: source).draw(in: CGRect(x: (size.width - drawSize.width) / 2,
                                                      y: (size.height - drawSize.height) / 2,
                                                      width: drawSize.width, height: drawSize.height))
+            if let fade {
+                context.cgContext.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            }
         }
     }
 

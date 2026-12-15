@@ -299,28 +299,28 @@ final class HeroBackdropView: UIView {
     /// the backdrop rises faster than the content until its bottom edge meets
     /// the first shelf, then moves with it. `shelfTop` is where the first shelf
     /// rests at offset 0.
-    func applyScrollOffset(_ offset: CGFloat, shelfTop: CGFloat) {
-        transform = CGAffineTransform(translationX: 0, y: -Self.scrollLift(offset, shelfTop: shelfTop, height: bounds.height))
-        isShowcased = Self.showcasePercentage(offset, shelfTop: shelfTop) > 0
+    @discardableResult
+    func applyScrollOffset(_ offset: CGFloat, shelfTop: CGFloat, showcaseTravel: CGFloat? = nil) -> CGFloat {
+        let (lift, showcase) = Self.scrollAppearance(offset, shelfTop: shelfTop, height: bounds.height,
+                                                     showcaseTravel: showcaseTravel)
+        transform = CGAffineTransform(translationX: 0, y: -lift)
+        isShowcased = showcase > 0
         updateThemeVideoSuspension()
+        return showcase
     }
 
     /// Where the backdrop's bottom meets the floor line. Apple ends the catch-up
     /// at the offset that centres the first row (`d1`, 0x726a8c); y 325 is that
     /// point on Home, measured from the TV app.
-    static let meetY: CGFloat = 325
+    nonisolated static let meetY: CGFloat = 325
 
-    nonisolated static func scrollLift(_ offset: CGFloat, shelfTop: CGFloat, height: CGFloat) -> CGFloat {
-        let s = max(0, offset)
-        let travel = max(1, shelfTop - meetY)      // Apple's T
-        let catchUp = max(0, height - shelfTop)     // Apple's A
-        return s + catchUp * min(1, s / travel)
-    }
-
-    /// Apple's showcase percentage: 1 at rest, 0 once the shelf has caught up.
-    nonisolated static func showcasePercentage(_ offset: CGFloat, shelfTop: CGFloat) -> CGFloat {
-        let travel = max(1, shelfTop - meetY)
-        return min(1, max(0, (1 - max(0, offset) / travel)))
+    nonisolated static func scrollAppearance(_ offset: CGFloat, shelfTop: CGFloat, height: CGFloat,
+                                             showcaseTravel: CGFloat? = nil) -> (lift: CGFloat, showcase: CGFloat) {
+        let scroll = max(0, offset)
+        let travel = max(1, showcaseTravel ?? (shelfTop - meetY))
+        let showcase = min(1, max(0, 1 - scroll / travel))
+        let catchUp = max(0, height - shelfTop)
+        return (scroll + catchUp * (1 - showcase), showcase)
     }
 }
 

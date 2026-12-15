@@ -21,10 +21,20 @@ nonisolated struct MediaHub: Identifiable, Hashable, Sendable {
     var pagingKey: String? = nil
     /// The user put this row on the server's own home screen (Plex "promoted"). Other servers have no such setting.
     var isPromoted = false
+    /// Travels with the promoted items when Home keeps a library's last successful answer.
+    var featuredRefresh = 0
 
     enum HubStyle: Sendable, Hashable, Codable {
         case shelf
+        case featured
         case hero
         case clip
+    }
+}
+
+extension Array where Element == MediaItem {
+    func uniqued(excluding existing: Set<MediaItemRef> = []) -> [MediaItem] {
+        var seen = existing
+        return filter { seen.insert($0.id).inserted }
     }
 }

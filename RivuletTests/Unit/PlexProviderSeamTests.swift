@@ -138,6 +138,40 @@ final class PlexProviderSeamTests: XCTestCase {
         XCTAssertEqual(page.nextPage, Page(offset: 4, limit: 2))
     }
 
+    func test_featuredShelfContinuesAfterActualHubItemsIncludingDuplicates() async throws {
+        let network = StubNetwork()
+        let plex = provider(network)
+        let hub = MediaHub(id: "curated", providerID: plex.id, title: "Picks", style: .featured,
+                           items: [mapped(meta("1"))], pagingKey: "/hubs/items?identifier=movie.curated")
+        var pages = FeaturedShelfPages()
+        let first = try XCTUnwrap(pages.page(for: hub, approaching: hub.items[0]))
+        network.hubReply = ([meta("1"), meta("2")], 26)
+        let partial = try await plex.hubPage(hub, page: first)
+        let continuation = pages.apply(partial, request: first, hub: hub, visible: [mapped(meta("2")).id])
+        let second = try XCTUnwrap(continuation)
+        XCTAssertEqual(second.offset, 3)
+
+        network.hubReply = ((3...24).map { meta(String($0)) }, 26)
+        let shortened = try await plex.hubPage(hub, page: second)
+        pages.apply(shortened, request: second, hub: hub)
+        let last = try XCTUnwrap(pages.page(for: hub, approaching: mapped(meta("24"))))
+        XCTAssertEqual(last.offset, 25)
+        network.hubReply = ([meta("25")], 26)
+        let final = try await plex.hubPage(hub, page: last)
+        pages.apply(final, request: last, hub: hub)
+        XCTAssertEqual(network.hubCalls.map(\.start), [1, 3, 25])
+        XCTAssertEqual(pages.extra.map(\.ref.itemID), (2...25).map { String($0) })
+        XCTAssertNil(pages.page(for: hub, approaching: mapped(meta("25"))))
+    }
+
+    func test_hubPage_emptyResponseStopsEvenWithMoreReported() async throws {
+        let network = StubNetwork()
+        network.hubReply = ([], 100)
+        let hub = MediaHub(id: "h", providerID: "plex:test", title: "H", style: .featured, items: [], pagingKey: "/k")
+        let page = try await provider(network).hubPage(hub, page: Page(offset: 2, limit: 24))
+        XCTAssertNil(page.nextPage)
+    }
+
     func test_hubPage_lastPageHasNoNext() async throws {
         let network = StubNetwork()
         network.hubReply = ([meta("5")], 5)

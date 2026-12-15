@@ -192,7 +192,7 @@ struct GuideLayoutView: View {
             seedFocus()
             await dataStore.refreshScheduledRecordings()
         }
-        .onChange(of: visibleChannels.count) { _, _ in seedFocus() }
+        .onChange(of: visibleChannels.count) { _, _ in seedFocus(channels: visibleChannels) }
         .onChange(of: categories) { _, titles in
             // The tab went away (its last favorite removed): All Channels,
             // focus kept on the channel that was focused.
@@ -523,7 +523,13 @@ struct GuideLayoutView: View {
     }
 
     private func seedFocus() {
-        guard let first = channels.first else {
+        seedFocus(channels: channels)
+    }
+
+    /// Seeding from a list the caller already computed: the count-change site
+    /// passes the body's, so it never recomputes the tabs and lineup (RIVULET-AE).
+    private func seedFocus(channels visible: [UnifiedChannel]) {
+        guard let first = visible.first else {
             focusedChannel = nil
             focusedProgram = nil
             return

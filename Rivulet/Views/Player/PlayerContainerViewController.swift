@@ -54,8 +54,8 @@ class PlayerContainerViewController: UIViewController {
     private var upNextEpisodesCache: [PlexMetadata] = []
 
     /// The end-of-episode Up Next page. Built on first use and added above
-    /// every other chrome layer while `postVideoState != .hidden`; removed
-    /// (not just hidden) when it goes away so its buttons cannot hold focus.
+    /// every other chrome layer while `postVideoState == .showingEpisodeSummary`;
+    /// removed (not just hidden) when it goes away so its buttons cannot hold focus.
     private var postVideoOverlay: PostVideoOverlayView?
     /// Darkens the video behind the Up Next card, as `chromeScrim` does behind the rail.
     private var postVideoScrim: SideScrimView?
@@ -1576,7 +1576,9 @@ class PlayerContainerViewController: UIViewController {
     /// Mount or unmount the Up Next page and hand it focus. The focus update is
     /// required: `preferredFocusEnvironments` alone changes nothing.
     private func applyPostVideoState(_ state: PostVideoState) {
-        if state != .hidden {
+        // `.loading` hides chrome alone: the card and scrim mount together with a
+        // real card, so the last episode never raises a scrim for a fetch that finds nothing (#497).
+        if state == .showingEpisodeSummary {
             let overlay = postVideoOverlay ?? makePostVideoOverlay()
             if overlay.superview == nil {
                 let scrim = SideScrimView()

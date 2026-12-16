@@ -65,11 +65,12 @@ enum LibraryViewMode: String {
 // MARK: - LibraryFilterMenu
 
 /// The View menu's filter group: Genre and Decade submenus (All first), an Unwatched Only toggle and,
-/// where the page offers it (Favorites), a Watched Only one.
+/// where the page offers them (Favorites), a Type submenu and a Watched Only toggle.
 enum LibraryFilterMenu {
     /// The View button's label while a filter is on, e.g. "Action · 1990s · Unwatched"; nil when none is.
     static func summary(_ filter: LibraryFilter) -> String? {
         var parts: [String] = []
+        if let kind = filter.kind { parts.append(LibraryFilter.kindTitle(kind)) }
         if let genre = filter.genre { parts.append(genre.name) }
         if let decade = filter.decade { parts.append(LibraryFilter.decadeTitle(decade)) }
         if filter.unwatchedOnly { parts.append(String(localized: "Unwatched")) }
@@ -80,6 +81,17 @@ enum LibraryFilterMenu {
     static func menu(_ filter: LibraryFilter, options: LibraryFilterOptions,
                      change: @escaping (LibraryFilter) -> Void) -> UIMenu {
         var children: [UIMenuElement] = []
+        if options.offersKind {
+            let all = UIAction(title: String(localized: "All"), state: filter.kind == nil ? .on : .off) { _ in
+                var next = filter; next.kind = nil; change(next)
+            }
+            let kinds = LibraryFilter.kinds.map { kind in
+                UIAction(title: LibraryFilter.kindTitle(kind), state: filter.kind == kind ? .on : .off) { _ in
+                    var next = filter; next.kind = kind; change(next)
+                }
+            }
+            children.append(UIMenu(title: String(localized: "Type"), children: [all] + kinds))
+        }
         if !options.genres.isEmpty {
             let all = UIAction(title: String(localized: "All"), state: filter.genre == nil ? .on : .off) { _ in
                 var next = filter; next.genre = nil; change(next)

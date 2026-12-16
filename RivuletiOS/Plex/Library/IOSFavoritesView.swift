@@ -69,6 +69,10 @@ struct IOSFavoritesView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Picker("Type", selection: $filter.kind) {
+                            Text("All").tag(MediaKind?.none)
+                            ForEach(LibraryFilter.kinds, id: \.self) { Text(LibraryFilter.kindTitle($0)).tag(MediaKind?.some($0)) }
+                        }
                         Picker("Show", selection: show) {
                             Text("All").tag("all")
                             Text("Unwatched").tag("unwatched")

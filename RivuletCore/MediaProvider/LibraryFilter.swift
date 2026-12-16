@@ -25,6 +25,8 @@ struct LibraryFilter: Equatable, Sendable {
     var unwatchedOnly = false
     /// Favorites only: no server is asked for it (`FavoritesPage.filtered` applies it).
     var watchedOnly = false
+    /// Favorites only: movies or shows alone (`FavoritesPage.filtered`); nil is both.
+    var kind: MediaKind?
 
     static let none = LibraryFilter()
 
@@ -33,18 +35,31 @@ struct LibraryFilter: Equatable, Sendable {
 
     static func watchedOnlyKey(_ libraryKey: String) -> String { "libraryWatchedOnly.\(libraryKey)" }
 
-    /// A library's starting filter: its remembered Unwatched (and, on Favorites, Watched) choice, nothing else.
+    static func kindKey(_ libraryKey: String) -> String { "libraryKind.\(libraryKey)" }
+
+    /// A library's starting filter: its remembered Unwatched (and, on Favorites, Watched and Type) choice,
+    /// nothing else.
     static func remembered(_ libraryKey: String, defaults: UserDefaults = .standard) -> LibraryFilter {
         LibraryFilter(unwatchedOnly: defaults.bool(forKey: unwatchedOnlyKey(libraryKey)),
-                      watchedOnly: defaults.bool(forKey: watchedOnlyKey(libraryKey)))
+                      watchedOnly: defaults.bool(forKey: watchedOnlyKey(libraryKey)),
+                      kind: defaults.string(forKey: kindKey(libraryKey)).flatMap(MediaKind.init(rawValue:)))
     }
 
     static func remember(_ filter: LibraryFilter, for libraryKey: String, defaults: UserDefaults = .standard) {
         defaults.set(filter.unwatchedOnly, forKey: unwatchedOnlyKey(libraryKey))
         defaults.set(filter.watchedOnly, forKey: watchedOnlyKey(libraryKey))
+        defaults.set(filter.kind?.rawValue, forKey: kindKey(libraryKey))
     }
 
-    var isActive: Bool { genre != nil || decade != nil || unwatchedOnly || watchedOnly }
+    var isActive: Bool { genre != nil || decade != nil || unwatchedOnly || watchedOnly || kind != nil }
+
+    /// What the Type filter offers (Favorites): movies and shows.
+    static let kinds: [MediaKind] = [.movie, .show]
+
+    /// "Movies" or "TV Shows", for the Type filter.
+    static func kindTitle(_ kind: MediaKind) -> String {
+        kind == .movie ? String(localized: "Movies") : String(localized: "TV Shows")
+    }
 
     /// Every year of the decade, for servers that filter by a year list.
     var decadeYears: [Int] { decade.map { Array($0..<($0 + 10)) } ?? [] }
@@ -59,6 +74,8 @@ struct LibraryFilterOptions: Equatable, Sendable {
     var decades: [Int] = []
     /// The page can narrow to what is watched too (Favorites); a library's server has no such filter.
     var offersWatched = false
+    /// The page can narrow to movies or shows (Favorites, which holds both).
+    var offersKind = false
 
     static func decades(fromYears years: [Int]) -> [Int] {
         Array(Set(years.filter { $0 > 0 }.map { $0 / 10 * 10 })).sorted(by: >)

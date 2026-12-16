@@ -25,8 +25,8 @@ struct IOSHomeSettingsView: View {
         Form {
             Section {
                 ForEach(HeroSources.Source.allCases.filter { !$0.isFavorites || browse.offersFavorites }, id: \.self) { source in
-                    Toggle(title(source), isOn: Binding(get: { HeroSources.isOn(source) },
-                                                        set: { HeroSources.set(source, on: $0) }))
+                    let on = HeroSources.isOn(source)
+                    IOSEditableRow(isOn: on, toggle: { HeroSources.set(source, on: !on) }) { Text(title(source)) }
                 }
             } header: {
                 Text("Hero")
@@ -39,10 +39,10 @@ struct IOSHomeSettingsView: View {
                 Section("Hero Playlists") {
                     ForEach(playlists, id: \.id) { pin in
                         let ref = MediaItemRef(providerID: pin.providerID, itemID: pin.playlistID)
-                        Toggle(isOn: Binding(
-                            get: { HomePlaylistPins.isPinned(ref, in: .hero) },
-                            set: { if $0 { HomePlaylistPins.pin(pin, in: .hero) } else { HomePlaylistPins.unpin(ref, in: .hero) } }
-                        )) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
+                        let on = HomePlaylistPins.isPinned(ref, in: .hero)
+                        IOSEditableRow(isOn: on, toggle: {
+                            if on { HomePlaylistPins.unpin(ref, in: .hero) } else { HomePlaylistPins.pin(pin, in: .hero) }
+                        }) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
                     }
                 }
             }

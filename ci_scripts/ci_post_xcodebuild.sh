@@ -10,8 +10,13 @@ upload_dsyms() {
         echo "No SENTRY_AUTH_TOKEN set, skipping dSYM upload."
         return 0
     fi
-    command -v sentry-cli >/dev/null 2>&1 || brew install getsentry/tools/sentry-cli || return 1
-    sentry-cli --url "${SENTRY_URL:-https://errors.gurleystudios.com}" debug-files upload \
+    # Sentry's release binary: Homebrew on Xcode Cloud refuses the tap's renamed formula.
+    CLI=$(command -v sentry-cli) || {
+        CLI="$(mktemp -d)/sentry-cli"
+        curl -sSfL -o "$CLI" https://github.com/getsentry/sentry-cli/releases/latest/download/sentry-cli-Darwin-universal \
+            && chmod +x "$CLI" || return 1
+    }
+    "$CLI" --url "${SENTRY_URL:-https://errors.gurleystudios.com}" debug-files upload \
         --auth-token "$SENTRY_AUTH_TOKEN" \
         --org "${SENTRY_ORG:-}" \
         --project "${SENTRY_PROJECT:-}" \

@@ -155,6 +155,12 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.1 (143)", [
+            "## Fixes",
+            "Plex playback no longer stops when the server rechecks its bandwidth",
+            "With Up Next turned off, an episode's end no longer flashes the Up Next panel",
+            "Fixed brief freezes on Home and in the Live TV guide",
+        ]),
         ("1.4.1 (142)", [
             "Each Apple TV user opens Rivulet in the Plex profile they used last",
             "Hide the controls at start, or turn off the Pause Screen. @askthedads @baumerdev",

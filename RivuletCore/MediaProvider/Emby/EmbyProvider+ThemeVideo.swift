@@ -22,3 +22,18 @@ extension EmbyProvider {
         )?.streamURL
     }
 }
+
+extension EmbyProvider {
+    /// One of the title's theme songs (episodes and seasons inherit the series'), as the file.
+    func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong? {
+        guard itemRef.providerID == id else { return nil }
+        let result: EmbyQueryResult = try await client.get("Items/\(itemRef.itemID)/ThemeSongs", [
+            URLQueryItem(name: "UserId", value: userID),
+            URLQueryItem(name: "InheritFromParent", value: "true")
+        ])
+        guard let songID = ThemeBackdrop.pickClip(from: (result.items ?? []).map(\.id.value)) else { return nil }
+        try Task.checkCancellation()
+        guard let data = await client.bytes("Audio/\(songID)/stream", [URLQueryItem(name: "static", value: "true")]) else { return nil }
+        return ThemeSong(id: "\(id)|\(songID)", data: data)
+    }
+}

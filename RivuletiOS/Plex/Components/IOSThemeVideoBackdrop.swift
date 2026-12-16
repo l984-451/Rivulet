@@ -9,10 +9,13 @@ import SwiftUI
 struct IOSThemeVideoBackdrop: UIViewRepresentable {
     let item: MediaItemRef?
     let isActive: Bool
+    /// A detail page also plays the title's theme song; the hero does not.
+    var playsThemeMusic = false
 
     func makeUIView(context: Context) -> HostView { HostView() }
 
     func updateUIView(_ view: HostView, context: Context) {
+        view.backdrop.playsThemeMusic = playsThemeMusic
         view.backdrop.item = item
         view.backdrop.isActive = isActive
     }

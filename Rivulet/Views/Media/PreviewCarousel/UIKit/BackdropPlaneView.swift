@@ -52,6 +52,7 @@ final class BackdropPlaneView: UIView {
 
     init(frame: CGRect = .zero, themeBackdrop: ThemeBackdrop? = nil) {
         themeVideo = ThemeVideoBackdropView(backdrop: themeBackdrop)
+        themeVideo.backdrop.playsThemeMusic = true
         super.init(frame: frame)
         // Apple's surround grey; shows in the top strip and the gaps between cards.
         backgroundColor = UIColor(white: 0.16, alpha: 1)

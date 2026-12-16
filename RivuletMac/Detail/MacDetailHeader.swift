@@ -34,7 +34,8 @@ struct MacDetailHeader: View {
         ZStack(alignment: .bottomLeading) {
             MacItemArtwork(item: item, kind: .backdrop, width: width, aspectRatio: 16 / 9)
                 .overlay {
-                    MacThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, isCovered: playback.isPresented)
+                    MacThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, isCovered: playback.isPresented,
+                                          playsThemeMusic: true)
                         .allowsHitTesting(false)
                 }
                 .overlay {

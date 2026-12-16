@@ -106,6 +106,7 @@ final class MediaItemDetailPageViewController: UIViewController {
         themeVideo.frame = backdrop.bounds
         themeVideo.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.addSubview(themeVideo)
+        themeVideo.backdrop.playsThemeMusic = true
         themeVideo.configure(item: item.ref, host: self)
 
         // Transparent scroll view (driven by Down/Up, not the focus engine).

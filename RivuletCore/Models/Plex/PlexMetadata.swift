@@ -373,6 +373,9 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
     var grandparentThumb: String?
     var grandparentArt: String?
     var grandparentTheme: String?
+    /// A show's theme song; a season carries it as `parentTheme` (measured on PMS 1.43.6).
+    var theme: String?
+    var parentTheme: String?
 
     // MARK: - Episode/Season Specific
     var index: Int?               // Episode number in season

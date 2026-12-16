@@ -309,7 +309,7 @@ private struct IOSPlexDetailHeader: View {
             // The fade is extended with the art, so the strip under a side bar darkens with it.
             IOSItemArtwork(item: item, kind: .backdrop, width: size.width, aspectRatio: 16 / 9)
                 .overlay {
-                    IOSThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView)
+                    IOSThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, playsThemeMusic: true)
                         .allowsHitTesting(false)
                 }
                 .overlay {

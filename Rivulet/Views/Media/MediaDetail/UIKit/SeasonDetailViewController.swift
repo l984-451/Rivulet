@@ -85,6 +85,7 @@ final class SeasonDetailViewController: UIViewController, UICollectionViewDelega
             layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(layer)
         }
+        themeVideo.backdrop.playsThemeMusic = true
         themeVideo.configure(item: season.ref, host: self)
 
         poster.translatesAutoresizingMaskIntoConstraints = false

@@ -8,6 +8,7 @@ struct IOSHomeSettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
     @State private var confirmingReset = false
     @AppStorage(EasterEggs.key) private var easterEggs = true
+    @AppStorage(ThemeMusic.key) private var themeMusic = false
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -52,6 +53,12 @@ struct IOSHomeSettingsView: View {
 
             Section {
                 NavigationLink("Rows") { IOSHomeRowsSettingsView() }
+            }
+
+            Section {
+                Toggle("Theme Music", isOn: $themeMusic)
+            } footer: {
+                Text("Plays a show's theme song quietly on its details.")
             }
 
             Section {

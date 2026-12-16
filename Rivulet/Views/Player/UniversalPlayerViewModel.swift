@@ -5324,7 +5324,18 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 audioTracks = TrackMerge.mergeAudio(engine: ap.audioTracks, plex: plexAudio)
             }
             if !ap.subtitleTracks.isEmpty {
-                subtitleTracks = TrackMerge.mergeSubtitles(engine: ap.subtitleTracks, plex: plexSubs)
+                var merged = TrackMerge.mergeSubtitles(engine: ap.subtitleTracks, plex: plexSubs)
+                if let cc = ClosedCaptionTrack.missing(plex: plexStreams,
+                                                       engineSubtitles: ap.subtitleTracks.map { ($0.id, $0.codec ?? "") }) {
+                    merged += [cc]
+                }
+                subtitleTracks = merged
+            } else if subtitleTracks.isEmpty,
+                      let cc = ClosedCaptionTrack.missing(plex: plexStreams, engineSubtitles: []) {
+                // The engine has not surfaced any subtitle track yet (#969): show
+                // the metadata's CC row so the menu is not empty. The isEmpty
+                // guard keeps a later call from appending a second row.
+                subtitleTracks = [cc]
             }
             // Re-read every call: the engine renumbers its tracks mid-session
             // (an audio switch rebuilds them), so its active index is authoritative.

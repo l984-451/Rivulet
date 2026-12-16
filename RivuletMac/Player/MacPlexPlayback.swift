@@ -487,9 +487,16 @@ final class MacPlexPlayback: ObservableObject {
 
     private var mediaSubtitles: [MediaTrack] {
         let plexSubtitles = plexStreams.filter(\.isSubtitle).map { MediaTrack(from: $0) }
-        return isTranscoding
-            ? plexSubtitles
-            : TrackMerge.mergeSubtitles(engine: player.subtitleTracks.map(Self.mediaTrack), plex: plexSubtitles)
+        if isTranscoding { return plexSubtitles }
+        let merged = TrackMerge.mergeSubtitles(engine: player.subtitleTracks.map(Self.mediaTrack), plex: plexSubtitles)
+        guard let cc = closedCaptionRow else { return merged }
+        return merged + [cc]
+    }
+
+    /// The CC row for direct play (#969): Plex lists an embedded CC stream the
+    /// engine has not surfaced yet, so the menu would have no CC row.
+    private var closedCaptionRow: MediaTrack? {
+        ClosedCaptionTrack.missing(plex: plexStreams, engineSubtitles: player.subtitleTracks.map { ($0.id, $0.codec) })
     }
 
     private static func mediaTrack(_ track: AetherPlayer.Track) -> MediaTrack {
@@ -505,7 +512,12 @@ final class MacPlexPlayback: ObservableObject {
     }
 
     var subtitleTracks: [AetherPlayer.Track] {
-        isTranscoding ? request.plexTracks(streamType: 3) : player.subtitleTracks
+        if isTranscoding { return request.plexTracks(streamType: 3) }
+        let tracks = player.subtitleTracks
+        guard let cc = closedCaptionRow else { return tracks }
+        return tracks + [AetherPlayer.Track(id: cc.id, name: cc.name, codec: cc.codec ?? "",
+                                            language: nil, channels: 0, isDefault: false,
+                                            isForced: false, isHearingImpaired: false)]
     }
 
     var selectedSubtitleID: Int? {

@@ -76,11 +76,7 @@ final class ShelfRowCell: UICollectionViewCell {
     var onFocusItem: ((Int) -> Void)?
     /// Reports resting offsets so the owner can restore them across reuse.
     var onOffsetChanged: ((CGFloat) -> Void)?
-    /// The header text over this row when it lives outside the cell (Home's section header).
-    var liftingHeader: (() -> UIView?)?
-    private weak var liftedHeader: UIView?
-    /// The focused tile and the offset the row rests at, kept for `refreshHeaderLift`.
-    private var liftFocus: (item: Int?, offset: CGFloat) = (nil, 0)
+    var onHeaderFocusChanged: ((ShelfRowCell, ShelfHeaderLift.Target?, UIFocusAnimationCoordinator?) -> Void)?
 
     /// Focused tile index in this row, nil off-row or on the skeleton. Play/Pause bubbles to the
     /// owning controller with no per-tile callback, so the controller reads it from here.
@@ -310,12 +306,22 @@ final class ShelfRowCell: UICollectionViewCell {
     // The row container itself never takes focus — its tiles do.
     override var canBecomeFocused: Bool { false }
 
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        guard context.previouslyFocusedView?.isDescendant(of: rowCollectionView) == true,
+              context.nextFocusedView?.isDescendant(of: rowCollectionView) != true
+        else { return }
+        applyHeaderLift(nil, with: coordinator)
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         pendingFocusIndex = nil
         headerAlpha = 1
-        liftedHeader?.transform = .identity
-        liftedHeader = nil
+        headerLabel.layer.removeAllAnimations()
+        headerLabel.transform = .identity
+        onHeaderFocusChanged?(self, nil, nil)
+        onHeaderFocusChanged = nil
         // Belongs to the row this cell WAS showing; carrying it into a
         // different row would restore focus to an unrelated tile index.
         lastFocusedItemIndex = nil
@@ -713,10 +719,15 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView,
                         didUpdateFocusIn context: UICollectionViewFocusUpdateContext,
                         with coordinator: UIFocusAnimationCoordinator) {
-        let next = context.nextFocusedIndexPath
-        let target = next.map { snappedOffset(toShow: $0.item) } ?? collectionView.contentOffset.x
-        updateHeaderLift(focusedItem: next?.item, offset: target, coordinator: coordinator)
-        guard let next else { return }
+        guard let next = context.nextFocusedIndexPath else { return }
+        let target = snappedOffset(toShow: next.item)
+        if onHeaderFocusChanged != nil || !headerLabel.isHidden {
+            let lift = flow.layoutAttributesForItem(at: next).map { attributes in
+                let frame = attributes.frame.offsetBy(dx: collectionView.contentOffset.x - target, dy: 0)
+                return ShelfHeaderLift.Target(frame: convert(frame, from: collectionView), rise: tileKind.focusRise)
+            }
+            applyHeaderLift(lift, with: coordinator)
+        }
         lastFocusedItemIndex = next.item
         if next.item < realCount { onFocusItem?(next.item) }
         guard abs(target - collectionView.contentOffset.x) > 0.5 else { return }
@@ -724,40 +735,11 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
         onOffsetChanged?(target)
     }
 
-    /// The Apple TV app lifts a row's header by the focused tile's upward growth while that tile's
-    /// grown frame overlaps the header text (VideosUI 27 0x202f39f04).
-    private func updateHeaderLift(focusedItem: Int?, offset: CGFloat, coordinator: UIFocusAnimationCoordinator) {
-        liftFocus = (focusedItem, offset)
-        liftHeader(liftingHeader?()) { coordinator.addCoordinatedAnimations($0, completion: nil) }
-    }
-
-    /// Moving up, a row takes focus before its header is on screen, so the page passes the header in
-    /// as it appears.
-    func refreshHeaderLift(header: UIView?) {
-        header?.superview?.layoutIfNeeded()
-        liftHeader(header) { UIView.animate(withDuration: 0.25, animations: $0) }
-    }
-
-    private func liftHeader(_ pageHeader: UIView?, animate: (@escaping () -> Void) -> Void) {
-        let (focusedItem, offset) = liftFocus
-        let header = pageHeader ?? (headerLabel.isHidden ? nil : headerLabel)
-        if let old = liftedHeader, old !== header {
-            animate { old.transform = .identity }
-        }
-        liftedHeader = header
-        guard let header else { return }
-        var overlaps = false
-        if let item = focusedItem,
-           let frame = flow.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame {
-            // Where the tile will rest once the row has scrolled to `offset`.
-            let tile = convert(frame.offsetBy(dx: rowCollectionView.contentOffset.x - offset, dy: 0),
-                               from: rowCollectionView)
-            let text = header.convert(header.bounds, to: self)
-            overlaps = tile.minX < text.maxX && tile.maxX > text.minX
-        }
-        let transform = overlaps ? CGAffineTransform(translationX: 0, y: -tileKind.focusRise) : .identity
-        guard header.transform != transform else { return }
-        animate { header.transform = transform }
+    private func applyHeaderLift(_ target: ShelfHeaderLift.Target?, with coordinator: UIFocusAnimationCoordinator) {
+        onHeaderFocusChanged?(self, target, coordinator)
+        guard !headerLabel.isHidden else { return }
+        let rise = target?.rise(over: headerLabel.convert(headerLabel.bounds, to: self)) ?? 0
+        ShelfHeaderLift.animate(rise, on: headerLabel, with: coordinator)
     }
 
     /// Keep a Left press at the window edge from escaping to the sidebar

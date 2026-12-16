@@ -52,7 +52,7 @@ final class PlaybackOptionsCardTests: XCTestCase {
 
         let rows = SettingsContent.rows(for: .playback)
         let index = try XCTUnwrap(rows.firstIndex { $0.id == key })
-        XCTAssertEqual(rows[..<index].last(where: \.isHeader)?.title, String(localized: "Playback Start"))
+        XCTAssertEqual(rows[..<index].last(where: \.isHeader)?.title, String(localized: "Start & Pause"))
         XCTAssertEqual(rows[..<index].last?.id, "promptResumeOrRestart")
         let row = rows[index]
         guard case .cycle(_, let next) = row.kind else { return XCTFail("Expected two choices on the Playback page") }
@@ -70,7 +70,7 @@ final class PlaybackOptionsCardTests: XCTestCase {
     func test_cardsBuildLayOutAndReload() {
         var checked = 0
         let pane = PlaybackOptionsPaneView(lists: [list("Speed", checked: 0), list("Quality", checked: 1),
-                                                   list("Picture", checked: 0), list("Startup Controls", checked: 0)],
+                                                   list("Picture", checked: 0)],
                                            current: 0) { _ in self.list("Speed", checked: checked) }
         pane.frame = CGRect(x: 0, y: 0, width: 1760, height: 250)
         pane.layoutIfNeeded()
@@ -81,6 +81,6 @@ final class PlaybackOptionsCardTests: XCTestCase {
         XCTAssertNil(old.superview)
         XCTAssertEqual(pane.lists[0].bounds.width, PlayerCardRowView.cardSize.width)
         XCTAssertEqual(pane.lists[1].bounds.width, PlayerCardRowView.cardSize.width)
-        XCTAssertEqual(pane.lists[3].bounds.width, PlayerCardRowView.cardSize.width)
+        XCTAssertEqual(pane.lists[2].bounds.width, PlayerCardRowView.cardSize.width)
     }
 }

@@ -1335,7 +1335,7 @@ class PlayerContainerViewController: UIViewController {
 
         case .playbackOptions:
             // One card per setting; a new setting is one more case in `playbackMenu`.
-            let pane = PlaybackOptionsPaneView(lists: (0..<4).map { playbackMenu($0, vm) },
+            let pane = PlaybackOptionsPaneView(lists: (0..<3).map { playbackMenu($0, vm) },
                                                current: playbackCard) { [weak self] column in
                 guard let self, let vm = self.viewModel else { return nil }
                 return self.playbackMenu(column, vm)
@@ -1370,8 +1370,7 @@ class PlayerContainerViewController: UIViewController {
         switch column {
         case 0: speedMenu(vm)
         case 1: qualityMenu(vm)
-        case 2: pictureMenu(vm)
-        default: startupControlsMenu()
+        default: pictureMenu(vm)
         }
     }
 
@@ -1380,20 +1379,6 @@ class PlayerContainerViewController: UIViewController {
     private func playbackPicked(_ column: Int) {
         playbackCard = column
         playbackOptionsPane?.reload(column)
-    }
-
-    /// The next player reads this choice before it lays out the transport controls.
-    private func startupControlsMenu() -> CardTrackListView {
-        let hidden = UniversalPlayerViewModel.hidePlaybackControlsOnStart
-        let rows: [CardTrackListView.Row] = [
-            .init(title: String(localized: "Shown"), subtitle: nil, trackId: 0, isSelected: !hidden),
-            .init(title: String(localized: "Hidden"), subtitle: nil, trackId: 1, isSelected: hidden),
-        ]
-        return CardTrackListView(header: String(localized: "Startup Controls"), rows: rows, onSelect: { [weak self] index in
-            guard let index else { return }
-            UniversalPlayerViewModel.hidePlaybackControlsOnStart = index == 1
-            self?.playbackPicked(3)
-        })
     }
 
     /// Speed: AVKit's set, the current pick checked.

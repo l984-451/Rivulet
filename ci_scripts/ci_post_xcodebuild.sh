@@ -35,8 +35,16 @@ api() {
         -H "X-GitHub-Api-Version: 2022-11-28" "$@"
 }
 
+# The run's tag; a run started on a branch takes the tag on its commit that names its build number.
+release_tag() {
+    [ -n "${CI_TAG:-}" ] && { echo "$CI_TAG"; return; }
+    git ls-remote --tags origin 2>/dev/null | sed 's/\^{}$//' | awk -v c="${CI_COMMIT:-}" -v n="${CI_BUILD_NUMBER:-}" \
+        'n != "" && $1 == c && $2 ~ ("-" n "$") { sub("refs/tags/", "", $2); print $2; exit }'
+}
+
 publish_release() {
-    [ -n "${CI_TAG:-}" ] || { echo "Not a tag build, skipping GitHub release."; return 0; }
+    TAG=$(release_tag)
+    [ -n "$TAG" ] || { echo "No tag for build ${CI_BUILD_NUMBER:-unknown} on this commit, skipping GitHub release."; return 0; }
     [ -n "${GITHUB_TOKEN:-}" ] || { echo "GITHUB_TOKEN not set, skipping GitHub release."; return 0; }
     case "${CI_PRODUCT_PLATFORM:-}" in
         tvOS) ASSET="Rivulet.ipa" ;;
@@ -62,14 +70,14 @@ publish_release() {
     SLUG=$(repo_slug)
     API="https://api.github.com/repos/$SLUG"
     REL="$WORK/release.json"
-    CODE=$(api -o "$REL" -w '%{http_code}' "$API/releases/tags/$CI_TAG")
+    CODE=$(api -o "$REL" -w '%{http_code}' "$API/releases/tags/$TAG")
     if [ "$CODE" = "404" ]; then
         # Another platform may create it first; a 422 here just means re-read it.
         api -o "$REL" -X POST "$API/releases" \
-            -d "{\"tag_name\":\"$CI_TAG\",\"name\":\"Rivulet $CI_TAG\",\"generate_release_notes\":true,\"make_latest\":\"true\"}" >/dev/null
-        CODE=$(api -o "$REL" -w '%{http_code}' "$API/releases/tags/$CI_TAG")
+            -d "{\"tag_name\":\"$TAG\",\"name\":\"Rivulet $TAG\",\"generate_release_notes\":true,\"make_latest\":\"true\"}" >/dev/null
+        CODE=$(api -o "$REL" -w '%{http_code}' "$API/releases/tags/$TAG")
     fi
-    [ "$CODE" = "200" ] || { echo "Could not get release for $CI_TAG (HTTP $CODE)."; return 1; }
+    [ "$CODE" = "200" ] || { echo "Could not get release for $TAG (HTTP $CODE)."; return 1; }
     ID=$(plutil -extract id raw -o - "$REL") || return 1
 
     # Replace an asset of the same name.
@@ -84,7 +92,7 @@ publish_release() {
     CODE=$(api -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/octet-stream" \
         --data-binary "@$WORK/$ASSET" "https://uploads.github.com/repos/$SLUG/releases/$ID/assets?name=$ASSET")
     [ "$CODE" = "201" ] || { echo "Upload of $ASSET failed (HTTP $CODE)."; return 1; }
-    echo "Attached $ASSET to release $CI_TAG."
+    echo "Attached $ASSET to release $TAG."
 }
 
 # Neither step may fail a build that already archived.

@@ -28,23 +28,16 @@ struct IOSHomeSettingsView: View {
                     let on = HeroSources.isOn(source)
                     IOSEditableRow(isOn: on, toggle: { HeroSources.set(source, on: !on) }) { Text(title(source)) }
                 }
+                if !browse.playlistEntries.isEmpty {
+                    NavigationLink { IOSHeroPlaylistsView() } label: {
+                        let count = browse.playlistEntries.filter { HomePlaylistPins.isPinned(MediaItemRef(providerID: $0.providerID, itemID: $0.playlistID), in: .hero) }.count
+                        LabeledContent("Playlists") { if count > 0 { Text(count, format: .number) } }
+                    }
+                }
             } header: {
                 Text("Hero")
             } footer: {
                 Text("Choose what the hero shows. Pick more than one to mix them. Turn all off to hide the hero.")
-            }
-
-            let playlists = browse.playlistEntries
-            if !playlists.isEmpty {
-                Section("Hero Playlists") {
-                    ForEach(playlists, id: \.id) { pin in
-                        let ref = MediaItemRef(providerID: pin.providerID, itemID: pin.playlistID)
-                        let on = HomePlaylistPins.isPinned(ref, in: .hero)
-                        IOSEditableRow(isOn: on, toggle: {
-                            if on { HomePlaylistPins.unpin(ref, in: .hero) } else { HomePlaylistPins.pin(pin, in: .hero) }
-                        }) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
-                    }
-                }
             }
 
             Section {
@@ -73,6 +66,24 @@ struct IOSHomeSettingsView: View {
         } message: {
             Text("The hero shows Trending only, with no playlists.")
         }
+    }
+}
+
+/// Account > Home > Hero > Playlists: the playlists the hero mixes in.
+struct IOSHeroPlaylistsView: View {
+    @EnvironmentObject private var browse: BrowseStore
+
+    var body: some View {
+        List {
+            ForEach(browse.playlistEntries, id: \.id) { pin in
+                let ref = MediaItemRef(providerID: pin.providerID, itemID: pin.playlistID)
+                let on = HomePlaylistPins.isPinned(ref, in: .hero)
+                IOSEditableRow(isOn: on, toggle: {
+                    if on { HomePlaylistPins.unpin(ref, in: .hero) } else { HomePlaylistPins.pin(pin, in: .hero) }
+                }) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
+            }
+        }
+        .navigationTitle("Hero Playlists")
     }
 }
 

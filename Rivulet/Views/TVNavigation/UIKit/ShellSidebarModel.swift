@@ -156,7 +156,7 @@ enum ShellSidebarModel {
         var sections: [ShellSidebarSection] = []
 
         // The profile is a header in a section of its own, above the tabs. While
-        // music plays its slot also holds the Now Playing pill, beside the avatar.
+        // music plays its slot also holds the Now Playing pill, on its own line under the avatar.
         var header = [
             ShellSidebarItem(tab: .account, title: firstName(of: profileName),
                              icon: "person.crop.circle.fill", avatarURL: profileAvatar,

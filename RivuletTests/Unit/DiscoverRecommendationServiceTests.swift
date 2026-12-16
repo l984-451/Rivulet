@@ -53,7 +53,8 @@ final class DiscoverRecommendationServiceTests: XCTestCase {
 
         let five = await service.candidates(watched: Array(repeating: watched, count: 5))
         XCTAssertEqual(five.map(\.id), [1])
-        XCTAssertEqual(stub.calls, 2, "movies and shows")
+        XCTAssertEqual(stub.calls, 1, "a movie-only profile asks movies only")
+        XCTAssertEqual(Set(stub.movieGenreIds), [28, 53, 878])
     }
 
     func testIncludesTVResultsAlongsideMovies() async {
@@ -67,6 +68,28 @@ final class DiscoverRecommendationServiceTests: XCTestCase {
         let service = DiscoverRecommendationService(fetcher: stub)
         let items = await service.candidates(profile: testProfile())
         XCTAssertEqual(Set(items.map(\.id)), [1, 2])
+        XCTAssertEqual(Set(stub.movieGenreIds), [28, 53, 878])
+        XCTAssertEqual(Set(stub.tvGenreIds), [10764, 10767, 10763])
+    }
+
+    /// A TV-heavy profile asks TMDB's TV side for the TV genres the old
+    /// normalization used to collapse away; the movie side drops TV-only names.
+    func test_tvGenresReachTheTVQuery() async {
+        var profile = FeatureProfile()
+        profile.add(features: TMDBItemFeatures(
+            keywords: [], cast: [], directors: [], genres: ["action"],
+            voteAverage: nil, voteCount: nil
+        ), weight: 5.0)
+        for (genre, weight) in [("reality", 2.0), ("talk", 1.5), ("soap", 1.0)] {
+            profile.tvGenres[genre] = weight
+            profile.genres[genre] = weight
+        }
+
+        let stub = StubDiscoverFetcher()
+        let items = await DiscoverRecommendationService(fetcher: stub).candidates(profile: profile)
+        XCTAssertTrue(items.isEmpty, "stub returns nothing; the queries themselves are the point")
+        XCTAssertEqual(Set(stub.movieGenreIds), [28], "TV-only names drop out of the movie query")
+        XCTAssertEqual(Set(stub.tvGenreIds), [10764, 10767, 10766])
     }
 
     func testReturnsEmptyWhenTopGenresHaveNoKnownTMDBIds() async {
@@ -106,6 +129,11 @@ final class DiscoverRecommendationServiceTests: XCTestCase {
             genres: ["action", "thriller", "science fiction"],
             voteAverage: nil, voteCount: nil
         ), weight: 1.0)
+        // Weights below the movie genres keep topGenres(3) deterministic despite ties.
+        for genre in ["reality", "talk", "news"] {
+            p.tvGenres[genre] = 0.5
+            p.genres[genre] = 0.5
+        }
         return p
     }
 }
@@ -114,8 +142,15 @@ final class StubDiscoverFetcher: DiscoverFetching {
     var movies: [TMDBListItem] = []
     var shows: [TMDBListItem] = []
     private(set) var calls = 0
+    private(set) var movieGenreIds: [Int] = []
+    private(set) var tvGenreIds: [Int] = []
     func discover(type: TMDBMediaType, withGenres: [Int], withKeywords: [Int]) async -> [TMDBListItem] {
         calls += 1
-        return type == .movie ? movies : shows
+        if type == .movie {
+            movieGenreIds = withGenres
+            return movies
+        }
+        tvGenreIds = withGenres
+        return shows
     }
 }

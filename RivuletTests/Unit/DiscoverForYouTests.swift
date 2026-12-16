@@ -64,7 +64,7 @@ final class DiscoverForYouTests: XCTestCase {
         }
 
         XCTAssertEqual(forYou.items.map { $0.tmdbID }, [2])
-        XCTAssertEqual(fetcher.calls, 2, "one load: movies and shows")
+        XCTAssertEqual(fetcher.calls, 1, "one load: a movie-only profile asks movies only")
         XCTAssertEqual(plex.itemsRequests.count, 1)
     }
 }

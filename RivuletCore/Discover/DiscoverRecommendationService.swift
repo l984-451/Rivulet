@@ -28,19 +28,21 @@ struct DiscoverRecommendationService {
     private let fetcher: DiscoverFetching
     private let coldStartGenreThreshold = 3
 
-    // TODO: Genre normalization in WatchProfileBuilder collapses TV-specific genre
-    // labels (war & politics, tv movie, reality, soap, kids, talk) into their
-    // closest movie equivalents before they reach the profile. As a result the
-    // TV-specific IDs below (10762, 10763, 10764, 10766, 10767, 10768) are
-    // currently unreachable through the For You row. Revisit when we track
-    // media-type separately in the profile.
-    private static let genreNameToId: [String: Int] = [
+    // TMDB genre ids per media type. Shared names appear in both; TV-only names
+    // (kids, reality, soap, talk, news, ...) only in the TV map.
+    private static let movieGenreNameToId: [String: Int] = [
         "action": 28, "adventure": 12, "animation": 16, "comedy": 35, "crime": 80,
         "documentary": 99, "drama": 18, "family": 10751, "fantasy": 14, "history": 36,
         "horror": 27, "music": 10402, "mystery": 9648, "romance": 10749,
         "science fiction": 878, "tv movie": 10770, "thriller": 53, "war": 10752,
-        "western": 37, "kids": 10762, "news": 10763, "reality": 10764,
-        "soap": 10766, "talk": 10767, "war & politics": 10768
+        "western": 37
+    ]
+    private static let tvGenreNameToId: [String: Int] = [
+        "action & adventure": 10759, "animation": 16, "comedy": 35, "crime": 80,
+        "documentary": 99, "drama": 18, "family": 10751, "kids": 10762,
+        "mystery": 9648, "news": 10763, "reality": 10764, "sci-fi & fantasy": 10765,
+        "soap": 10766, "talk": 10767, "tv movie": 10770, "war & politics": 10768,
+        "western": 37
     ]
 
     init(fetcher: DiscoverFetching = TMDBDiscoverService.shared) {
@@ -53,18 +55,28 @@ struct DiscoverRecommendationService {
         return await candidates(profile: WatchProfileBuilder.build(from: watched))
     }
 
-    /// Movies then shows in the profile's top three genres, in TMDB's order, owned ones still in.
+    /// Movies then shows in the profile's top three genres per side (movies from
+    /// `genres`, shows from `tvGenres`), in TMDB's order, owned ones still in.
+    /// A side with no mappable genres is not asked.
     func candidates(profile: FeatureProfile) async -> [TMDBListItem] {
         let topGenres = profile.topGenres(3)
-        guard topGenres.count >= coldStartGenreThreshold else { return [] }
+        let topTVGenres = profile.topTVGenres(3)
+        guard topGenres.count + topTVGenres.count >= coldStartGenreThreshold else { return [] }
 
-        let genreIds = topGenres.compactMap { Self.genreNameToId[$0] }
-        guard !genreIds.isEmpty else { return [] }
         // Keywords in our profile are TMDB keyword names, not IDs.
         // Without a name→ID map we omit keyword filters for v1.
-        let movies = await fetcher.discover(type: .movie, withGenres: genreIds, withKeywords: [])
-        let tvShows = await fetcher.discover(type: .tv, withGenres: genreIds, withKeywords: [])
-        return movies + tvShows
+        let movieIds = topGenres.compactMap { Self.movieGenreNameToId[$0] }
+        let tvIds = topTVGenres.compactMap { Self.tvGenreNameToId[$0] }
+        guard !movieIds.isEmpty || !tvIds.isEmpty else { return [] }
+
+        var results: [TMDBListItem] = []
+        if !movieIds.isEmpty {
+            results += await fetcher.discover(type: .movie, withGenres: movieIds, withKeywords: [])
+        }
+        if !tvIds.isEmpty {
+            results += await fetcher.discover(type: .tv, withGenres: tvIds, withKeywords: [])
+        }
+        return results
     }
 
     /// The row: the candidates in order with the owned ones dropped, at most `maxItems`.

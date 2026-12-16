@@ -43,16 +43,18 @@ nonisolated struct MediaRating: Sendable, Hashable {
         return unique.filter { !(named && $0.source == .unknown) }.sorted { $0.source < $1.source }
     }
 
-    /// The detail row's one score (Settings > Appearance > Rating); Rotten Tomatoes when the
-    /// title lacks the chosen source, and the server's unnamed score (Jellyfin and Emby's
-    /// community rating) when it has neither. The raw value is stored, so 0 (unset) is Rotten Tomatoes.
+    /// The detail row's one score (Settings > Appearance > Rating); IMDb, then Rotten Tomatoes when
+    /// the title lacks the chosen source, then any other named score, and the server's unnamed score
+    /// (Jellyfin and Emby's community rating) last. The raw value is stored, so 0 (unset) is Rotten Tomatoes.
     static let detailSourceKey = "detailRatingSource"
     static var detailSource: Source {
         Source(rawValue: UserDefaults.standard.integer(forKey: detailSourceKey)) ?? .rottenTomatoes
     }
     static func detailRating(in ratings: [MediaRating]) -> MediaRating? {
         ratings.first { $0.source == detailSource }
+            ?? ratings.first { $0.source == .imdb }
             ?? ratings.first { $0.source == .rottenTomatoes }
+            ?? ratings.filter { $0.source != .unknown }.min { $0.source < $1.source }
             ?? ratings.first { $0.source == .unknown }
     }
 

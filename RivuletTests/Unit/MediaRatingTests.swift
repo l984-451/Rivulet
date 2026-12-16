@@ -125,4 +125,18 @@ final class MediaRatingTests: XCTestCase {
         XCTAssertEqual(MediaRating.detailRating(in: MediaRating.ordered([community]))?.value, 7.8)
         XCTAssertNil(MediaRating.detailRating(in: []))
     }
+
+    /// Without the chosen source, IMDb before Rotten Tomatoes, and a named score before the server's own.
+    func test_detailRating_withoutTheChosenSource_prefersIMDb_thenAnyNamedScore() {
+        let key = MediaRating.detailSourceKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set(MediaRating.Source.metacritic.rawValue, forKey: key)
+
+        let imdb = MediaRating(7.6, source: .imdb), tomatoes = MediaRating(8.9, source: .rottenTomatoes)
+        let tmdb = MediaRating(7.1, source: .tmdb), community = MediaRating(7.8, source: .unknown)
+        XCTAssertEqual(MediaRating.detailRating(in: [tomatoes, imdb].compactMap { $0 })?.source, .imdb)
+        XCTAssertEqual(MediaRating.detailRating(in: [community, tmdb].compactMap { $0 })?.source, .tmdb)
+        XCTAssertEqual(MediaRating.detailRating(in: [MediaRating(6.0, source: .metacritic), imdb].compactMap { $0 })?.source, .metacritic)
+    }
 }

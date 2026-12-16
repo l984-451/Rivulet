@@ -167,9 +167,7 @@ class PlexAuthManager: ObservableObject {
 
             // A remote URL may be one older builds picked because they dropped a reachable
             // local address (#510), and it costs a LAN user their Home quality.
-            if let url = selectedServerURL,
-               !Self.isPlayableDirectURL(url) || (Self.prefersSecureLocalConnections && url.hasPrefix("http://"))
-                || ServerLocation.classify(url) == .remote {
+            if let url = selectedServerURL, Self.mayUpgrade(url) {
                 Task { await upgradeConnectionIfBetterExists(from: url) }
             }
         }
@@ -314,7 +312,9 @@ class PlexAuthManager: ObservableObject {
     /// - local: HTTP > plex.direct
     /// - remote: plex.direct URLs from the API
     /// - relay: last resort
-    func findBestConnection(for server: PlexDevice, reuseLastGood: Bool = true) async -> String? {
+    /// `firstAnswer` takes the first direct URL playback can use instead of the best one; relay
+    /// and raw HTTPS still wait for every direct URL to fail. `settleConnection` upgrades after.
+    func findBestConnection(for server: PlexDevice, reuseLastGood: Bool = true, firstAnswer: Bool = false) async -> String? {
         // Probes carry no token; a candidate counts only when it answers as this server.
         let expectedID = server.machineIdentifier
 
@@ -370,7 +370,7 @@ class PlexAuthManager: ObservableObject {
         }
 
         guard !chains.isEmpty else { return nil }
-        if let winner = await raceByPriority(chains) {
+        if let winner = await raceByPriority(chains, firstAnswerBelow: firstAnswer ? directConnections.count : 0) {
             let relay = PlexRelay.isRelayURL(winner) ? " relay" : ""
             DiagLog.notice(.connection, "Connection chosen: \(DiagLog.describe(url: winner))\(relay) of \(sortedConnections.count) candidates")
             return winner
@@ -394,31 +394,36 @@ class PlexAuthManager: ObservableObject {
         return nil
     }
 
-    /// Run all probe chains concurrently and return the first success in
-    /// PRIORITY (index) order: a success at index i wins only once every
-    /// chain at a lower index has completed without success. Remaining
-    /// chains are cancelled once a winner is chosen.
-    private func raceByPriority(_ chains: [() async -> String?]) async -> String? {
+    /// Runs every probe chain at once and returns a success in priority (index) order, cancelling
+    /// the rest. With `firstAnswerBelow` n, any success among the first n chains wins at once.
+    private func raceByPriority(_ chains: [() async -> String?], firstAnswerBelow: Int = 0) async -> String? {
         await withTaskGroup(of: (Int, String?).self) { group in
             for (index, probe) in chains.enumerated() {
                 group.addTask { (index, await probe()) }
             }
-            // results[i] missing = still pending; .some(nil) = completed+failed.
             var results: [Int: String?] = [:]
             for await (index, url) in group {
                 results[index] = url
-                // Walk priorities from the top: stop at the first still-pending
-                // chain; the first completed SUCCESS above that wins.
-                for j in 0..<chains.count {
-                    guard let completed = results[j] else { break }   // j pending — can't decide past it
-                    if let winner = completed {
-                        group.cancelAll()
-                        return winner
-                    }
+                if let winner = Self.priorityWinner(results, count: chains.count, firstAnswerBelow: firstAnswerBelow) {
+                    group.cancelAll()
+                    return winner
                 }
             }
-            return nil   // every chain completed without a success
+            return nil
         }
+    }
+
+    /// `results[i]` missing = pending, `.some(nil)` = failed. A success among the first
+    /// `firstAnswerBelow` wins at once; otherwise a pending chain blocks every chain below it.
+    nonisolated static func priorityWinner(_ results: [Int: String?], count: Int, firstAnswerBelow: Int = 0) -> String? {
+        for index in 0..<min(firstAnswerBelow, count) {
+            if let winner = results[index] ?? nil { return winner }
+        }
+        for index in 0..<count {
+            guard let completed = results[index] else { return nil }
+            if let winner = completed { return winner }
+        }
+        return nil
     }
 
     /// Tier-one cascade for one connection: URLs both the API and the players
@@ -992,7 +997,8 @@ class PlexAuthManager: ObservableObject {
 
     /// Verify current connection and re-select if needed
     /// Call this on app launch to ensure we have a working server connection
-    func verifyAndFixConnection() async {
+    /// `settle: false` returns on the first address that answers; the caller runs `settleConnection`.
+    func verifyAndFixConnection(settle: Bool = true) async {
         guard let token = authToken else { return }
 
         // If we have no server URL, fetch servers and select one
@@ -1019,77 +1025,120 @@ class PlexAuthManager: ObservableObject {
             return
         }
 
-        // Test current connection using the saved server token
         guard let currentURL = selectedServerURL else { return }
-
         let savedID = userDefaults.string(forKey: serverMachineIDKey)
-        // The probe carries no token, so ask once with it: a token the server
-        // stopped accepting is refreshed by the rediscovery below.
-        if let identity = await testConnection(currentURL, expecting: savedID),
-           await serverAcceptsToken(selectedServerToken, at: currentURL) {
+
+        // The saved address races a fresh search and the first to connect is used: away from
+        // home a saved LAN address only times out while the search finds the remote one.
+        let answer = await withTaskGroup(of: VerifyAnswer.self) { group -> VerifyAnswer in
+            group.addTask { await self.probeSaved(currentURL, expecting: savedID) }
+            group.addTask { await self.searchConnection(replacing: currentURL, token: token) }
+            var failure = VerifyAnswer.unreachable
+            for await answer in group {
+                switch answer {
+                case .saved, .found:
+                    group.cancelAll()
+                    return answer
+                case .savedFailed: continue
+                default: failure = answer
+                }
+            }
+            return failure
+        }
+
+        switch answer {
+        case .saved(let identity):
             // Builds before the identity check saved no id; the URL they trusted names it.
             if savedID == nil { userDefaults.set(identity, forKey: serverMachineIDKey) }
             DiagLog.notice(.connection, "Current connection verified: \(DiagLog.describe(url: currentURL))")
             isConnected = true
             connectionError = nil
-            // A remote URL won away from home still answers there through the router's slow hairpin.
-            if ServerLocation.classify(currentURL) == .remote {
-                await upgradeConnectionIfBetterExists(from: currentURL)
-            }
-
-            // Fetch home users for profile switching (if not already loaded)
             if !PlexUserProfileManager.shared.hasLoadedProfiles {
                 await PlexUserProfileManager.shared.fetchHomeUsers()
             }
-        } else {
-            DiagLog.error(.connection, "Current connection failed: \(DiagLog.describe(url: currentURL)), re-selecting")
-            isConnected = false
-            connectionError = String(localized: "Cannot connect to Plex server")
-
-            // Look for a better connection without clearing credentials, so cached
-            // content still shows. Match the saved server by URL, then by name
-            // (Plex rotates URIs); if neither matches, keep the current selection.
-            do {
-                let servers = try await networkManager.getServers(authToken: token)
-                let savedName = savedServerName
-                let matchedServer = servers.first(where: { server in
-                    server.connections?.contains { $0.uri == currentURL } == true
-                }) ?? (savedName.flatMap { name in
-                    servers.first(where: { $0.name == name })
-                })
-                if let currentServer = matchedServer {
-                    // Try to find a working connection on this server
-                    if let workingURL = await findBestConnection(for: currentServer) {
-                        selectedServerURL = workingURL
-                        userDefaults.set(selectedServerURL, forKey: serverURLKey)
-                        userDefaults.set(currentServer.name, forKey: serverNameKey)
-                        userDefaults.set(currentServer.machineIdentifier, forKey: serverMachineIDKey)
-
-                        // Same server at a new address: a profile's own token still holds.
-                        await adoptAccountServerToken(currentServer.accessToken ?? authToken, serverChanged: false)
-
-                        DiagLog.notice(.connection, "Re-selected connection: \(DiagLog.describe(url: workingURL))")
-                        isConnected = true
-                        connectionError = nil
-                        state = .authenticated
-                    }
-                } else {
-                    DiagLog.error(.connection, "Saved server not in the account's server list (\(servers.count) servers)")
-                }
-            } catch {
-                DiagLog.error(.connection, "Server discovery for re-selection failed: \(DiagLog.describe(error))")
-                if await adoptLANAddressWithoutPlexTV(from: currentURL, expecting: savedID) { return }
-                // Keep existing credentials - just mark as not connected
-                // User can still see cached content
-
-                SentryBridge.log(.warn, "Plex connection verify failed", attributes: [
-                    "component": "plex_auth",
-                    "auth_step": "connection_verify",
-                    "host": URL(string: currentURL)?.host ?? "unknown",
-                    "error": String(describing: error),
-                ])
-            }
+        case .found(let server, let workingURL):
+            selectedServerURL = workingURL
+            userDefaults.set(workingURL, forKey: serverURLKey)
+            userDefaults.set(server.name, forKey: serverNameKey)
+            userDefaults.set(server.machineIdentifier, forKey: serverMachineIDKey)
+            // Same server at a new address: a profile's own token still holds.
+            await adoptAccountServerToken(server.accessToken ?? authToken, serverChanged: false)
+            DiagLog.notice(.connection, "Re-selected connection: \(DiagLog.describe(url: currentURL)) -> \(DiagLog.describe(url: workingURL))")
+            isConnected = true
+            connectionError = nil
+            state = .authenticated
+        case .searchFailed(let error):
+            DiagLog.error(.connection, "Current connection failed and server discovery failed: \(DiagLog.describe(error))")
+            markDisconnected()
+            if await adoptLANAddressWithoutPlexTV(from: currentURL, expecting: savedID) { return }
+            // Credentials stay, so cached content still shows.
+            SentryBridge.log(.warn, "Plex connection verify failed", attributes: [
+                "component": "plex_auth",
+                "auth_step": "connection_verify",
+                "host": URL(string: currentURL)?.host ?? "unknown",
+                "error": String(describing: error),
+            ])
+            return
+        case .notListed(let count):
+            DiagLog.error(.connection, "Saved server not in the account's server list (\(count) servers)")
+            markDisconnected()
+            return
+        case .unreachable, .savedFailed:
+            markDisconnected()
+            return
         }
+        if settle { await settleConnection() }
+    }
+
+    private func markDisconnected() {
+        isConnected = false
+        connectionError = String(localized: "Cannot connect to Plex server")
+    }
+
+    /// One side of `verifyAndFixConnection`'s race.
+    private enum VerifyAnswer: Sendable {
+        case saved(identity: String)
+        case found(PlexDevice, url: String)
+        case savedFailed
+        case searchFailed(any Error)
+        case notListed(serverCount: Int)
+        case unreachable
+    }
+
+    /// The probe carries no token, so ask once with it: a token the server stopped accepting
+    /// loses to the search, which brings a fresh one.
+    private func probeSaved(_ url: String, expecting savedID: String?) async -> VerifyAnswer {
+        guard let identity = await testConnection(url, expecting: savedID),
+              await serverAcceptsToken(selectedServerToken, at: url) else { return .savedFailed }
+        return .saved(identity: identity)
+    }
+
+    /// Finds the saved server on plex.tv (by URL, then by name: Plex rotates URIs) and the
+    /// first of its addresses to answer.
+    private func searchConnection(replacing currentURL: String, token: String) async -> VerifyAnswer {
+        let servers: [PlexDevice]
+        do { servers = try await networkManager.getServers(authToken: token) } catch { return .searchFailed(error) }
+        let savedName = savedServerName
+        guard let server = servers.first(where: { $0.connections?.contains { $0.uri == currentURL } == true })
+                ?? savedName.flatMap({ name in servers.first { $0.name == name } })
+        else { return .notListed(serverCount: servers.count) }
+        guard let url = await findBestConnection(for: server, reuseLastGood: false, firstAnswer: true) else {
+            return .unreachable
+        }
+        return .found(server, url: url)
+    }
+
+    /// After the first address to answer, the best one: LAN over remote, direct over relay.
+    /// Probes in strict priority, so away from home it waits out the LAN timeouts.
+    func settleConnection() async {
+        guard let url = selectedServerURL, Self.mayUpgrade(url) else { return }
+        await upgradeConnectionIfBetterExists(from: url)
+    }
+
+    /// A URL a better connection may replace: relay, raw HTTPS, HTTP where TLS is preferred, or remote.
+    static func mayUpgrade(_ url: String) -> Bool {
+        !isPlayableDirectURL(url) || (prefersSecureLocalConnections && url.hasPrefix("http://"))
+            || ServerLocation.classify(url) == .remote
     }
 
     // MARK: - Private Methods

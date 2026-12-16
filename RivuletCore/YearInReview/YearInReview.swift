@@ -320,8 +320,10 @@ enum YearInReviewStore {
         let auth = PlexAuthManager.shared
         if let serverURL = auth.selectedServerURL, let token = auth.selectedServerToken,
            let review = await load(serverURL: serverURL, token: token, year: year) {
-            return YearInReviewSession(review: review, serverURL: serverURL, token: token,
-                                       profileID: PlexUserProfileManager.shared.selectedUser?.id ?? 0)
+            // Until the profile list loads, the saved profile: 0 would miss its Remove from Home.
+            let profileID = PlexUserProfileManager.shared.selectedUser?.id
+                ?? UserDefaults.standard.integer(forKey: PlexProfileSession.savedUserIDKey)
+            return YearInReviewSession(review: review, serverURL: serverURL, token: token, profileID: profileID)
         }
         for provider in MediaProviderRegistry.shared.secondaryProviders where provider.kind != .plex {
             if let review = await load(provider: provider, year: year) {

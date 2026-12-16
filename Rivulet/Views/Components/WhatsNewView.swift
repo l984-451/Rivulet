@@ -155,6 +155,11 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.1 (144)", [
+            "New Theme Music setting in Appearance plays a show's theme song on its details",
+            "## Fixes",
+            "Launched away from home, Rivulet no longer waits on your home Plex address",
+        ]),
         ("1.4.1 (143)", [
             "## Fixes",
             "Plex playback no longer stops when the server rechecks its bandwidth",

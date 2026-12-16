@@ -1615,8 +1615,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     }
 
     func prepareStreamURL() async {
-        let networkManager = PlexNetworkManager.shared
-
         guard metadata.ratingKey != nil else { return }
 
         // Sticky per-item subtitle delay (OSD stepper).
@@ -2235,7 +2233,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         await ensureStreamURLPrepared()
         guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { return }
 
-        guard let url = streamURL else {
+        guard streamURL != nil else {
             errorMessage = String(localized: "No stream URL available")
             playbackState = .failed(.invalidURL)
             return
@@ -5092,19 +5090,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // The engine caches its own decodes; prefetching would only pull bytes
         // over the playback link.
         guard currentScrubThumbnailSource == .server else { return }
-        // Debug: Log metadata structure
         if let media = metadata.Media {
-            //print("🖼️ [THUMB] Media count: \(media.count)")
-            if let firstMedia = media.first {
-                //print("🖼️ [THUMB] First media id: \(firstMedia.id)")
-                if let parts = firstMedia.Part {
-                    //print("🖼️ [THUMB] Part count: \(parts.count)")
-                    if let firstPart = parts.first {
-                        //print("🖼️ [THUMB] First part id: \(firstPart.id)")
-                    }
-                } else {
-                    print("⚠️ [THUMB] No Part array in media")
-                }
+            if let firstMedia = media.first, firstMedia.Part == nil {
+                print("⚠️ [THUMB] No Part array in media")
             }
         } else {
             print("⚠️ [THUMB] No Media array in metadata")
@@ -6777,7 +6765,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // Check if next episode was prefetched
         // The cache holds the selected server's ratingKeys; another server's can collide.
         if let ratingKey = metadata.ratingKey, PlexAuthManager.shared.selectedServerURL == serverURL,
-           let cached = await PlexDataStore.shared.getCachedNextEpisode(for: ratingKey) {
+           let cached = PlexDataStore.shared.getCachedNextEpisode(for: ratingKey) {
             return cached
         }
 
@@ -6806,9 +6794,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 return nextEp
             }
 
-            // Debug: show what episodes and indexes we have
-            let episodeInfo = sortedEpisodes.map { "E\($0.index ?? -1): \($0.title ?? "?")" }
-
             // End of season - try next season
             guard let showKey = metadata.grandparentRatingKey,
                   let seasonIndex = metadata.parentIndex else {
@@ -6828,7 +6813,6 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
             guard let nextSeason = sortedSeasons.first(where: { ($0.index ?? 0) > seasonIndex }),
                   let nextSeasonKey = nextSeason.ratingKey else {
-                let seasonIndexes = sortedSeasons.compactMap { $0.index }
                 return nil
             }
 

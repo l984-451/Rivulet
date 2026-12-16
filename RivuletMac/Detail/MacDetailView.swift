@@ -104,7 +104,7 @@ struct MacDetailView: View {
                 Text(verbatim: tagline).font(.headline).foregroundStyle(.secondary)
             }
             if !summary.isEmpty {
-                (Text(verbatim: episode.map { $0.prefix + " " } ?? "").bold() + Text(verbatim: summary))
+                Text(AttributedString(boldPrefix: episode.map { $0.prefix + " " } ?? "", summary))
                     .font(.body)
                     .lineLimit(summaryExpanded ? nil : 4)
                     .textSelection(.enabled)

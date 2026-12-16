@@ -295,7 +295,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
             }
             if let playSession {
                 let device: String
-                if let found = EmbyProvider.queryValue("DeviceId", in: transcode) { device = found } else { device = await client.deviceID }
+                if let found = EmbyProvider.queryValue("DeviceId", in: transcode) { device = found } else { device = client.deviceID }
                 provider.transcodeSessions.withLock { $0[playSession] = device }
             }
             url = transcode

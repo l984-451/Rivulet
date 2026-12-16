@@ -2293,8 +2293,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         }
 
         do {
-            let (_, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            _ = try await session.data(for: request)
         } catch {
             // Best-effort — don't block on failure
             print("[Plex] Failed to stop transcode session \(sessionId): \(error.localizedDescription)")

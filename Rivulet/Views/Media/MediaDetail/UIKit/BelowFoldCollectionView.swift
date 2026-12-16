@@ -1167,7 +1167,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     var detailsTopY: CGFloat {
         let reserve = MediaRowMetrics.focusGrowth / 2
         switch sectionKinds.first {
-        case .trailers?, .extras?, .episodes? where singleSeasonTitle != nil:
+        case .trailers?, .extras?:
+            return Self.logoTop + logoHeight + 134 - reserve
+        case .episodes? where singleSeasonTitle != nil:
             return Self.logoTop + logoHeight + 134 - reserve
         case .episodes?, nil:
             return Self.seasonPillTop(logoHeight: logoHeight) + 95.5 - reserve

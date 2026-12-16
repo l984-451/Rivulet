@@ -4103,7 +4103,7 @@ final class PlexHomeViewController: UIViewController {
         guard index >= 0 else { return nil }
         switch section.kind {
         case .watchlist: return section.watchlistItems[safe: index]?.id
-        case .searchPeople: return section.people[safe: index].map { "\($0.providerID)|\($0.id)" }
+        case .searchPeople: return section.people[safe: index].map { "\(String(describing: $0.providerID))|\($0.id)" }
         case .liveChannels: return section.liveCards[safe: index]?.id
         default: return section.items[safe: index].map { "\($0.ref.providerID)|\($0.ref.itemID)" }
         }
@@ -6026,8 +6026,8 @@ final class PlexHomeViewController: UIViewController {
     }
 
     private func presentPlayer(for item: PlexMetadata, fromBeginning: Bool, mediaID: String? = nil) {
-        Task { @MainActor in
-            guard let serverURL = authManager.selectedServerURL,
+        Task { @MainActor [weak self] in
+            guard let self, let serverURL = authManager.selectedServerURL,
                   let token = authManager.selectedServerToken else { return }
 
             let request = item.heroBackdropRequest(serverURL: serverURL, authToken: token)

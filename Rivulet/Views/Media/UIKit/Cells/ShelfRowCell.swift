@@ -760,21 +760,22 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
         animate { header.transform = transform }
     }
 
+    func collectionView(_ collectionView: UICollectionView,
+                        shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
+        allowsFocusMove(from: context.previouslyFocusedIndexPath?.item, to: context.nextFocusedView,
+                        heading: context.focusHeading)
+    }
+
     /// Keep a Left press at the window edge from escaping to the sidebar
     /// while older items exist offscreen-left (they're virtualized out of the
     /// focus chain). Mirror of the home's orthogonal-row interceptor: block
     /// the escape, shift the window one pitch, and let the engine re-poll.
-    func collectionView(_ collectionView: UICollectionView,
-                        shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
-        guard context.focusHeading == .left,
-              let prev = context.previouslyFocusedIndexPath,
-              prev.item > 0
+    func allowsFocusMove(from item: Int?, to next: UIView?, heading: UIFocusHeading) -> Bool {
+        guard heading == .left, let item, item > 0,
+              next?.isDescendant(of: rowCollectionView) != true
         else { return true }
-        let nextIsInside = context.nextFocusedView?.isDescendant(of: collectionView) ?? false
-        guard !nextIsInside else { return true }
 
-        setOffset(clampedTo: snappedOffset(toShow: prev.item - 1), animated: false)
-        collectionView.layoutIfNeeded()
+        prepareFocusRestoreLayout(on: item - 1)
         DispatchQueue.main.async { [weak self] in
             self?.setNeedsFocusUpdate()
             self?.updateFocusIfNeeded()

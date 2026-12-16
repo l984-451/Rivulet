@@ -8,6 +8,10 @@ extension EnvironmentValues {
     @Entry var openAccount: () -> Void = {}
     /// Shows the Downloads list. The root view sets it.
     @Entry var openDownloads: () -> Void = {}
+    /// Opens Plex sign-in. The root view sets it and presents the sheet, because the prompt
+    /// that asks goes away the moment a server connects and would take the sheet, with its
+    /// profile picker, along with it.
+    @Entry var openPlexSignIn: () -> Void = {}
     /// Per-tab namespace for the poster-to-detail zoom. The root sets one per NavigationStack.
     @Entry var plexZoomNamespace: Namespace.ID? = nil
     /// Prefix for zoom source ids, so the same item in two rows (or the hero) has distinct sources.

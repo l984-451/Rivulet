@@ -1194,7 +1194,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     // MARK: - Progress Reporting
 
     /// Report playback progress to Plex. `sessionIdentifier` ties the timeline to a
-    /// direct-play session (#423). Returns the server's reason when it has ended the session.
+    /// direct-play session (#423). Returns what the reply asks of the player, if anything.
     @discardableResult
     func reportProgress(
         serverURL: String,
@@ -1205,7 +1205,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         duration: Int? = nil,
         sessionIdentifier: String? = nil,
         reportingTimeout: Duration? = nil
-    ) async throws -> String? {
+    ) async throws -> ServerSessionChange? {
         defer { forgetRecentReads() }
         guard var components = URLComponents(string: "\(serverURL)/:/timeline") else {
             throw PlexAPIError.invalidURL
@@ -1255,14 +1255,20 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         guard (200...299).contains(httpResponse.statusCode) else {
             throw PlexAPIError.httpError(statusCode: httpResponse.statusCode, data: data)
         }
-        return Self.timelineTermination(in: data)
+        return await sessionChange(in: data, sessionIdentifier: sessionIdentifier, state: state, authToken: authToken)
     }
 
     /// The timeline reply carries `terminationCode` / `terminationText` once the
     /// server has ended the session (dashboard Stop, paused too long).
     nonisolated static func timelineTermination(in data: Data) -> String? {
-        guard let container = try? JSONDecoder().decode(TimelineReply.self, from: data).MediaContainer,
-              container.terminationCode != nil || container.terminationText != nil else { return nil }
+        timelineReply(in: data).flatMap { $0.isEnded ? terminationReason($0) : nil }
+    }
+
+    nonisolated private static func timelineReply(in data: Data) -> TimelineReply.Container? {
+        try? JSONDecoder().decode(TimelineReply.self, from: data).MediaContainer
+    }
+
+    nonisolated private static func terminationReason(_ container: TimelineReply.Container) -> String {
         let text = container.terminationText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? String(localized: "Your Plex server stopped this stream.") : text
     }
@@ -1271,6 +1277,9 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         nonisolated struct Container: Decodable {
             let terminationCode: Int?
             let terminationText: String?
+            /// A new decision for the session: Plex's own apps restart playback on it.
+            let mdeDecisionCode: Int?
+            var isEnded: Bool { terminationCode != nil || terminationText != nil }
         }
         let MediaContainer: Container
     }
@@ -2298,51 +2307,96 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     @discardableResult
     func openDirectPlaySession(serverURL: String, authToken: String, ratingKey: String,
                                mediaIndex: Int, sessionIdentifier: String) async -> Bool {
-        guard var components = URLComponents(string: "\(serverURL)/video/:/transcode/universal/decision") else { return false }
+        guard let data = await directPlayDecision(serverURL: serverURL, authToken: authToken, ratingKey: ratingKey,
+                                                  mediaIndex: mediaIndex, sessionIdentifier: sessionIdentifier)
+        else { return false }
+        let refused = Self.refusesDirectPlay(data)
+        if refused {
+            DiagLog.notice(.playback, "Direct-play decision refused: \(Self.directPlayDecisionText(data) ?? "no reason given")")
+        } else {
+            playSessions.opened(sessionIdentifier, serverURL: serverURL, ratingKey: ratingKey, mediaIndex: mediaIndex)
+        }
+        return refused
+    }
+
+    /// Direct-play sessions this app opened, for `termination(in:)`.
+    let playSessions = PlexPlaySessions()
+
+    private func directPlayDecision(serverURL: String, authToken: String, ratingKey: String,
+                                    mediaIndex: Int, sessionIdentifier: String) async -> Data? {
+        guard var components = URLComponents(string: "\(serverURL)/video/:/transcode/universal/decision") else { return nil }
         components.queryItems = [
             URLQueryItem(name: "path", value: "/library/metadata/\(ratingKey)"),
             URLQueryItem(name: "mediaIndex", value: String(mediaIndex)),
             URLQueryItem(name: "partIndex", value: "0"),
             URLQueryItem(name: "protocol", value: "http"),
+            // Plex's own apps' shape: a decision that can fall back to a conversion, so a re-decision
+            // (a remote stream's bandwidth changing, #572) has somewhere to go instead of ending the session.
+            URLQueryItem(name: "hasMDE", value: "1"),
             URLQueryItem(name: "directPlay", value: "1"),
-            URLQueryItem(name: "directStream", value: "0"),
+            URLQueryItem(name: "directStream", value: "1"),
+            URLQueryItem(name: "directStreamAudio", value: "1"),
+            URLQueryItem(name: "session", value: sessionIdentifier),
+            // With hasMDE, a part with a selected subtitle answers 400 unless the client says how it shows it.
+            URLQueryItem(name: "subtitles", value: "none"),
             URLQueryItem(name: "X-Plex-Client-Profile-Name", value: "Generic"),
             URLQueryItem(name: "X-Plex-Client-Profile-Extra", value: [
                 "add-direct-play-profile(type=videoProfile&protocol=http&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
                 // Plex's online trailers are `protocol="mp4"`; without this the server refuses them (#783).
                 "add-direct-play-profile(type=videoProfile&protocol=mp4&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
                 "add-direct-play-profile(type=subtitleProfile&container=*&subtitleCodec=*)",
+                "add-transcode-target(type=videoProfile&context=streaming&protocol=http&container=mkv&videoCodec=h264&audioCodec=aac)",
                 "add-settings(DirectPlayStreamSelection=true)"
             ].joined(separator: "+")),
             URLQueryItem(name: "X-Plex-Session-Identifier", value: sessionIdentifier)
         ]
-        guard let url = PlexLiveTVChannel.finalizedLiveURL(components) else { return false }
+        guard let url = PlexLiveTVChannel.finalizedLiveURL(components) else { return nil }
         var headers = plexHeaders(authToken: authToken)
         headers["X-Plex-Session-Identifier"] = sessionIdentifier
         headers["Accept"] = "application/json"
-        guard let data = try? await requestData(url, method: "GET", headers: headers) else { return false }
-        let refused = Self.refusesDirectPlay(data)
-        if refused {
-            DiagLog.notice(.playback, "Direct-play decision refused: \(Self.directPlayDecisionText(data) ?? "no reason given")")
+        return try? await requestData(url, method: "GET", headers: headers)
+    }
+
+    /// What a timeline reply asks of the player. A new decision, or an end nobody asked for, on a
+    /// direct-play session this app opened reruns its decision under the same id (#572): still direct
+    /// play carries on, a refusal hands the player to the transcode.
+    func sessionChange(in data: Data, sessionIdentifier: String?, state: String, authToken: String) async -> ServerSessionChange? {
+        if state == "stopped", let sessionIdentifier { playSessions.ended(sessionIdentifier) }
+        guard let reply = Self.timelineReply(in: data) else { return nil }
+        let ended: ServerSessionChange? = reply.isEnded ? .ended(reason: Self.terminationReason(reply)) : nil
+        guard let sessionIdentifier, reply.isEnded ? !PlexPlaySessions.wasAsked(code: reply.terminationCode) : reply.mdeDecisionCode != nil,
+              let session = playSessions.claimReopen(sessionIdentifier) else { return ended }
+        let code = reply.terminationCode ?? reply.mdeDecisionCode ?? 0
+        guard let decision = await directPlayDecision(serverURL: session.serverURL, authToken: authToken, ratingKey: session.ratingKey,
+                                                      mediaIndex: session.mediaIndex, sessionIdentifier: sessionIdentifier)
+        else { return ended }
+        if Self.refusesDirectPlay(decision) {
+            let reason = Self.directPlayDecisionText(decision) ?? String(localized: "Your Plex server stopped this stream.")
+            DiagLog.notice(.playback, "Plex withdrew direct play (\(code): \(reason))")
+            playSessions.ended(sessionIdentifier)
+            return .withdrewDirectPlay(reason: reason)
         }
-        return refused
+        DiagLog.notice(.playback, "Plex re-decided the play session (\(code)); still direct play")
+        return nil
     }
 
     /// The server's reason for its decision, for the log.
     nonisolated static func directPlayDecisionText(_ data: Data) -> String? {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let container = body["MediaContainer"] as? [String: Any] else { return nil }
-        let general = container["generalDecisionText"] as? String
+        let general = container["generalDecisionText"] as? String ?? container["mdeDecisionText"] as? String
         let direct = container["directPlayDecisionText"] as? String
         return container["directPlayDecisionCode"] as? Int == 1000 ? general : direct ?? general
     }
 
     /// Measured on PMS 1.43.5: an allowed decision carries `generalDecisionCode` 1000. A remote
     /// bandwidth limit answers 2000 while `directPlayDecisionCode` still says 1000, so read the general code.
+    /// A `hasMDE` decision carries only `mdeDecisionCode` (PMS 1.43.6).
     nonisolated static func refusesDirectPlay(_ data: Data) -> Bool {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let container = body["MediaContainer"] as? [String: Any],
-              let code = container["generalDecisionCode"] as? Int ?? container["directPlayDecisionCode"] as? Int
+              let code = container["generalDecisionCode"] as? Int ?? container["mdeDecisionCode"] as? Int
+                  ?? container["directPlayDecisionCode"] as? Int
         else { return false }
         return code != 1000
     }

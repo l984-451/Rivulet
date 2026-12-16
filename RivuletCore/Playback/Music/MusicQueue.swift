@@ -848,7 +848,7 @@ final class MusicQueue: ObservableObject {
     }
 
     /// One report for the timeline, built for the track it reports now.
-    private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> String? {
+    private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> ServerSessionChange? {
         guard let track = reportTrack else { return { nil } }
         if let reporter {
             let ledger = reportLedger, key = reportKey
@@ -861,7 +861,7 @@ final class MusicQueue: ObservableObject {
             let result = await PlexProgressReporter.shared.reportProgress(
                 ratingKey: track.ref.itemID, time: time, duration: duration,
                 state: state.rawValue, forceReport: state == .stopped)
-            if case .sent(let termination) = result { return termination }
+            if case .sent(let change) = result { return change }
             return nil
         }
     }

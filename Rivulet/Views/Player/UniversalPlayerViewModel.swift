@@ -779,6 +779,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             self?.timelineReport(state, at: time) ?? { nil }
         }
         timeline.onTerminated = { [weak self] in self?.endForServerTermination($0) }
+        timeline.onDirectPlayWithdrawn = { [weak self] in self?.serverWithdrewDirectPlay($0) }
         return timeline
     }()
     /// `.provider` only: the play session's reporter. Recreated when the
@@ -3586,6 +3587,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// First half of moving onto an HLS URL: stops the outgoing Plex transcode and any
     /// Aether session, and points the session at the new URL. The caller preflights.
     func beginHLSSwitch(to hls: (url: URL, headers: [String: String], sessionId: String?)) {
+        // The timeline keeps this id on the transcode: a re-decision must not reopen direct play under it.
+        PlexNetworkManager.shared.playSessions.ended(plexPlaybackSessionIdentifier)
         stopOutgoingTranscode()
         cancelAetherStallWatchdog()
         // Left running, Aether keeps its audio under the AVPlayer and holds the
@@ -7395,7 +7398,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         timeline.tick(time, force: force)
     }
 
-    private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> String? {
+    private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> ServerSessionChange? {
         if case .provider = source {
             let reportState: String
             switch state {
@@ -7428,7 +7431,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         return timeline.enqueue(report)
     }
 
-    private func preparePlexReport(time: TimeInterval, state: String, force: Bool) -> (@MainActor @Sendable () async -> String?)? {
+    private func preparePlexReport(time: TimeInterval, state: String, force: Bool) -> (@MainActor @Sendable () async -> ServerSessionChange?)? {
         guard !isPlayingCinemaExtra, !serverEndedPlayback else { return nil }
         if state == "stopped" {
             if plexStopDelivery == nil { plexStopDelivery = PlexStopDelivery() }
@@ -7454,11 +7457,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                     forceReport: force, sessionIdentifier: sessionIdentifier, server: server)
             }
             if case .failed(let pending) = result { stopDelivery?.pendingReport = pending }
-            guard case .sent(let terminated) = result else { return nil }
+            guard case .sent(let change) = result else { return nil }
             stopDelivery?.delivered = true
             stopDelivery?.pendingReport = nil
             if state == "stopped" { stopDelivery?.requiresWatchedUpdate = wasWatched }
-            return terminated
+            return change
         }
     }
 
@@ -7542,6 +7545,13 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// What the transcode asks for when it stands in for the file, from the user's quality setting.
     private var fallbackStep: QualityStep? {
         QualityDecision.fallbackStep(setting: qualityChoice, measuredKbps: lastThroughput?.kbps)
+    }
+
+    /// The server took back direct play mid-play (#572): its transcode carries on from the playhead.
+    private func serverWithdrewDirectPlay(_ reason: String) {
+        guard canFallBackToTranscodeAfterOriginalFailure else { return endForServerTermination(reason) }
+        recoverFromOriginalFailure(reason: "direct_play_withdrawn")
+        showDirectPlayRefusedNotice()
     }
 
     /// The server stopped this stream (dashboard Stop, paused too long): stop and show its reason (#403).
@@ -7629,7 +7639,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         return playbackReports.enqueue { _ = await report() }
     }
 
-    private func prepareProviderReport(_ state: String, at position: TimeInterval) -> (@MainActor @Sendable () async -> String?)? {
+    private func prepareProviderReport(_ state: String, at position: TimeInterval) -> (@MainActor @Sendable () async -> ServerSessionChange?)? {
         guard let reporter = providerReporter else { return nil }
         let ledger = providerReportLedger, key = providerReportingKey, timeout = providerReportTimeout
         return {

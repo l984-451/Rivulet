@@ -395,9 +395,9 @@ final class PlexSession: ObservableObject {
         )
     }
 
-    /// Returns the server's reason when it has ended this play session (#403).
+    /// Returns what the server's reply asks of the player (#403, #572).
     @discardableResult
-    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String? {
+    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? {
         guard let key = request.item.ratingKey else { return nil }
         let at = Date()
         let offsetMs = Int(time * 1000)
@@ -406,7 +406,7 @@ final class PlexSession: ObservableObject {
         }
         guard !request.serverURL.isEmpty else { return nil }
         do {
-            let terminated = try await network.reportProgress(
+            let change = try await network.reportProgress(
                 serverURL: request.serverURL,
                 authToken: request.token,
                 ratingKey: key,
@@ -417,7 +417,7 @@ final class PlexSession: ObservableObject {
                 reportingTimeout: PlaybackReportTimeout.duration
             )
             if let owner = plexProviderID(of: request) { ClientHost.offline.progressReached(owner, itemID: key, at: at) }
-            return terminated
+            return change
         } catch {
             if let owner = plexProviderID(of: request) {
                 ClientHost.offline.recordProgress(providerID: owner, itemID: key, offsetMs: offsetMs,

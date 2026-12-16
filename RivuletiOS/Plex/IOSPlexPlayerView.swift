@@ -56,6 +56,12 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
             return { await plex.reportProgress(for: request, time: position, state: state.rawValue) }
         }
         timeline.onTerminated = { [weak self] in self?.endForServerTermination($0) }
+        // The server took back direct play mid-play (#572): its transcode carries on from the playhead.
+        timeline.onDirectPlayWithdrawn = { [weak self] reason in
+            guard let self else { return }
+            guard let step = fallBackToTranscode() else { return endForServerTermination(reason) }
+            notice = ServerRefusal.directPlayRefusedNotice(convertingTo: step)
+        }
         return timeline
     }()
     private var stallTracker = StallTracker()

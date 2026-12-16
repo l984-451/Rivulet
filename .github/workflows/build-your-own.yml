@@ -31,10 +31,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Same Xcode as the release builds: codemagic.yaml's `xcode:` pin.
+      # Same Xcode as the release builds: the `.xcode-version` pin.
       - name: Select Xcode
         run: |
-          VERSION="$(awk '/^ *xcode:/ {print $2; exit}' codemagic.yaml)"
+          VERSION="$(cat .xcode-version)"
           sudo xcode-select -s "/Applications/Xcode_$VERSION.app/Contents/Developer"
           xcodebuild -version
 

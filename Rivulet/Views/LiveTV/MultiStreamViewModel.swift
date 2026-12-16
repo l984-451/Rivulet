@@ -34,6 +34,9 @@ final class MultiStreamViewModel: ObservableObject {
         /// releases an unreported grab after its 300s rolling timer. A slot
         /// that adopted a running session keeps that session's keepalive.
         var liveKeepalive = PlexLiveTimelineKeepalive()
+        /// An adopted Start from Beginning session's recording and lag, handed back on detach.
+        var recordingStart: LiveRecordingStart?
+        var liveLag: TimeInterval = 0
 
         var playbackState: UniversalPlaybackState
         var currentProgram: UnifiedProgram?
@@ -212,6 +215,8 @@ final class MultiStreamViewModel: ObservableObject {
             channel: session.channel,
             aetherPlayer: session.player,
             liveKeepalive: session.keepalive,
+            recordingStart: session.recordingStart,
+            liveLag: session.liveLag,
             playbackState: .playing,
             isMuted: isMuted
         )
@@ -430,7 +435,8 @@ final class MultiStreamViewModel: ObservableObject {
         dropSlot(at: index)
         return LiveTVSessionHandoff(channel: slot.channel, player: slot.aetherPlayer,
                                     keepalive: slot.liveKeepalive,
-                                    isNativeHLSRoute: slot.aetherPlayer.isOnNativeLiveRoute)
+                                    isNativeHLSRoute: slot.aetherPlayer.isOnNativeLiveRoute,
+                                    recordingStart: slot.recordingStart, liveLag: slot.liveLag)
     }
 
     /// Forget the tile at `index` (already stopped or handed off) and settle
@@ -856,6 +862,9 @@ final class MultiStreamViewModel: ObservableObject {
 
         stalledStateSince[slotId] = Date()
         streams[slotIndex].playbackState = .loading
+        // A recovery joins at live, not the recording.
+        streams[slotIndex].recordingStart = nil
+        streams[slotIndex].liveLag = 0
 
         let breadcrumb = Breadcrumb(level: .info, category: "livetv_playback")
         breadcrumb.message = "Auto-recovering Live TV stream"

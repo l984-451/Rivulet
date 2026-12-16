@@ -388,6 +388,8 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         if let adopted {
             liveKeepalive = adopted.keepalive
             isNativeHLSRoute = adopted.isNativeHLSRoute
+            recordingStart = adopted.recordingStart
+            liveLag = adopted.liveLag
         }
         if aetherPlayer !== aether {
             aetherPlayer = aether
@@ -709,7 +711,8 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         aether.fillsScreen = false
 
         let handoff = LiveTVSessionHandoff(channel: channel, player: aether,
-                                           keepalive: liveKeepalive, isNativeHLSRoute: isNativeHLSRoute)
+                                           keepalive: liveKeepalive, isNativeHLSRoute: isNativeHLSRoute,
+                                           recordingStart: recordingStart, liveLag: liveLag)
         aetherPlayer = nil
         // The handed-off session keeps its keepalive; teardown stops this one.
         liveKeepalive = PlexLiveTimelineKeepalive()

@@ -409,6 +409,30 @@ final class ContentFilterManager: ObservableObject {
         return SpokenWordAlignment.merged(spans)
     }
 
+    /// The heard words with the filtered language masked for generated
+    /// captions: every word a mute match covers becomes asterisks,
+    /// punctuation and length kept. Mirrors the audio mute's settings.
+    func maskedWords(for words: [SpokenWord]) -> [SpokenWord] {
+        guard isEnabled, !isPaused else { return words }
+        var owner: [Int] = []   // token index -> word index
+        for (index, word) in words.enumerated() {
+            owner += Array(repeating: index, count: ProfanityDictionary.tokens(of: word.text).count)
+        }
+        let text = words.map(\.text).joined(separator: " ")
+        var masked: Set<Int> = []
+        for match in ProfanityDictionary.matches(in: text, customTerms: customWords)
+        where match.mutes(enabledCategories: enabledCategories, profanityThreshold: profanityThreshold),
+              match.tokens.upperBound <= owner.count {
+            masked.formUnion(match.tokens.map { owner[$0] })
+        }
+        guard !masked.isEmpty else { return words }
+        return words.enumerated().map { index, word in
+            guard masked.contains(index) else { return word }
+            let maskedText = String(word.text.map { $0.isLetter || $0.isNumber ? "*" : $0 })
+            return SpokenWord(text: maskedText, start: word.start, end: word.end, confidence: word.confidence)
+        }
+    }
+
     // MARK: - Loading
 
     /// Restore the cached list for this title, then refresh it from the source.

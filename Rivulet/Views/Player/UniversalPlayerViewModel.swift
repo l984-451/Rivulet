@@ -1492,7 +1492,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     }
 
     private func generatedCues() -> [AetherSubtitleCue] {
-        SpeechCaptions.lines(from: heardWords.words).map { line in
+        SpeechCaptions.lines(from: contentFilter.maskedWords(for: heardWords.words)).map { line in
             AetherSubtitleCue(id: Int(line.start * 1000), startTime: line.start, endTime: line.end, body: .text(line.text))
         }
     }

@@ -41,6 +41,17 @@ final class ServerDataStoreTests: XCTestCase {
                  items: [JellyfinFixtures.mediaItem(itemID)])
     }
 
+    func test_row_carriesThePagingKey_andSurvivesTheCache() throws {
+        let hub = MediaHub(id: "lib.recentlyAdded", providerID: "jellyfin:srv", title: "T", style: .shelf, items: [],
+                           pagingKey: "Items?parentId=lib")
+        let row = ServerDataStore.row(hub)
+        XCTAssertEqual(row.pagingKey, "Items?parentId=lib")
+        let decoded = try JSONDecoder().decode(CachedHomeHub.self, from: JSONEncoder().encode(row))
+        XCTAssertEqual(decoded.pagingKey, "Items?parentId=lib")
+        let old = #"{"id":"a","title":"T","isContinueWatching":false,"items":[]}"#
+        XCTAssertNil(try JSONDecoder().decode(CachedHomeHub.self, from: Data(old.utf8)).pagingKey)
+    }
+
     func test_load_keepsVideoPhotoAndMusicLibraries() async {
         jellyfin.libraryList = [library("m", .movies), library("t", .shows), library("mu", .music),
                                 library("p", .photos), library("x", .mixed), library("l", .liveTV)]

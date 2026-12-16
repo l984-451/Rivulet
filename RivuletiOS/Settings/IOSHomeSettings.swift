@@ -80,44 +80,37 @@ private extension HeroSources.Source {
     var isFavorites: Bool { self == .favoriteMovies || self == .favoriteShows }
 }
 
-/// Account > Home > Rows: which rows Home shows and in what order. Drag the shown rows in Edit.
+/// Account > Home > Rows: which rows Home shows and in what order, one list to check and drag as Music's Edit.
 struct IOSHomeRowsSettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
     @State private var confirmingReset = false
 
     var body: some View {
         let entries = browse.homeRowEntries
-        let shown = entries.filter(\.isOn)
-        let hidden = entries.filter { !$0.isOn }
         List {
             Section {
-                ForEach(shown) { row($0) }
-                    .onMove { from, to in
-                        guard let i = from.first else { return }
-                        HomeRowOrder.move(shown[i].id, to: to > i ? to - 1 : to, among: shown.map(\.id))
+                ForEach(entries) { entry in
+                    IOSEditableRow(isOn: entry.isOn, toggle: { browse.setHomeRow(entry, shown: !entry.isOn, keepingPlace: true) }) {
+                        Text(verbatim: entry.title)
                     }
+                }
+                .onMove { from, to in
+                    guard let i = from.first else { return }
+                    HomeRowOrder.move(entries[i].id, to: to > i ? to - 1 : to, among: entries.map(\.id))
+                }
             } footer: {
                 Text("Choose what appears on Home and in what order.")
-            }
-            if !hidden.isEmpty {
-                Section("Hidden from Home") { ForEach(hidden) { row($0) } }
             }
             Section {
                 Button("Reset", role: .destructive) { confirmingReset = true }
             }
         }
+        .environment(\.editMode, .constant(.active))
         .navigationTitle("Rows")
-        .toolbar { EditButton() }
         .confirmationDialog("Reset Home Rows?", isPresented: $confirmingReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { browse.resetHomeRows() }
         } message: {
             Text("Every row from your servers comes back in the original order. Favorites and playlists are turned off.")
-        }
-    }
-
-    private func row(_ entry: HomeRowEntry) -> some View {
-        Toggle(isOn: Binding(get: { entry.isOn }, set: { browse.setHomeRow(entry, shown: $0) })) {
-            Text(verbatim: entry.title)
         }
     }
 }

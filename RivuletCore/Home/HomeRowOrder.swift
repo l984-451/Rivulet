@@ -59,6 +59,15 @@ nonisolated enum HomeRowOrder {
         (shownKeys + saved.filter { !shownKeys.contains($0) }).filter { $0 != key }
     }
 
+    /// Saves `keys` as listed, so a row switched on or off stays where it is (iOS's one list).
+    static func keep(_ keys: [String]) {
+        save(kept(keys, saved: savedKeys))
+    }
+
+    static func kept(_ keys: [String], saved: [String]) -> [String] {
+        keys + saved.filter { !keys.contains($0) }
+    }
+
     /// Back to Home's own order.
     static func reset() {
         guard !savedKeys.isEmpty else { return }

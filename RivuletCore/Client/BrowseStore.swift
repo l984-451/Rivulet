@@ -50,6 +50,8 @@ final class BrowseStore: ObservableObject {
             reloadPersonalRows()
         }
     }
+    /// How the profile ordered its libraries under each server (`SidebarLibraryOrder`).
+    @Published var libraryOrder: [String] = SidebarLibraryOrder.stored()
     /// Bumped on a server or profile switch; the tab stacks rebuild on it.
     @Published private(set) var sessionGeneration = 0
     /// Providers where the account may delete media; asked once per session.
@@ -194,6 +196,7 @@ final class BrowseStore: ObservableObject {
     func contentSessionChanged() {
         favoriteOverrides = [:]
         hiddenSidebarLibraries = SidebarLibraryVisibility.stored()
+        libraryOrder = SidebarLibraryOrder.stored()
         sessionGeneration += 1
     }
 

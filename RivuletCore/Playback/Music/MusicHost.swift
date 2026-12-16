@@ -18,4 +18,8 @@ enum MusicHost {
     static var preferOutputChannels: @Sendable (_ channels: Int) -> Void = { _ in }
     /// The Now Playing card's cover for a track's artwork URL.
     static var nowPlayingArtwork: (_ url: URL) async -> MPMediaItemArtwork? = { _ in nil }
+    /// A downloaded track's file, nil when it is not saved. Installed where downloads exist.
+    static var localFile: @MainActor (MediaItemRef) -> URL? = { _ in nil }
+    /// Everything downloaded, for the Downloaded pages.
+    static var downloadedMusic: @MainActor () -> DownloadedMusic = { .empty }
 }

@@ -564,10 +564,15 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         serverURL: String,
         authToken: String,
         sectionId: String,
-        followCollectionMode: Bool = false
+        followCollectionMode: Bool = false,
+        type: Int? = nil
     ) async throws -> [PlexFirstCharacter] {
         // Must match the grid's own includeCollections, or the letter offsets drift.
-        let query = followCollectionMode ? "?includeCollections=1" : ""
+        var params: [String] = []
+        if followCollectionMode { params.append("includeCollections=1") }
+        // Music lists artists (8), albums (9) or tracks (10) from one section.
+        if let type { params.append("type=\(type)") }
+        let query = params.isEmpty ? "" : "?" + params.joined(separator: "&")
         guard let url = URL(string: "\(serverURL)/library/sections/\(sectionId)/firstCharacter\(query)") else {
             throw PlexAPIError.invalidURL
         }

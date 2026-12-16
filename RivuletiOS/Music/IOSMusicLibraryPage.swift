@@ -4,13 +4,16 @@
 import Combine
 import SwiftUI
 
-/// Library shortcuts stay available while the recent albums load.
+/// The Music tab's one page: Apple Music's Library rows, then Home's shelves and Recently Added.
+/// The rows stay usable while the shelves load.
 struct IOSMusicLibraryPage: View {
     let library: MediaLibrary
     /// Only a tab root shows the avatar; a page pushed from the Library list does not.
     var showsAccount = false
     @EnvironmentObject private var browse: BrowseStore
     @StateObject private var recent: MusicListingModel
+    @State private var played: [MusicItem] = []
+    @State private var mostPlayed: [MusicAlbum] = []
     @State private var editing = false
     @AppStorage("iosMusicShortcuts") private var shortcuts = MusicShortcut.allCases.map(\.rawValue).joined(separator: ",")
 
@@ -29,35 +32,21 @@ struct IOSMusicLibraryPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(visible, id: \.self) { item in
-                    shortcut(item.title, symbol: item.symbol, route: item.route(in: library))
-                }
-
-                NavigationLink(value: IOSMusicRoute.destination(library, .recentlyAdded)) {
-                    HStack(spacing: 6) {
-                        Text("Recently Added").font(.title2.bold())
-                        Image(systemName: "chevron.right").font(.body.bold()).foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    ForEach(visible, id: \.self) { item in
+                        IOSMusicShortcutRow(title: item.title, symbol: item.symbol, route: item.route(in: library))
                     }
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 26)
-                .padding(.bottom, 14)
-                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 20)
 
-                if recent.entries.isEmpty {
-                    IOSMusicStatus(isLoading: recent.isLoading, failed: recent.failed, isEmpty: true) { recent.refresh() }
-                        .frame(maxWidth: .infinity, minHeight: 120)
-                } else {
-                    LazyVGrid(columns: IOSMusicTile.columns, spacing: 18) {
-                        ForEach(recent.entries.prefix(24), id: \.ref) { entry in
-                            if case .album(let album) = entry {
-                                IOSAlbumLink(album: album, subtitle: album.artistName)
-                            }
-                        }
-                    }
+                if !played.isEmpty {
+                    shelf("Recently Played", scope: "musicPlayed", played) { tile($0) }
                 }
+                if !mostPlayed.isEmpty {
+                    shelf("Most Played", scope: "musicMostPlayed", mostPlayed) { IOSAlbumLink(album: $0, subtitle: $0.artistName) }
+                }
+                recentlyAdded
             }
-            .padding(.horizontal, 20)
             .padding(.bottom, 20)
         }
         .navigationBarTitleDisplayMode(.large)
@@ -71,14 +60,107 @@ struct IOSMusicLibraryPage: View {
         .sheet(isPresented: $editing) {
             MusicShortcutEditor(visible: visible) { shortcuts = $0.map(\.rawValue).joined(separator: ",") }
         }
-        .refreshable { recent.refresh() }
+        .refreshable {
+            recent.refresh()
+            await loadShelves()
+        }
         .onChange(of: MusicProviderRegistry.shared.generation) { recent.refresh() }
+        .task(id: MusicProviderRegistry.shared.generation) { await loadShelves() }
     }
 
-    private func shortcut(_ title: String, symbol: String, route: IOSMusicRoute) -> some View {
+    private var recentlyAdded: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Recently Added").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+
+            if recent.entries.isEmpty {
+                IOSMusicStatus(isLoading: recent.isLoading, failed: recent.failed, isEmpty: true) { recent.refresh() }
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                LazyVGrid(columns: IOSMusicTile.columns, spacing: 18) {
+                    // Apple's grid keeps going as it scrolls; there is no separate page.
+                    ForEach(recent.entries.enumerated(), id: \.element.ref) { index, entry in
+                        if case .album(let album) = entry {
+                            IOSAlbumLink(album: album, subtitle: album.artistName)
+                                .onAppear { recent.loadMoreIfNeeded(displaying: index) }
+                        }
+                    }
+                }
+                .environment(\.plexZoomScope, "musicRecent")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 26)
+    }
+
+    /// A Home-style shelf: a header over a row of 162 pt tiles that rests on a tile edge.
+    private func shelf<Item: Identifiable, Tile: View>(_ title: LocalizedStringKey, scope: String, _ items: [Item],
+                                                      @ViewBuilder tile: @escaping (Item) -> Tile) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title2.bold()).padding(.horizontal, 20).accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(items) { tile($0).frame(width: 162) }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+        }
+        .padding(.top, 26)
+        .environment(\.plexZoomScope, scope)
+    }
+
+    @ViewBuilder
+    private func tile(_ item: MusicItem) -> some View {
+        switch item {
+        case .album(let album):
+            IOSAlbumLink(album: album, subtitle: album.artistName)
+        case .artist(let artist):
+            NavigationLink(value: IOSMusicRoute.artist(artist)) {
+                IOSMusicTile(url: artist.artwork.poster, title: artist.name, isArtist: true)
+            }
+            .buttonStyle(.plain)
+        case .track(let track):
+            Button { MusicActions.play(tracks: [track]) } label: {
+                IOSMusicTile(url: track.artwork.poster, title: track.title, subtitle: track.artistName)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Recently Played is the server's; Most Played is its most played songs' albums. Either hides when it fails.
+    private func loadShelves() async {
+        guard let provider = MusicProviderRegistry.shared.provider(for: library.providerID) else { return }
+        async let recentItems = provider.recentlyPlayed(limit: 20)
+        async let top = provider.tracks(in: library, sort: .mostPlayed, filter: MusicFilter(),
+                                        page: Page(offset: 0, limit: 100))
+        var seen = Set<MediaItemRef>()
+        played = ((try? await recentItems) ?? []).filter { seen.insert($0.ref).inserted }
+        mostPlayed = Array(Self.albums(of: (try? await top)?.items ?? []).prefix(20))
+    }
+
+    /// The albums of `tracks`, in the order they first appear.
+    private static func albums(of tracks: [MusicTrack]) -> [MusicAlbum] {
+        var seen = Set<MediaItemRef>()
+        return tracks.compactMap { track in
+            guard let ref = track.albumRef, seen.insert(ref).inserted else { return nil }
+            return MusicAlbum(ref: ref, title: track.albumTitle ?? "", sortTitle: nil, artistRef: track.artistRef,
+                              artistName: track.artistName, year: nil, artwork: track.artwork, trackCount: nil,
+                              totalDuration: nil, genres: [], userState: .empty)
+        }
+    }
+}
+
+/// A Library row: a glyph, a title, a chevron, as Apple Music's Library and Downloaded pages.
+struct IOSMusicShortcutRow: View {
+    let title: String
+    let symbol: String
+    let route: IOSMusicRoute
+
+    var body: some View {
         NavigationLink(value: route) {
             HStack(spacing: 12) {
-                Image(systemName: symbol).foregroundStyle(.pink).frame(width: 30)
+                Image(systemName: symbol).frame(width: 30)
                 Text(title)
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
@@ -92,9 +174,28 @@ struct IOSMusicLibraryPage: View {
     }
 }
 
+/// Downloaded: the library's lists, narrowed to what is on this device.
+struct IOSMusicDownloadedView: View {
+    let library: MediaLibrary
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach([MusicLibraryDestination.playlists, .artists, .albums, .songs], id: \.self) { destination in
+                    IOSMusicShortcutRow(title: destination.title, symbol: destination.symbol ?? "music.note",
+                                        route: .destination(library, destination, filter: .downloads))
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .navigationTitle("Downloaded")
+        .navigationBarTitleDisplayMode(.large)
+    }
+}
+
 /// Stable keys keep the user's choice independent of the current language and server.
 private enum MusicShortcut: String, CaseIterable {
-    case playlists, artists, albums, songs, genres
+    case playlists, artists, albums, songs, genres, downloaded
 
     var destination: MusicLibraryDestination? {
         switch self {
@@ -102,15 +203,32 @@ private enum MusicShortcut: String, CaseIterable {
         case .artists: .artists
         case .albums: .albums
         case .songs: .songs
-        case .genres: nil
+        case .genres, .downloaded: nil
         }
     }
 
-    var title: String { destination?.title ?? String(localized: "Genres") }
-    var symbol: String { destination?.symbol ?? "guitars" }
+    var title: String {
+        switch self {
+        case .genres: String(localized: "Genres")
+        case .downloaded: String(localized: "Downloaded")
+        default: destination?.title ?? ""
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .genres: "guitars"
+        case .downloaded: "arrow.down.circle"
+        default: destination?.symbol ?? "music.note"
+        }
+    }
 
     func route(in library: MediaLibrary) -> IOSMusicRoute {
-        destination.map { .destination(library, $0) } ?? .genres(library)
+        switch self {
+        case .genres: .genres(library)
+        case .downloaded: .downloaded(library)
+        default: destination.map { .destination(library, $0) } ?? .genres(library)
+        }
     }
 }
 
@@ -212,9 +330,11 @@ extension View {
     func iosMusicDestinations() -> some View {
         navigationDestination(for: IOSMusicRoute.self) { route in
             switch route {
-            case .destination(let library, let destination): IOSMusicListView(library: library, destination: destination)
+            case .destination(let library, let destination, let filter):
+                IOSMusicListView(library: library, destination: destination, filter: filter)
             case .genres(let library): IOSMusicGenresView(library: library)
-            case .album(let album): IOSAlbumPage(album: album)
+            case .downloaded(let library): IOSMusicDownloadedView(library: library)
+            case .album(let album, let zoom): IOSAlbumPage(album: album).musicZoomDestination(zoom)
             case .artist(let artist): IOSArtistPage(artist: artist)
             case .playlist(let playlist): IOSPlaylistPage(playlist: playlist)
             }

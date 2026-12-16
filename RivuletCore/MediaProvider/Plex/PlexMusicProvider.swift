@@ -81,6 +81,24 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
         }
     }
 
+    /// The same endpoint type the lists use (8, 9, 10), so the counts add up to the list's own order.
+    func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter] {
+        try await plexCall {
+            try await networkManager.getLibraryFirstCharacters(
+                serverURL: serverURL, authToken: authToken, sectionId: library.id,
+                type: Self.sectionType(kind)
+            )
+        }
+    }
+
+    static func sectionType(_ kind: MusicKind) -> Int {
+        switch kind {
+        case .artist: 8
+        case .album: 9
+        case .track: 10
+        }
+    }
+
     func genres(in library: MediaLibrary) async throws -> [MusicGenre] {
         try await plexCall {
             try await networkManager.getGenres(
@@ -330,9 +348,9 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
                 sectionId: library.id,
                 start: page.offset,
                 size: page.limit,
-                sort: Self.sortString(sort, type: type),
+                sort: Self.sortString(sort, type: type, reversed: filter.reversed),
                 type: type,
-                filters: Self.filterItems(filter, type: type)
+                filters: Self.filterItems(filter, type: type, sort: sort)
             )
             return Self.paged(result.items.map(map), total: result.totalSize, page: page)
         }
@@ -347,7 +365,21 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
 
     /// Plex `sort` value for artists (8), albums (9), tracks (10) and playlists (15).
     /// The artist sorts are the server's own "Album Artist" keys.
-    static func sortString(_ sort: MusicSort, type: Int) -> String {
+    static func sortString(_ sort: MusicSort, type: Int, reversed: Bool = false) -> String {
+        let natural = naturalSortString(sort, type: type)
+        return reversed && sort != .random ? flipped(natural) : natural
+    }
+
+    /// Reverses a multi-key sort by flipping every key's direction.
+    static func flipped(_ sort: String) -> String {
+        sort.split(separator: ",").map { key -> String in
+            if key.hasSuffix(":desc") { return String(key.dropLast(5)) + ":asc" }
+            if key.hasSuffix(":asc") { return String(key.dropLast(4)) + ":desc" }
+            return key + ":desc"
+        }.joined(separator: ",")
+    }
+
+    private static func naturalSortString(_ sort: MusicSort, type: Int) -> String {
         let trackOrder = "track.absoluteIndex,track.index,track.titleSort,track.id"
         switch (sort, type) {
         case (.recentlyAdded, _): return "addedAt:desc"
@@ -362,13 +394,16 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
         case (.year, 9): return "year:desc,titleSort"
         case (.year, 10): return "album.year:desc,album.titleSort,\(trackOrder)"
         case (.album, 10): return "album.titleSort,album.year,\(trackOrder)"
+        case (.mostPlayed, 10): return "viewCount:desc,titleSort:asc"
         default: return "titleSort:asc"
         }
     }
 
     /// Plex filter query items. Genre ids come from the ALBUM genre directory.
-    static func filterItems(_ filter: MusicFilter, type: Int) -> [URLQueryItem] {
+    static func filterItems(_ filter: MusicFilter, type: Int, sort: MusicSort = .title) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
+        // ">>" is "greater than": most played leaves out tracks never played.
+        if sort == .mostPlayed, type == 10 { items.append(URLQueryItem(name: "viewCount>>", value: "0")) }
         if let genreID = filter.genreID {
             items.append(URLQueryItem(name: type == 9 ? "genre" : "album.genre", value: genreID))
         }

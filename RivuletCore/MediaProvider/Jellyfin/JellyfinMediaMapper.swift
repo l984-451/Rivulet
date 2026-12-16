@@ -73,7 +73,7 @@ enum JellyfinMediaMapper {
     }
 
     /// Jellyfin writes 7 fractional digits ("2024-05-11T12:34:56.1234567Z").
-    static func parseDate(_ string: String) -> Date? {
+    nonisolated static func parseDate(_ string: String) -> Date? {
         try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(string)
     }
 

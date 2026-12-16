@@ -63,6 +63,24 @@ nonisolated enum MusicLibraryDestination: Hashable, Sendable {
         }
     }
 
+    /// The Filter menu: everything, favorites where they apply, downloads.
+    var offersFilter: Bool {
+        switch self {
+        case .artists, .albums, .songs, .playlists: true
+        case .recentlyAdded, .genre: false
+        }
+    }
+
+    /// The Filter menu's first row.
+    var allTitle: String {
+        switch self {
+        case .playlists: String(localized: "All Playlists")
+        case .artists: String(localized: "All Artists")
+        case .songs: String(localized: "All Songs")
+        case .albums, .recentlyAdded, .genre: String(localized: "All Albums")
+        }
+    }
+
     /// Play and Shuffle over the whole list.
     var offersPlay: Bool {
         switch self {
@@ -70,6 +88,11 @@ nonisolated enum MusicLibraryDestination: Hashable, Sendable {
         case .artists, .albums, .songs, .genre: true
         }
     }
+}
+
+/// A list's Filter menu: everything, favorites, or what is on this device.
+nonisolated enum MusicListFilter: Hashable, Sendable {
+    case all, favorites, downloads
 }
 
 /// One row of a Music list.
@@ -123,6 +146,10 @@ final class MusicLibraryListing {
     private(set) var total: Int?
     private(set) var hasFailed = false
     var onChange: ((Change) -> Void)?
+    /// The A to Z index arrived or went away.
+    var onIndexChange: (() -> Void)?
+    /// Offsets per first letter, for a title-sorted Artists, Albums or Songs list with no filter.
+    private(set) var letterIndex: LibraryAlphabetIndex?
     /// The entry the UI has focus on, so a refresh can tell whether the account's new list lost it.
     var focusedRef: () -> MediaItemRef? = { nil }
     /// How long a reload waits before asking the server, so a sweep down a sidebar fetches only where it stops.
@@ -136,7 +163,8 @@ final class MusicLibraryListing {
     private var loadTask: Task<Void, Never>?
     /// Kept per category for the session. Every genre sorts as Albums.
     private var sorts: [MusicLibraryDestination: MusicSort] = [:]
-    private var favoritesOnly = Set<MusicLibraryDestination>()
+    private var filters: [MusicLibraryDestination: MusicListFilter] = [:]
+    private var reversedSorts = Set<MusicLibraryDestination>()
 
     init(libraryKey: String, libraryTitle: String, providerID: String? = nil) {
         self.libraryKey = libraryKey
@@ -164,24 +192,30 @@ final class MusicLibraryListing {
         return destination
     }
 
-    var isFavoritesOnly: Bool { favoritesOnly.contains(destination) }
+    var listFilter: MusicListFilter { filters[destination] ?? .all }
+    var isFavoritesOnly: Bool { listFilter == .favorites }
+    /// The sort runs against its natural direction (Z to A, oldest first).
+    var isReversed: Bool { reversedSorts.contains(sortKey) }
 
     private var filter: MusicFilter {
-        var filter = MusicFilter(favoritesOnly: isFavoritesOnly)
+        var filter = MusicFilter(favoritesOnly: isFavoritesOnly, reversed: isReversed)
         if case .genre(let genre) = destination { filter.genreID = genre.id }
         return filter
     }
 
     /// Starts the list over in `sort`.
-    func setSort(_ sort: MusicSort) {
+    func setSort(_ sort: MusicSort, reversed: Bool = false) {
         sorts[sortKey] = sort
+        if reversed { reversedSorts.insert(sortKey) } else { reversedSorts.remove(sortKey) }
         reload()
     }
 
-    func setFavoritesOnly(_ on: Bool) {
-        if on { favoritesOnly.insert(destination) } else { favoritesOnly.remove(destination) }
+    func setFilter(_ filter: MusicListFilter) {
+        filters[destination] = filter
         reload()
     }
+
+    func setFavoritesOnly(_ on: Bool) { setFilter(on ? .favorites : .all) }
 
     /// The header's count line, e.g. "42 albums"; nil while the first page loads.
     var countText: String? {
@@ -197,8 +231,9 @@ final class MusicLibraryListing {
     // MARK: - Loading
 
     /// Swaps the list to `destination`. Nothing is cached per destination, so a swap, a sort and a filter all start over.
-    func show(_ destination: MusicLibraryDestination) {
+    func show(_ destination: MusicLibraryDestination, filter: MusicListFilter? = nil) {
         self.destination = destination
+        if let filter { filters[destination] = filter }
         reload()
     }
 
@@ -211,6 +246,10 @@ final class MusicLibraryListing {
         nextPage = nil
         isLoadingPage = false
         hasFailed = false
+        if letterIndex != nil {
+            letterIndex = nil
+            onIndexChange?()
+        }
         onChange?(.reset)
 
         let generation = generation, settle = settle
@@ -219,8 +258,43 @@ final class MusicLibraryListing {
                 try? await Task.sleep(for: settle)
                 guard !Task.isCancelled else { return }
             }
-            await self?.loadPage(Page(offset: 0, limit: Self.pageSize), generation: generation)
+            guard let self else { return }
+            async let index: Void = loadLetterIndex(generation: generation)
+            await loadPage(Page(offset: 0, limit: Self.pageSize), generation: generation)
+            await index
         }
+    }
+
+    /// The server's counts per letter match only its own title order with nothing filtered out.
+    private func loadLetterIndex(generation: Int) async {
+        guard sort == .title, listFilter == .all, let source else { return }
+        let kind: MusicKind
+        switch destination {
+        case .artists: kind = .artist
+        case .albums: kind = .album
+        case .songs: kind = .track
+        case .recentlyAdded, .playlists, .genre: return
+        }
+        let reversed = isReversed
+        guard let counts = try? await source.provider.letterCounts(in: source.library, kind: kind),
+              !counts.isEmpty, generation == self.generation else { return }
+        letterIndex = LibraryAlphabetIndex(characters: counts, descending: reversed)
+        onIndexChange?()
+    }
+
+    /// Loads every row before `offset` and a page past it, so a jump to a letter lands on a loaded row.
+    // ponytail: one request for the whole gap; a sparse list if a far jump in a huge Songs list is too slow.
+    func loadThrough(_ offset: Int) async {
+        guard offset >= entries.count, let next = nextPage else { return }
+        loadTask?.cancel()
+        let page = Page(offset: next.offset, limit: offset - next.offset + Self.pageSize)
+        let generation = generation
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await loadPage(page, generation: generation)
+        }
+        loadTask = task
+        await task.value
     }
 
     /// An account change: the same list refetched under the user, so scroll and focus stay put.
@@ -283,11 +357,16 @@ final class MusicLibraryListing {
     }
 
     private func fetch(_ page: Page) async throws -> (entries: [MusicLibraryEntry], total: Int, next: Page?) {
+        if listFilter == .downloads {
+            let entries = downloadedEntries()
+            return (entries, entries.count, nil)
+        }
         guard let source else { throw MediaProviderError.unreachable }
         let (provider, library) = source
         switch destination {
         case .playlists:
-            let playlists = try await provider.playlists(in: library, sort: sort)
+            var playlists = try await provider.playlists(in: library, sort: sort)
+            if isReversed { playlists.reverse() }
             return (playlists.map(MusicLibraryEntry.playlist), playlists.count, nil)
         case .artists:
             let result = try await provider.artists(in: library, sort: sort, filter: filter, page: page)
@@ -299,6 +378,38 @@ final class MusicLibraryListing {
             let result = try await provider.albums(in: library, sort: sort, filter: filter, page: page)
             return (result.items.map(MusicLibraryEntry.album), result.total, result.nextPage)
         }
+    }
+
+    /// This server's downloads, read on the device so the list works offline.
+    // ponytail: listed by title only (Z to A when reversed); other sorts when someone asks.
+    private func downloadedEntries() -> [MusicLibraryEntry] {
+        let music = MusicHost.downloadedMusic()
+        let server = providerID ?? MusicProviderRegistry.shared.primaryProvider?.id
+        func here(_ ref: MediaItemRef) -> Bool { server == nil || ref.providerID == server }
+        let entries: [MusicLibraryEntry] = switch destination {
+        case .playlists: music.playlists.filter { here($0.ref) }.map(MusicLibraryEntry.playlist)
+        case .artists: music.artists.filter { here($0.ref) }.map(MusicLibraryEntry.artist)
+        case .songs: music.tracks.filter { here($0.ref) }.map(MusicLibraryEntry.track)
+        case .recentlyAdded, .albums, .genre: music.albums.filter { here($0.ref) }.map(MusicLibraryEntry.album)
+        }
+        return isReversed ? entries.reversed() : entries
+    }
+
+    /// The downloaded tracks under the listed rows, in list order.
+    private func downloadedTracks() -> [MusicTrack] {
+        let tracks = MusicHost.downloadedMusic().tracks
+        return entries.flatMap { entry -> [MusicTrack] in
+            switch entry {
+            case .track(let track): [track]
+            case .album(let album): tracks.filter { $0.albumRef == album.ref }.sorted(by: Self.albumOrder)
+            case .artist(let artist): tracks.filter { $0.artistRef == artist.ref }.sorted(by: Self.albumOrder)
+            case .playlist: []
+            }
+        }
+    }
+
+    private static func albumOrder(_ a: MusicTrack, _ b: MusicTrack) -> Bool {
+        (a.albumTitle ?? "", a.discNumber ?? 1, a.trackNumber ?? 0) < (b.albumTitle ?? "", b.discNumber ?? 1, b.trackNumber ?? 0)
     }
 
     // MARK: - Play
@@ -318,11 +429,13 @@ final class MusicLibraryListing {
 
     /// A row tap in Songs: the queue is the server's list from this row on, not the pages scrolled into view.
     func playSong(at index: Int) {
+        if listFilter == .downloads { return MusicActions.play(tracks: downloadedTracks(), startingAt: index) }
         MusicActions.play(tracks(sort: sort, from: index))
     }
 
     /// Header Play follows the order on screen; Shuffle asks the server for a random draw.
     func playAll(shuffled: Bool) {
+        if listFilter == .downloads { return MusicActions.play(tracks: downloadedTracks(), shuffled: shuffled) }
         // Favorite albums or artists: a track query cannot say that, so play what is listed.
         if destination != .songs, isFavoritesOnly {
             let listed = entries, source = source

@@ -21,6 +21,9 @@ nonisolated struct PlexPlaylist: Decodable, Hashable, Sendable {
     let leafCount: Int?
     let duration: Int?
     let smart: Bool?
+    let addedAt: Int?
+    let lastViewedAt: Int?
+    let updatedAt: Int?
 }
 
 nonisolated struct PlexPlaylistContainer: Decodable, Sendable {

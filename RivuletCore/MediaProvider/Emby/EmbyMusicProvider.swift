@@ -36,7 +36,8 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
     /// `UserData` fields make the play count and last-played date real (a list reports 0 otherwise).
     private static let trackFields = URLQueryItem(name: "Fields", value: "SortName,UserDataPlayCount,UserDataLastPlayedDate")
     /// `ProductionYear` and `ChildCount` are not on an album by default.
-    private static let containerFields = URLQueryItem(name: "Fields", value: "SortName,Genres,ChildCount,ProductionYear")
+    private static let containerFields = URLQueryItem(name: "Fields", value: "SortName,Genres,ChildCount,ProductionYear,DateCreated")
+    private static let detailFields = URLQueryItem(name: "Fields", value: "SortName,Genres,ChildCount,ProductionYear,DateCreated,PremiereDate,Studios")
 
     private func query(_ items: [URLQueryItem]) async throws -> EmbyQueryResult {
         try await client.get(itemsPath, items)
@@ -57,7 +58,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
             userQuery,
             URLQueryItem(name: "ParentId", value: library.id),
             URLQueryItem(name: "Fields", value: "SortName,Genres")
-        ] + Self.sortItems(sort, type: .artist) + Self.filterItems(filter) + Self.pageItems(page))
+        ] + Self.sortItems(sort, type: .artist, reversed: filter.reversed) + Self.filterItems(filter, sort: sort, type: .artist) + Self.pageItems(page))
         return paged(result, page) { EmbyMusicMapper.artist($0, providerID: id, baseURL: baseURL) }
     }
 
@@ -71,6 +72,35 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
                 page: Page) async throws -> PagedResult<MusicTrack> {
         let result = try await libraryItems(library, type: .track, sort: sort, filter: filter, page: page)
         return paged(result, page) { EmbyMusicMapper.track($0, providerID: id, baseURL: baseURL) }
+    }
+
+    /// Counts against the endpoint and item type each list uses; "#" is everything before "A".
+    /// Matching is on SortName with the leading article stripped, the predicate the lists sort by.
+    func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter] {
+        let path = kind == .artist ? "Artists/AlbumArtists" : itemsPath
+        var base = [userQuery,
+                    URLQueryItem(name: "ParentId", value: library.id),
+                    URLQueryItem(name: "Limit", value: "0"),
+                    URLQueryItem(name: "EnableTotalRecordCount", value: "true")]
+        if kind != .artist {
+            base += [URLQueryItem(name: "Recursive", value: "true"),
+                     URLQueryItem(name: "IncludeItemTypes", value: kind == .album ? "MusicAlbum" : "Audio")]
+        }
+        let buckets = [("#", URLQueryItem(name: "NameLessThan", value: "A"))]
+            + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { (String($0), URLQueryItem(name: "NameStartsWith", value: String($0))) }
+        let client = self.client
+        let query = base
+        return try await withThrowingTaskGroup(of: (Int, PlexFirstCharacter).self) { group in
+            for (index, bucket) in buckets.enumerated() {
+                group.addTask {
+                    let result: EmbyQueryResult = try await client.get(path, query + [bucket.1])
+                    return (index, PlexFirstCharacter(title: bucket.0, size: result.totalRecordCount ?? 0))
+                }
+            }
+            var counts: [(Int, PlexFirstCharacter)] = []
+            for try await count in group { counts.append(count) }
+            return counts.sorted { $0.0 < $1.0 }.map(\.1)
+        }
     }
 
     /// `MusicGenres` is global: it ignores `IncludeItemTypes` (the album-only list Jellyfin needs).
@@ -149,7 +179,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
             URLQueryItem(name: "IncludeItemTypes", value: "Playlist"),
             URLQueryItem(name: "SortBy", value: order.0),
             URLQueryItem(name: "SortOrder", value: order.1),
-            URLQueryItem(name: "Fields", value: "ChildCount")
+            URLQueryItem(name: "Fields", value: "ChildCount,DateCreated")
         ])
         return (result.items ?? []).map { EmbyMusicMapper.playlist($0, providerID: id, baseURL: baseURL) }
     }
@@ -194,12 +224,14 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
     }
 
     func albumDetail(for ref: MediaItemRef) async throws -> MusicAlbumDetail {
-        async let dto: EmbyItem = client.get("\(itemsPath)/\(ref.itemID)", [Self.containerFields])
+        async let dto: EmbyItem = client.get("\(itemsPath)/\(ref.itemID)", [Self.detailFields])
         async let tracks = tracks(for: ref)
         let album = try await dto
         return MusicAlbumDetail(
             album: EmbyMusicMapper.album(album, providerID: id, baseURL: baseURL),
-            tracks: try await tracks, genres: album.genres ?? [], contributors: []
+            tracks: try await tracks, genres: album.genres ?? [], contributors: [],
+            releaseDate: EmbyJSON.date(album.premiereDate),
+            studio: album.studios?.first?.name
         )
     }
 
@@ -306,7 +338,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
             URLQueryItem(name: "Recursive", value: "true"),
             URLQueryItem(name: "IncludeItemTypes", value: type == .album ? "MusicAlbum" : "Audio"),
             type == .album ? Self.containerFields : Self.trackFields
-        ] + Self.sortItems(sort, type: type) + Self.filterItems(filter) + Self.pageItems(page))
+        ] + Self.sortItems(sort, type: type, reversed: filter.reversed) + Self.filterItems(filter, sort: sort, type: type) + Self.pageItems(page))
     }
 
     private func paged<T: Sendable>(_ result: EmbyQueryResult, _ page: Page, _ map: (EmbyItem) -> T) -> PagedResult<T> {
@@ -326,7 +358,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
     /// and an unknown key is a 500, so the keys come only from here.
     // ponytail: no album-added date on a track, so the "recently added" track sorts order by each
     // file's own DateCreated.
-    static func sortItems(_ sort: MusicSort, type: ListType) -> [URLQueryItem] {
+    static func sortItems(_ sort: MusicSort, type: ListType, reversed: Bool = false) -> [URLQueryItem] {
         let trackOrder = "ParentIndexNumber,IndexNumber,SortName"
         let (by, order): (String, String) = switch (sort, type) {
         case (.random, _): ("Random", "Ascending")
@@ -337,16 +369,27 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
         case (.year, .album): ("ProductionYear,SortName", "Descending,Ascending")
         case (.year, .track): ("ProductionYear,Album,\(trackOrder)", "Descending,Ascending,Ascending,Ascending,Ascending")
         case (.album, .track): ("Album,\(trackOrder)", "Ascending,Ascending,Ascending,Ascending")
+        case (.mostPlayed, .track): ("PlayCount,SortName", "Descending,Ascending")
         default: ("SortName", "Ascending")
         }
-        return [URLQueryItem(name: "SortBy", value: by), URLQueryItem(name: "SortOrder", value: order)]
+        return [URLQueryItem(name: "SortBy", value: by),
+                URLQueryItem(name: "SortOrder", value: reversed && sort != .random ? flipped(order) : order)]
     }
 
     /// `GenreIds` is a comma list of the ids `genres(in:)` returned.
-    static func filterItems(_ filter: MusicFilter) -> [URLQueryItem] {
+    /// Reverses every key's direction, which reverses the whole order.
+    static func flipped(_ order: String) -> String {
+        order.split(separator: ",").map { $0 == "Ascending" ? "Descending" : "Ascending" }.joined(separator: ",")
+    }
+
+    /// Most played leaves out tracks never played.
+    static func filterItems(_ filter: MusicFilter, sort: MusicSort = .title, type: ListType = .track) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
         if let genreID = filter.genreID { items.append(URLQueryItem(name: "GenreIds", value: genreID)) }
-        if filter.favoritesOnly { items.append(URLQueryItem(name: "Filters", value: "IsFavorite")) }
+        var flags: [String] = []
+        if filter.favoritesOnly { flags.append("IsFavorite") }
+        if sort == .mostPlayed, type == .track { flags.append("IsPlayed") }
+        if !flags.isEmpty { items.append(URLQueryItem(name: "Filters", value: flags.joined(separator: ","))) }
         return items
     }
 }

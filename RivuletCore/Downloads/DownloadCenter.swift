@@ -16,15 +16,18 @@ final class DownloadCenter: ObservableObject {
         [.original] + [8000, 4000, 2000, 1500, 720].compactMap(QualityStep.step(kbps:)).map { .step($0) }
 
     /// Every profile's and server's downloads; views use `visibleRecords`.
-    @Published private(set) var records: [DownloadRecord] = []
+    @Published var records: [DownloadRecord] = []
+    /// Playlists downloaded as a whole (see `DownloadCenter+Music`).
+    @Published var musicPlaylists: [RememberedPlaylist] = []
 
     private let transfer = DownloadTransfer.shared
-    private let network = PlexNetworkManager.shared
+    let network = PlexNetworkManager.shared
     private let auth = PlexAuthManager.shared
-    private let registry = MediaProviderRegistry.shared
-    private let probe = URLSession(configuration: .ephemeral, delegate: PlexCertificateDelegate(), delegateQueue: nil)
-    private static let directory = DownloadTransfer.directory
+    let registry = MediaProviderRegistry.shared
+    let probe = URLSession(configuration: .ephemeral, delegate: PlexCertificateDelegate(), delegateQueue: nil)
+    static let directory = DownloadTransfer.directory
     private static let manifestURL = directory.appending(path: "manifest.json")
+    static let playlistsURL = directory.appending(path: "music-playlists.json")
     private static let removalsURL = directory.appending(path: "pending-removals.json")
     private static let serverIDKey = "downloadsServerID"
 
@@ -46,7 +49,7 @@ final class DownloadCenter: ObservableObject {
     private var ticker: Task<Void, Never>?
     private var reconciled = false
     /// False when the manifest was there but unreadable at launch: then its records are unknown.
-    private var manifestReadable = true
+    var manifestReadable = true
     private var cancellables = Set<AnyCancellable>()
     /// The current server's machine id, kept across launches for offline use.
     private(set) var currentServerID: String? {
@@ -97,6 +100,7 @@ final class DownloadCenter: ObservableObject {
         records = checked.records
         if checked != loaded || loaded.migratedFrom != nil { save() }
         pendingRemovals = DownloadsJSONFile.load([PendingRemoval].self, from: Self.removalsURL) ?? []
+        musicPlaylists = DownloadsJSONFile.load([RememberedPlaylist].self, from: Self.playlistsURL) ?? []
         // A delete that raced a finishing transfer leaves a file named for no record. Never behind a
         // manifest that would not decode: those files are the only copy.
         if launch.safeToSweep {
@@ -133,8 +137,14 @@ final class DownloadCenter: ObservableObject {
         return id.map(String.init)
     }
 
-    /// The current profile's downloads; all of them when there are no profiles.
-    var visibleRecords: [DownloadRecord] {
+    /// The current profile's video downloads; all of them when there are no profiles. Music is
+    /// `visibleMusicRecords`, so no video surface lists a song.
+    var visibleRecords: [DownloadRecord] { allVisibleRecords.filter { $0.track == nil } }
+
+    var visibleMusicRecords: [DownloadRecord] { allVisibleRecords.filter { $0.track != nil } }
+
+    /// Video and music, for the work loop and for lookups by id.
+    var allVisibleRecords: [DownloadRecord] {
         let accounts = Dictionary(uniqueKeysWithValues: registry.secondaryProviders.filter { $0.kind != .plex }
             .compactMap { provider in provider.accountID.map { (provider.id, $0) } })
         return DownloadRules.visible(records, profileID: currentProfileID,
@@ -153,7 +163,7 @@ final class DownloadCenter: ObservableObject {
     }
 
     private func record(providerID: String, itemID: String) -> DownloadRecord? {
-        visibleRecords.first { $0.itemID == itemID && DownloadIdentity.matches($0.providerID, providerID) }
+        allVisibleRecords.first { $0.itemID == itemID && DownloadIdentity.matches($0.providerID, providerID) }
     }
 
     /// Bytes on disk for every download, posters and subtitles included.
@@ -343,7 +353,7 @@ final class DownloadCenter: ObservableObject {
     }
 
     func deleteAll() {
-        for record in deleteAllRemovesEverything ? records : visibleRecords { delete(recordID: record.id) }
+        for record in deleteAllRemovesEverything ? records : allVisibleRecords { delete(recordID: record.id) }
     }
 
     // MARK: - Transfer events
@@ -413,7 +423,7 @@ final class DownloadCenter: ObservableObject {
     // MARK: - Work loop
 
     /// Every 3 s while anything waits: conversions poll, waiting items retry, paused ones resume.
-    private func ensureTicking() {
+    func ensureTicking() {
         guard reconciled, ticker == nil else { return }
         ticker = Task {
             while advanceWaiting() {
@@ -426,7 +436,7 @@ final class DownloadCenter: ObservableObject {
     /// Starts work on each record that has no transfer. False when none needs any.
     private func advanceWaiting() -> Bool {
         // A record hidden from this profile or account waits for its owner and keeps nothing running.
-        let pending = DownloadRules.pending(records, visibleIDs: Set(visibleRecords.map(\.id)), activeIDs: Set(activeTasks.keys))
+        let pending = DownloadRules.pending(records, visibleIDs: Set(allVisibleRecords.map(\.id)), activeIDs: Set(activeTasks.keys))
         for record in pending where !busy.contains(record.id) {
             Task { await advance(record.id) }
         }
@@ -455,6 +465,7 @@ final class DownloadCenter: ObservableObject {
         }
 
         do {
+            if record.track != nil { return try await advancePlexMusic(id, serverURL: serverURL, token: token) }
             if record.sourceID == nil {
                 try await plan(id, serverURL: serverURL, token: token)
             }
@@ -602,7 +613,7 @@ final class DownloadCenter: ObservableObject {
     }
 
     /// Checks the file, space and network, then starts or resumes the background transfer.
-    private func startTransfer(_ id: String, request: URLRequest, fallbackSize: Int64?, ranged: Bool = false) async throws {
+    func startTransfer(_ id: String, request: URLRequest, fallbackSize: Int64?, ranged: Bool = false) async throws {
         let cellular = UserDefaults.standard.bool(forKey: DownloadTransfer.cellularKey)
         let away = NetworkPathMonitor.shared.isAwayPath
         if !cellular, away { return set(id, .waitingForNetwork) }
@@ -652,7 +663,9 @@ final class DownloadCenter: ObservableObject {
             return set(id, .waitingForServer)
         }
         do {
-            if record.sourceID == nil { try await planProvider(id, provider: provider) }
+            if record.sourceID == nil {
+                if record.track != nil { try await planProviderMusic(id, provider: provider) } else { try await planProvider(id, provider: provider) }
+            }
             guard let planned = self.record(id), !planned.state.isSettled else { return }
             let source = try await provider.downloadSource(
                 for: MediaItemRef(providerID: provider.id, itemID: planned.itemID), sourceID: planned.sourceID)
@@ -721,7 +734,7 @@ final class DownloadCenter: ObservableObject {
     }
 
     /// A small GET; the URL carries any key it needs.
-    private func fetchPlain(_ url: URL) async -> Data? {
+    func fetchPlain(_ url: URL) async -> Data? {
         guard let (data, response) = try? await probe.data(for: URLRequest(url: url, timeoutInterval: 30)),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data
@@ -775,14 +788,14 @@ final class DownloadCenter: ObservableObject {
 
     // MARK: - Helpers
 
-    private func config() -> (serverURL: String, token: String)? {
+    func config() -> (serverURL: String, token: String)? {
         guard let url = auth.selectedServerURL, let token = auth.selectedServerToken else { return nil }
         return (url, token)
     }
 
     /// One of the account's other Plex servers (#87), by machineIdentifier; nil for
     /// the selected server or one this profile no longer sees.
-    private func otherServerConfig(_ serverID: String?) -> (serverURL: String, token: String)? {
+    func otherServerConfig(_ serverID: String?) -> (serverURL: String, token: String)? {
         guard let serverID, !serverID.isEmpty, serverID != currentServerID,
               let server = PlexExtraServers.shared.current.first(where: { $0.machineID == serverID }),
               let token = PlexExtraServers.shared.token(for: server) else { return nil }
@@ -886,7 +899,7 @@ final class DownloadCenter: ObservableObject {
     }
 
     /// A small authenticated GET with the token in a header, never the query.
-    private func fetch(_ url: URL, token: String) async -> Data? {
+    func fetch(_ url: URL, token: String) async -> Data? {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         components.queryItems = components.queryItems?.filter { $0.name != "X-Plex-Token" }
         guard let clean = components.url else { return nil }
@@ -899,7 +912,7 @@ final class DownloadCenter: ObservableObject {
 
     /// Every file a record owns is named `<id>.<something>`: media, poster, subtitles, resume data.
     /// Off main: removing a multi-GB file held the UI for seconds.
-    private func removeFiles(_ id: String) {
+    func removeFiles(_ id: String) {
         let directory = Self.directory
         Task.detached(priority: .utility) {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
@@ -909,11 +922,11 @@ final class DownloadCenter: ObservableObject {
         }
     }
 
-    private func record(_ id: String) -> DownloadRecord? {
+    func record(_ id: String) -> DownloadRecord? {
         records.first { $0.id == id }
     }
 
-    private func update(_ id: String, save shouldSave: Bool = true, _ change: (inout DownloadRecord) -> Void) {
+    func update(_ id: String, save shouldSave: Bool = true, _ change: (inout DownloadRecord) -> Void) {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         var record = records[index]
         change(&record)
@@ -929,15 +942,15 @@ final class DownloadCenter: ObservableObject {
         update(id) { $0.queueItemID = nil }
     }
 
-    private func set(_ id: String, _ state: DownloadState) {
+    func set(_ id: String, _ state: DownloadState) {
         update(id) { $0.state = state }
     }
 
-    private func fail(_ id: String, _ reason: String) {
+    func fail(_ id: String, _ reason: String) {
         set(id, .failed(reason: reason))
     }
 
-    private func save() {
+    func save() {
         guard manifestReadable else { return }
         try? DownloadManifest(records: records).save(to: Self.manifestURL)
     }

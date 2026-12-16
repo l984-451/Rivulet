@@ -496,24 +496,32 @@ final class MusicQueue: ObservableObject {
 
     // MARK: - Favorites
 
-    func isFavorite(_ track: MusicTrack) -> Bool {
+    func isFavorite(_ track: MusicTrack) -> Bool { isFavorite(track.ref, stored: track.userState.isFavorite) }
+
+    /// A track, album or artist; `stored` is the value the item was listed with.
+    func isFavorite(_ ref: MediaItemRef, stored: Bool) -> Bool {
         // Another profile's stars are not this one's.
-        guard favoritesGeneration == musicRegistry?.generation else { return track.userState.isFavorite }
-        return favoriteOverrides[track.ref] ?? track.userState.isFavorite
+        guard favoritesGeneration == musicRegistry?.generation else { return stored }
+        return favoriteOverrides[ref] ?? stored
     }
 
-    /// Flips a track's favorite at once and writes it to the provider. A failed
-    /// write puts back the last value the server took. The task is returned for tests.
     @discardableResult
     func toggleFavorite(_ track: MusicTrack) -> Task<Void, Never>? {
-        guard let registry = musicRegistry, let provider = registry.provider(for: track.ref.providerID) else { return nil }
+        toggleFavorite(track.ref, stored: track.userState.isFavorite)
+    }
+
+    /// Flips a favorite at once and writes it to the provider. A failed
+    /// write puts back the last value the server took. The task is returned for tests.
+    @discardableResult
+    func toggleFavorite(_ ref: MediaItemRef, stored: Bool) -> Task<Void, Never>? {
+        guard let registry = musicRegistry, let provider = registry.provider(for: ref.providerID) else { return nil }
         if favoritesGeneration != registry.generation {
             favoriteOverrides = [:]
             favoriteWriters = [:]
             favoritesGeneration = registry.generation
         }
-        let ref = track.ref, generation = favoritesGeneration
-        let current = isFavorite(track)
+        let generation = favoritesGeneration
+        let current = isFavorite(ref, stored: stored)
         favoriteOverrides[ref] = !current
         // A write is in flight: its writer sends this value next, so two never race.
         if let writer = favoriteWriters[ref] { return writer }
@@ -537,6 +545,16 @@ final class MusicQueue: ObservableObject {
 
     // MARK: - Private Helpers
 
+    /// A downloaded track's file as a stream, so playback needs neither a server nor its provider.
+    private static func localStream(for ref: MediaItemRef) -> StreamInfo? {
+        guard let file = MusicHost.localFile(ref) else { return nil }
+        let source = MediaSource(
+            id: ref.itemID, container: file.pathExtension, duration: 0, bitrate: nil, fileSize: nil, fileName: nil,
+            videoResolution: nil, videoTracks: [], audioTracks: [], subtitleTracks: [],
+            streamKind: .directPlay, streamURL: file)
+        return StreamInfo(source: source, playSessionID: nil, trackInfoAvailable: false)
+    }
+
     private func startPlayback(track: MusicTrack) {
         player.finishCrossfade()
         endReport(at: currentTime)
@@ -547,17 +565,25 @@ final class MusicQueue: ObservableObject {
 
         Task { @MainActor in
             do {
-                guard let registry = musicRegistry else {
-                    print("[MusicQueue] registry not configured; cannot resolve stream")
-                    playbackState = .idle
-                    return
+                let provider: (any MusicProvider)?
+                let stream: StreamInfo
+                if let local = Self.localStream(for: track.ref) {
+                    provider = musicRegistry?.provider(for: track.ref.providerID)
+                    stream = local
+                } else {
+                    guard let registry = musicRegistry else {
+                        print("[MusicQueue] registry not configured; cannot resolve stream")
+                        playbackState = .idle
+                        return
+                    }
+                    guard let found = registry.provider(for: track.ref.providerID) else {
+                        print("[MusicQueue] no provider for \(track.ref.providerID)")
+                        playbackState = .idle
+                        return
+                    }
+                    provider = found
+                    stream = try await found.resolveStream(for: track.ref)
                 }
-                guard let provider = registry.provider(for: track.ref.providerID) else {
-                    print("[MusicQueue] no provider for \(track.ref.providerID)")
-                    playbackState = .idle
-                    return
-                }
-                let stream = try await provider.resolveStream(for: track.ref)
                 // Skipped on, or the queue ended, while this resolved: a newer call owns the player.
                 guard currentTrack?.ref == track.ref else { return }
                 guard let url = stream.source.streamURL else {
@@ -574,7 +600,7 @@ final class MusicQueue: ObservableObject {
                 }
                 player.load(url: url, headers: stream.headers, useEngine: MusicCodecPolicy.needsEngine(codec: track.audioCodec),
                             gainDB: MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil)
-                reporter = provider.progressReporter(for: track.ref, stream: stream)
+                reporter = provider?.progressReporter(for: track.ref, stream: stream)
                 reportTrack = track
                 reportKey = UUID().uuidString
                 timeline.begin()
@@ -747,8 +773,13 @@ final class MusicQueue: ObservableObject {
     }
 
     private func prepare(_ next: MusicTrack, after current: MusicTrack) async {
-        guard let provider = musicRegistry?.provider(for: next.ref.providerID),
-              let stream = try? await provider.resolveStream(for: next.ref) else {
+        let provider = musicRegistry?.provider(for: next.ref.providerID)
+        let stream: StreamInfo
+        if let local = Self.localStream(for: next.ref) {
+            stream = local
+        } else if let provider, let resolved = try? await provider.resolveStream(for: next.ref) {
+            stream = resolved
+        } else {
             if !Task.isCancelled { unpreparable = next.ref }
             return
         }
@@ -773,7 +804,7 @@ final class MusicQueue: ObservableObject {
             }
             standby = nil
         }
-        prepared = (next, provider.progressReporter(for: next.ref, stream: stream), standby)
+        prepared = (next, provider?.progressReporter(for: next.ref, stream: stream), standby)
     }
 
     /// Drops the queued track when an edit changes what comes next.

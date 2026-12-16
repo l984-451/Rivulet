@@ -6,9 +6,11 @@ import SwiftUI
 
 /// A pushed Music page. Registered once on the Music tab's stack.
 enum IOSMusicRoute: Hashable {
-    case destination(MediaLibrary, MusicLibraryDestination)
+    case destination(MediaLibrary, MusicLibraryDestination, filter: MusicListFilter = .all)
     case genres(MediaLibrary)
-    case album(MusicAlbum)
+    case downloaded(MediaLibrary)
+    /// `zoom` names the tile it opened from, so the push and the pop zoom from it.
+    case album(MusicAlbum, zoom: String? = nil)
     case artist(MusicArtist)
     case playlist(MusicPlaylist)
 }
@@ -73,17 +75,21 @@ struct IOSMusicArt: View {
 
 /// An album, playlist or artist tile: square art (a circle for an artist) over a title and a line.
 struct IOSMusicTile: View {
-    static let columns = [GridItem(.adaptive(minimum: 138), spacing: 14, alignment: .top)]
+    /// Two across on a phone, as Apple Music's grids.
+    static let columns = [GridItem(.adaptive(minimum: 130), spacing: 12, alignment: .top)]
 
     let url: URL?
     let title: String
     var subtitle: String?
     var isArtist = false
+    /// The art is the source of a zoom into the page.
+    var zoom: String?
 
     var body: some View {
         VStack(alignment: isArtist ? .center : .leading, spacing: 2) {
             IOSMusicArt(url: url, symbol: isArtist ? "music.mic" : "music.note")
                 .clipShape(isArtist ? AnyShape(Circle()) : AnyShape(.rect(cornerRadius: 8)))
+                .musicZoomSource(zoom)
                 .padding(.bottom, 4)
             Text(title).font(.subheadline).lineLimit(1)
             if let subtitle {
@@ -98,87 +104,273 @@ struct IOSMusicTile: View {
 struct IOSAlbumLink: View {
     let album: MusicAlbum
     let subtitle: String?
+    @Environment(\.plexZoomScope) private var scope
 
     var body: some View {
-        NavigationLink(value: IOSMusicRoute.album(album)) {
-            IOSMusicTile(url: album.artwork.poster, title: album.title, subtitle: subtitle)
+        let zoom = "music|\(scope)|\(album.ref.providerID)|\(album.ref.itemID)"
+        NavigationLink(value: IOSMusicRoute.album(album, zoom: zoom)) {
+            IOSMusicTile(url: album.artwork.poster, title: album.title, subtitle: subtitle, zoom: zoom)
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button("Play", systemImage: "play.fill") { MusicActions.play(tracks) }
-            Button("Shuffle", systemImage: "shuffle") { MusicActions.play(tracks, shuffled: true) }
-            Divider()
-            IOSMusicQueueActions(tracks: tracks, providerID: album.ref.providerID)
+        .contextMenu { IOSMusicAlbumMenu(album: album) }
+    }
+}
+
+/// An album row or tile's long press, in Apple Music's order.
+struct IOSMusicAlbumMenu: View {
+    let album: MusicAlbum
+
+    var body: some View {
+        let tracks: MusicActions.TrackSource = { [ref = album.ref] in try await MusicActions.tracks(under: ref) }
+        ControlGroup {
+            IOSMusicDownloadAction(source: tracks, under: album.ref)
+            IOSMusicFavoriteAction(ref: album.ref, stored: album.userState.isFavorite)
+        }
+        Button("Play", systemImage: "play.fill") { MusicActions.play(tracks) }
+        Button("Shuffle", systemImage: "shuffle") { MusicActions.play(tracks, shuffled: true) }
+        Divider()
+        IOSMusicQueueActions(tracks: tracks, providerID: album.ref.providerID)
+    }
+}
+
+extension View {
+    /// The art an album page zooms out of. Nil, or no namespace on the stack, leaves it plain.
+    func musicZoomSource(_ id: String?) -> some View { modifier(MusicZoom(id: id, isSource: true)) }
+    /// An album page's zoom from the tile it opened from.
+    func musicZoomDestination(_ id: String?) -> some View { modifier(MusicZoom(id: id, isSource: false)) }
+}
+
+private struct MusicZoom: ViewModifier {
+    let id: String?
+    let isSource: Bool
+    @Environment(\.plexZoomNamespace) private var namespace
+
+    func body(content: Content) -> some View {
+        if let id, let namespace {
+            if isSource {
+                content.matchedTransitionSource(id: id, in: namespace)
+            } else {
+                content.navigationTransition(.zoom(sourceID: id, in: namespace))
+            }
+        } else {
+            content
         }
     }
-
-    private func tracks() async throws -> [MusicTrack] {
-        try await MusicProviderRegistry.shared.provider(for: album.ref)?.tracks(for: album.ref) ?? []
-    }
 }
 
-extension MusicAlbum {
-    /// "Artist" or "Artist · 2019".
-    var subtitleLine: String? {
-        [artistName, year.map(String.init)].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
-    }
+extension View {
+    /// An album or playlist page's background, tinted from its cover as Apple Music's.
+    func musicArtworkBackground(_ url: URL?) -> some View { modifier(MusicArtworkBackground(url: url)) }
 }
 
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
+private struct MusicArtworkBackground: ViewModifier {
+    let url: URL?
+    @State private var tint: Color?
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background {
+                Group {
+                    if let tint {
+                        tint.mix(with: scheme == .dark ? .black : .white, by: scheme == .dark ? 0.55 : 0.7)
+                    } else {
+                        Color(.systemBackground)
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            .task(id: url) { await load() }
+    }
+
+    /// The cover's dominant color, read off the main thread from the copy the header already loaded.
+    private func load() async {
+        guard let url, let image = await IOSArtworkCache.shared.image(for: ArtworkSizing.fitted(url, maxPixel: 900)),
+              let cgImage = image.cgImage else { return }
+        let color = await Task.detached(priority: .utility) { ArtworkColor.dominant(cgImage) }.value
+        guard !Task.isCancelled, let color else { return }
+        withAnimation(.easeOut(duration: 0.35)) { tint = Color(cgColor: color) }
+    }
 }
 
 // MARK: - Buttons and rows
 
-/// Play and Shuffle, the pair every Music page opens with.
+/// Play and Shuffle, two equal capsules at the top of Albums and Songs.
 struct IOSMusicPlayButtons: View {
     let play: () -> Void
     let shuffle: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: play) { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
-            Button(action: shuffle) { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
+        HStack(spacing: 16) {
+            capsule("Play", symbol: "play.fill", action: play)
+            capsule("Shuffle", symbol: "shuffle", action: shuffle)
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.roundedRectangle(radius: 12))
-        .font(.body.weight(.semibold))
-        .tint(.pink)
-        .controlSize(.large)
+    }
+
+    private func capsule(_ title: LocalizedStringKey, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 45)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .background(Color(.secondarySystemBackground), in: .capsule)
     }
 }
 
-/// One song: a track number or cover, the title, the star, the length. The playing song is marked.
+/// An album or playlist page's controls: round Shuffle, the white Play capsule, round Download.
+struct IOSMusicPageControls<Download: View>: View {
+    let play: () -> Void
+    let shuffle: () -> Void
+    let isEmpty: Bool
+    @ViewBuilder let download: Download
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: shuffle) { round("shuffle") }
+                .accessibilityLabel("Shuffle")
+            Button(action: play) {
+                Label("Play", systemImage: "play.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color(.systemBackground))
+                    .frame(width: 160, height: 48)
+                    .background(.primary, in: .capsule)
+            }
+            download
+        }
+        .buttonStyle(.plain)
+        .disabled(isEmpty)
+    }
+
+    private func round(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+            .frame(width: 48, height: 48)
+            .glassEffect(.regular.interactive(), in: .circle)
+    }
+}
+
+/// Download, its progress ring while saving, and a filled glyph once every track is on the device. A tap on that removes them.
+struct IOSMusicDownloadButton: View {
+    /// The tracks on the page, for the state.
+    let tracks: [MusicTrack]
+    var playlist: MusicPlaylist?
+    /// Every track: more than `tracks` while a playlist's pages are still to come.
+    let source: MusicActions.TrackSource
+    @ObservedObject private var downloads = DownloadCenter.shared
+
+    var body: some View {
+        let state = downloads.musicDownloadState(for: tracks.map(\.ref))
+        Button {
+            switch state {
+            case .downloaded, .downloading: downloads.removeMusicDownloads(tracks.map(\.ref), playlist: playlist?.ref)
+            case .none, .failed:
+                Task {
+                    do { downloads.downloadMusic(try await source(), playlist: playlist) } catch { MusicActions.onFailure(error) }
+                }
+            }
+        } label: {
+            Group {
+                switch state {
+                case .downloading(let fraction):
+                    ProgressView(value: fraction).progressViewStyle(.circular).controlSize(.small).tint(.primary)
+                case .downloaded: Image(systemName: "arrow.down.circle.fill")
+                case .failed: Image(systemName: "exclamationmark.arrow.circlepath")
+                case .none: Image(systemName: "arrow.down")
+                }
+            }
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.primary)
+            .frame(width: 48, height: 48)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .contentTransition(.symbolEffect(.replace))
+            .animation(.snappy, value: state)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(state == .downloaded || isDownloading(state) ? "Remove Download" : "Download")
+    }
+
+    private func isDownloading(_ state: MusicDownloadState) -> Bool {
+        if case .downloading = state { true } else { false }
+    }
+}
+
+/// A menu's Download or Remove Download for an album, artist or playlist whose tracks are fetched on tap.
+struct IOSMusicDownloadAction: View {
+    let source: MusicActions.TrackSource
+    /// The album or artist the tracks belong to; nil for a playlist.
+    var under: MediaItemRef?
+    var playlist: MusicPlaylist?
+    @ObservedObject private var downloads = DownloadCenter.shared
+
+    var body: some View {
+        let saved = savedRefs
+        if saved.isEmpty {
+            Button("Download", systemImage: "arrow.down.circle") {
+                Task {
+                    do { downloads.downloadMusic(try await source(), playlist: playlist) } catch { MusicActions.onFailure(error) }
+                }
+            }
+        } else {
+            Button("Remove Download", systemImage: "trash", role: .destructive) {
+                downloads.removeMusicDownloads(saved, playlist: playlist?.ref)
+            }
+        }
+    }
+
+    private var savedRefs: [MediaItemRef] {
+        if let playlist { return downloads.downloadedTracks(inPlaylist: playlist.ref).map(\.ref) }
+        guard let under else { return [] }
+        return downloads.downloadedMusic.tracks.filter { $0.albumRef == under || $0.artistRef == under }.map(\.ref)
+    }
+}
+
+/// Favorite or Undo Favorite for an album or artist; the queue holds the toggle so the page and menus agree.
+struct IOSMusicFavoriteAction: View {
+    let ref: MediaItemRef
+    let stored: Bool
+    @ObservedObject private var now = IOSMusicNowState.shared
+
+    var body: some View {
+        let favorite = MusicQueue.shared.isFavorite(ref, stored: stored)
+        Button(favorite ? String(localized: "Undo Favorite") : String(localized: "Favorite"),
+               systemImage: favorite ? "star.slash" : "star") {
+            MusicQueue.shared.toggleFavorite(ref, stored: stored)
+        }
+    }
+}
+
+/// One song: a star gutter, a track number or cover, the title and artist, a "..." menu. The playing song is marked.
 struct IOSMusicTrackRow: View {
     let track: MusicTrack
     /// Shown instead of cover art on an album page.
     var number: Int?
     var showsArt = false
-    /// "Artist · Album" under the title, as in the Songs list.
-    var showsAlbum = false
     let play: () -> Void
     @ObservedObject private var now = IOSMusicNowState.shared
+    @ObservedObject private var downloads = DownloadCenter.shared
 
     var body: some View {
         let isCurrent = now.track?.ref == track.ref
         HStack(spacing: 0) {
             Button(action: play) {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.pink)
+                        .frame(width: 10)
+                        .opacity(MusicQueue.shared.isFavorite(track) ? 1 : 0)
+                        .accessibilityHidden(!MusicQueue.shared.isFavorite(track))
+                        .accessibilityLabel("Favorite")
                     leading(isCurrent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title).foregroundStyle(isCurrent ? Color.pink : .primary).lineLimit(1)
-                        if let line = subtitle {
-                            Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        if number == nil, let artist = track.artistName {
+                            Text(artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 4)
-                    if MusicQueue.shared.isFavorite(track) {
-                        Image(systemName: "star.fill").font(.caption).foregroundStyle(.pink)
-                            .accessibilityLabel("Favorite")
-                    }
-                    if number != nil {
-                        Text(musicClock(track.duration)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                    }
+                    downloadMark
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -198,16 +390,33 @@ struct IOSMusicTrackRow: View {
     }
 
     @ViewBuilder
-    private var actions: some View {
-        let favorite = MusicQueue.shared.isFavorite(track)
-        Button(favorite ? String(localized: "Unfavorite") : String(localized: "Favorite"),
-               systemImage: favorite ? "star.slash" : "star") { _ = MusicQueue.shared.toggleFavorite(track) }
-        IOSMusicQueueActions(tracks: { [track] in [track] }, providerID: track.ref.providerID)
+    private var downloadMark: some View {
+        switch downloads.musicDownloadState(for: [track.ref]) {
+        case .downloaded:
+            Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)
+                .accessibilityLabel("Downloaded")
+        case .downloading(let fraction):
+            ProgressView(value: fraction).progressViewStyle(.circular).controlSize(.mini)
+        case .none, .failed:
+            EmptyView()
+        }
     }
 
-    private var subtitle: String? {
-        guard showsAlbum else { return number == nil ? track.artistName : nil }
-        return [track.artistName, track.albumTitle].compactMap { $0 }.joined(separator: " · ")
+    @ViewBuilder
+    private var actions: some View {
+        let favorite = MusicQueue.shared.isFavorite(track)
+        ControlGroup {
+            if downloads.musicRecord(for: track.ref) == nil {
+                Button("Download", systemImage: "arrow.down.circle") { downloads.downloadMusic([track]) }
+            } else {
+                Button("Remove Download", systemImage: "trash", role: .destructive) {
+                    downloads.removeMusicDownloads([track.ref])
+                }
+            }
+            Button(favorite ? String(localized: "Undo Favorite") : String(localized: "Favorite"),
+                   systemImage: favorite ? "star.slash" : "star") { _ = MusicQueue.shared.toggleFavorite(track) }
+        }
+        IOSMusicQueueActions(tracks: { [track] in [track] }, providerID: track.ref.providerID)
     }
 
     @ViewBuilder
@@ -224,11 +433,11 @@ struct IOSMusicTrackRow: View {
             .frame(width: 26)
         } else if showsArt {
             IOSMusicArt(url: track.artwork.poster, pixels: 180)
-                .frame(width: 48, height: 48)
-                .clipShape(.rect(cornerRadius: 6))
+                .frame(width: 44, height: 44)
+                .clipShape(.rect(cornerRadius: 5))
                 .overlay {
                     if isCurrent {
-                        RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.4))
+                        RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.4))
                         Image(systemName: "waveform").foregroundStyle(.white)
                             .symbolEffect(.variableColor.iterative, isActive: now.isPlaying)
                     }
@@ -242,9 +451,9 @@ struct IOSMusicQueueActions: View {
     let providerID: String
 
     var body: some View {
-        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { MusicActions.playNext { try await tracks() } }
-        Button("Play After", systemImage: "text.line.last.and.arrowtriangle.forward") { MusicActions.playAfter { try await tracks() } }
         IOSAddToPlaylistMenu(tracks: { try await tracks() }, providerID: providerID)
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { MusicActions.playNext { try await tracks() } }
+        Button("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward") { MusicActions.playAfter { try await tracks() } }
     }
 }
 
@@ -266,6 +475,42 @@ struct IOSMusicStatus: View {
             ProgressView()
         } else if isEmpty {
             ContentUnavailableView("Nothing Here", systemImage: "music.note")
+        }
+    }
+}
+
+/// The A to Z strip on a title-sorted list's trailing edge. A touch or drag jumps to the letter under it.
+struct IOSMusicLetterStrip: View {
+    let index: LibraryAlphabetIndex
+    let jump: (_ offset: Int) -> Void
+    @State private var picked: Int?
+
+    private static let row: CGFloat = 15
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(index.entries.indices, id: \.self) { i in
+                Text(index.entries[i].title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 18, height: Self.row)
+            }
+        }
+        .foregroundStyle(.pink)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+            let i = min(max(Int(value.location.y / Self.row), 0), index.entries.count - 1)
+            guard i != picked else { return }
+            picked = i
+            jump(index.entries[i].offset)
+        }.onEnded { _ in picked = nil })
+        .sensoryFeedback(.selection, trigger: picked) { _, new in new != nil }
+        .accessibilityElement()
+        .accessibilityLabel("Index")
+        .accessibilityAdjustableAction { direction in
+            let current = picked ?? -1
+            let i = direction == .increment ? min(current + 1, index.entries.count - 1) : max(current - 1, 0)
+            picked = i
+            jump(index.entries[i].offset)
         }
     }
 }

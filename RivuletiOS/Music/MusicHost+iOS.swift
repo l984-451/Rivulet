@@ -25,6 +25,8 @@ extension MusicHost {
             guard let image = await IOSArtworkCache.shared.image(for: url) else { return nil }
             return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         }
+        localFile = { DownloadCenter.shared.localMusicFile(for: $0) }
+        downloadedMusic = { DownloadCenter.shared.downloadedMusic }
         MusicActions.onFailure = { IOSMusicSession.shared.failure = MusicActions.failureMessage($0) }
         IOSMusicSession.shared.start()
     }

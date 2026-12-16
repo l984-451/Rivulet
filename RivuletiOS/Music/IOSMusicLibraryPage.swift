@@ -188,6 +188,7 @@ struct IOSMusicLibraryPage: View {
                 IOSMusicTile(url: artist.artwork.poster, title: artist.name, isArtist: true)
             }
             .buttonStyle(.plain)
+            .contextMenu { IOSMusicArtistMenu(artist: artist) }
         case .track(let track):
             Button { MusicActions.play(tracks: [track]) } label: {
                 IOSMusicTile(url: track.artwork.poster, title: track.title, subtitle: track.artistName)

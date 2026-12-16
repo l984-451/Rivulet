@@ -133,6 +133,9 @@ class LiveTVDataStore: ObservableObject {
     private var plexSync: Task<Void, Never>?
     /// IPTV sources kept from a restricted profile; still saved, back on an unrestricted one.
     private var withheldIPTVProviders: [String: any LiveTVProvider] = [:]
+    /// Per-source date of the last successful channel fetch this launch;
+    /// feeds `LiveTVSourceInfo.lastSync` ("Last Synced" in source settings).
+    private var lastSyncDates: [String: Date] = [:]
     private var channelLoad: (task: Task<Void, Never>, generation: Int)?
     private var epgLoad: (task: Task<Void, Never>, generation: Int, channelCount: Int, window: DateInterval)?
     private var backgroundPreloadTask: Task<Void, Never>?
@@ -215,6 +218,7 @@ class LiveTVDataStore: ObservableObject {
         let displayName: String
         let channelCount: Int
         let isConnected: Bool
+        /// Last successful channel fetch this launch, nil until the first one.
         let lastSync: Date?
 
         /// Dispatcharr channel profile scoping this source, nil for all channels.
@@ -478,7 +482,10 @@ class LiveTVDataStore: ObservableObject {
     /// Takes these sources' providers, channels and guide out of use.
     private func dropSources(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
-        for id in ids { providers.removeValue(forKey: id) }
+        for id in ids {
+            providers.removeValue(forKey: id)
+            lastSyncDates.removeValue(forKey: id)
+        }
         // Collected before the channels go, or there is nothing left to purge.
         let removed = Set(channels.lazy.filter { ids.contains($0.sourceId) }.map(\.id))
         channels.removeAll { ids.contains($0.sourceId) }
@@ -947,7 +954,7 @@ class LiveTVDataStore: ObservableObject {
                 displayName: provider.displayName,
                 channelCount: channelCounts[id] ?? 0,
                 isConnected: connected[id] ?? false,
-                lastSync: nil,  // TODO: Track last sync time
+                lastSync: lastSyncDates[id],
                 channelProfile: (provider as? IPTVProvider)?.channelProfile
             ))
         }
@@ -963,9 +970,10 @@ class LiveTVDataStore: ObservableObject {
     private nonisolated static func fetchAndMergeChannels(
         from providerEntries: [(key: String, value: any LiveTVProvider)],
         refreshing: Bool
-    ) async -> (channels: [UnifiedChannel], errors: [String]) {
+    ) async -> (channels: [UnifiedChannel], errors: [String], synced: [String: Date]) {
         var allChannels: [UnifiedChannel] = []
         var errors: [String] = []
+        var synced: [String: Date] = [:]
 
         await withTaskGroup(of: (String, Result<[UnifiedChannel], Error>).self) { group in
             for (id, provider) in providerEntries {
@@ -985,6 +993,7 @@ class LiveTVDataStore: ObservableObject {
                 switch result {
                 case .success(let channels):
                     allChannels.append(contentsOf: LiveGroupOrder.ranked(channels))
+                    synced[sourceId] = Date()
                 case .failure(let error):
                     errors.append("\(sourceId): \(error.localizedDescription)")
                     DiagLog.error(.liveTV, "Channels failed for source \(sourceId.prefix(12)): \(DiagLog.describe(error))")
@@ -1006,7 +1015,7 @@ class LiveTVDataStore: ObservableObject {
             }
         }
 
-        return (allChannels, errors)
+        return (allChannels, errors, synced)
     }
 
     /// Load channels from all sources
@@ -1056,6 +1065,7 @@ class LiveTVDataStore: ObservableObject {
                 // visit retries rather than sitting on an empty list for 30
                 // minutes.
                 if !merged.channels.isEmpty { self.lastChannelsLoad = Date() }
+                for (id, date) in merged.synced { self.lastSyncDates[id] = date }
             }
 
             // Not awaited: nothing reads the probe result before it publishes `sources`.
@@ -1086,6 +1096,7 @@ class LiveTVDataStore: ObservableObject {
         if !merged.errors.isEmpty {
             channelsError = merged.errors.joined(separator: "\n")
         }
+        for (id, date) in merged.synced { lastSyncDates[id] = date }
 
         await updateSourceInfo()
     }

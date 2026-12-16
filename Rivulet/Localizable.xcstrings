@@ -5551,6 +5551,16 @@
         }
       }
     },
+    "Bandwidth" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bandbreite"
+          }
+        }
+      }
+    },
     "BUFFER / NETWORK" : {
       "localizations" : {
         "de" : {
@@ -7075,6 +7085,111 @@
         }
       }
     },
+    "Couldn’t Stop Playback" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe konnte nicht beendet werden"
+          }
+        }
+      }
+    },
+    "Dashboard" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dashboard"
+          }
+        }
+      }
+    },
+    "dashboard.now" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "jetzt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "now"
+          }
+        }
+      }
+    },
+    "dashboard.nowPlaying" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Wiedergabe"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Now Playing"
+          }
+        }
+      }
+    },
+    "dashboard.playing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playing"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe"
+          }
+        }
+      }
+    },
+    "dashboard.process" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server"
+          }
+        }
+      }
+    },
+    "dashboard.serverLoad" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serverauslastung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server Load"
+          }
+        }
+      }
+    },
     "Dual Layer" : {
       "localizations" : {
         "de" : {
@@ -7212,6 +7327,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "天花板揚聲器"
+          }
+        }
+      }
+    },
+    "Host" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host"
           }
         }
       }
@@ -7370,6 +7495,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "小額贊助"
+          }
+        }
+      }
+    },
+    "No values yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch keine Werte."
+          }
+        }
+      }
+    },
+    "Not reachable: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht erreichbar: %@"
+          }
+        }
+      }
+    },
+    "Nothing is playing right now." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerade läuft nichts."
+          }
+        }
+      }
+    },
+    "Playback was stopped by the server's owner." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Wiedergabe wurde vom Serverbesitzer beendet."
           }
         }
       }
@@ -7772,6 +7937,16 @@
         }
       }
     },
+    "Shows what your servers are playing right now and how busy they are. Select a playback to stop it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt, was deine Server gerade abspielen und wie ausgelastet sie sind. Wähle eine Wiedergabe aus, um sie zu beenden."
+          }
+        }
+      }
+    },
     "Standard" : {
       "localizations" : {
         "de" : {
@@ -7846,6 +8021,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仍在等待伺服器"
+          }
+        }
+      }
+    },
+    "Stop Playback" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe beenden"
           }
         }
       }
@@ -24520,6 +24705,16 @@
         }
       }
     },
+    "The server did not end it. Plex can only stop playback on a server with Plex Pass." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server hat sie nicht beendet. Plex kann eine Wiedergabe nur auf einem Server mit Plex Pass beenden."
+          }
+        }
+      }
+    },
     "The server doesn't let this account play this video." : {
       "localizations" : {
         "de" : {
@@ -24893,6 +25088,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提示無法使用"
+          }
+        }
+      }
+    },
+    "Total" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesamt"
           }
         }
       }

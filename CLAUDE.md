@@ -669,6 +669,8 @@ Connection probes hit `/identity` without a token and must get back the server's
 through `HLSTrustRelay` (a loopback relay) when system trust refuses the server.
 Never send a Plex server request through `URLSession.shared`: it browses fine on
 most servers and fails on the ones reached by raw IP (#314, #337).
+Theme songs (`MediaProvider.themeSong`, played by `ThemeMusic`) come back as bytes
+fetched through each provider's own session for the same reason, never a URL for AVPlayer.
 
 #### Routing policy (VOD)
 1. `ContentRouter.plan(...)` returns `PlaybackPlan { primary, fallbacks }`. Route cases: `.aether`, `.hls`.

@@ -36,17 +36,18 @@ struct IOSLibrarySettingsView: View {
             Section {
                 Picker("Second Tab", selection: secondTabChoice) {
                     Text("Discover").tag(IOSSecondTab.discover)
+                    Text("Watchlist").tag(IOSSecondTab.watchlist)
                     ForEach(tabLibraries, id: \.self) { library in
                         Text(verbatim: browse.labels.title(library.title, providerID: library.providerID))
                             .tag(IOSSecondTab.id(library))
                     }
                     // A library that is hidden or not loaded yet stays named until another is picked.
-                    if secondTab != IOSSecondTab.discover, !tabLibraries.contains(where: { IOSSecondTab.id($0) == secondTab }) {
+                    if secondTab != IOSSecondTab.discover, secondTab != IOSSecondTab.watchlist, !tabLibraries.contains(where: { IOSSecondTab.id($0) == secondTab }) {
                         Text(verbatim: secondTabTitle).tag(secondTab)
                     }
                 }
             } footer: {
-                Text("The tab next to Home: Discover, or any of your libraries.")
+                Text("The tab next to Home: Discover, your Watchlist, or any of your libraries.")
             }
             Section {
                 Toggle("Playlists", isOn: $showPlaylists)

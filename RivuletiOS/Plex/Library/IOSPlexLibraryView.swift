@@ -8,6 +8,7 @@ import SwiftUI
 enum IOSLibrarySelection: Hashable {
     case downloads
     case favorites
+    case watchlist
     case library(MediaLibrary)
     case music(MediaLibrary)
     case playlists(providerID: String)
@@ -83,6 +84,7 @@ struct IOSPlexLibrarySplitView: View {
         switch selection {
         case .downloads: IOSDownloadsView(showsAccount: topBar)
         case .favorites: IOSFavoritesView(showsAccount: topBar)
+        case .watchlist: IOSWatchlistView(showsAccount: topBar)
         case .library(let library): IOSLibraryPage(library: library, showsAccount: topBar)
         case .music(let library): IOSMusicLibraryPage(library: library, showsAccount: topBar)
         case .playlists(let providerID): IOSPlexPlaylistsView(providerID: providerID, showsAccount: topBar)
@@ -103,6 +105,7 @@ struct IOSLibraryMenu: View {
     let selection: IOSLibrarySelection?
     let pick: (IOSLibrarySelection) -> Void
     @EnvironmentObject private var browse: BrowseStore
+    @EnvironmentObject private var plex: PlexSession
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @ObservedObject private var musicStore = MusicLibraries.shared
@@ -122,6 +125,9 @@ struct IOSLibraryMenu: View {
             row(Text("Downloads"), icon: "arrow.down.circle", .downloads)
             if showFavorites, browse.offersFavorites {
                 row(Text("Favorites"), icon: "heart", .favorites)
+            }
+            if plex.isSignedIn {
+                row(Text("Watchlist"), icon: "bookmark", .watchlist)
             }
             ForEach(browse.libraryGroups(music: musicLibraries), id: \.id) { group in
                 Divider().padding(.vertical, 6)
@@ -181,6 +187,7 @@ private extension BrowseStore {
 struct IOSPlexLibrariesView: View {
     @Binding var selection: IOSLibrarySelection?
     @EnvironmentObject private var browse: BrowseStore
+    @EnvironmentObject private var plex: PlexSession
     @EnvironmentObject private var downloads: DownloadCenter
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
@@ -202,6 +209,12 @@ struct IOSPlexLibrariesView: View {
                         if showFavorites, browse.offersFavorites {
                             NavigationLink(value: IOSLibrarySelection.favorites) {
                                 Label("Favorites", systemImage: "heart")
+                            }
+                        }
+                        // The Plex account's Watchlist, as on tvOS.
+                        if plex.isSignedIn {
+                            NavigationLink(value: IOSLibrarySelection.watchlist) {
+                                Label("Watchlist", systemImage: "bookmark")
                             }
                         }
                     }

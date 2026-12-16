@@ -54,6 +54,7 @@ enum MacSidebarItem: Hashable {
     case search
     case liveTV
     case favorites
+    case watchlist
     case downloads
     case library(MediaLibrary)
     case playlists(providerID: String)
@@ -79,6 +80,7 @@ extension MacSidebarItem {
         case .search: "search"
         case .liveTV: "live-tv"
         case .favorites: "favorites"
+        case .watchlist: "watchlist"
         case .downloads: "downloads"
         case .library(let library): "library:\(library.providerID)|\(library.id)"
         case .playlists(let providerID): "playlists:\(providerID)"
@@ -94,6 +96,7 @@ extension MacSidebarItem {
         case "search": return .search
         case "live-tv": return .liveTV
         case "favorites": return .favorites
+        case "watchlist": return .watchlist
         case "downloads": return .downloads
         default:
             if key.hasPrefix("music:") {

@@ -4,7 +4,7 @@
 import AppKit
 import SwiftUI
 
-/// The window: a sidebar of Home, Discover, Search, Live TV, Favorites, then each server's libraries and
+/// The window: a sidebar of Home, Discover, Search, Live TV, Favorites, Watchlist, then each server's libraries and
 /// playlists, over a detail column with one NavigationStack per sidebar row.
 struct MacRootView: View {
     /// The launch splash has left; What's New waits for it.
@@ -133,12 +133,14 @@ struct MacRootView: View {
             for key in Array(forwardPaths.keys) { forwardPaths[key] = forwardPaths[key]?.filter { !removed.contains($0.providerID) } }
             if let id = selection?.providerID, removed.contains(id) { selection = .home }
         }
-        // Signing out of Plex takes the Discover row and its pages away: Home takes its place.
+        // Signing out of Plex takes the Discover and Watchlist rows and their pages away: Home takes their place.
         .onChange(of: plex.showsDiscover) { _, shows in
             guard !shows else { return }
-            paths[.discover] = nil
-            forwardPaths[.discover] = nil
-            if selection == .discover { selection = .home }
+            for row in [MacSidebarItem.discover, .watchlist] {
+                paths[row] = nil
+                forwardPaths[row] = nil
+            }
+            if selection == .discover || selection == .watchlist { selection = .home }
         }
         .onChange(of: showFavorites) { _, shown in
             if !shown, selection == .favorites { selection = .home }
@@ -184,6 +186,9 @@ struct MacRootView: View {
                 Label("Downloads", systemImage: "arrow.down.circle").tag(MacSidebarItem.downloads)
                 if showFavorites, browse.offersFavorites {
                     Label("Favorites", systemImage: "heart").tag(MacSidebarItem.favorites)
+                }
+                if plex.isSignedIn {
+                    Label("Watchlist", systemImage: "bookmark").tag(MacSidebarItem.watchlist)
                 }
             }
             ForEach(serverGroups, id: \.providerID) { group in
@@ -312,6 +317,7 @@ struct MacRootView: View {
         case .discover: MacDiscoverView()
         case .search: MacSearchView()
         case .favorites: MacFavoritesView()
+        case .watchlist: MacWatchlistView()
         case .library(let library): libraryPage(library)
         case .playlists(let providerID): MacPlaylistsView(providerID: providerID)
         case .music(let library, let destination): MacMusicListView(library: library, destination: destination)
@@ -372,6 +378,7 @@ struct MacRootView: View {
         switch row {
         case .discover where !plex.showsDiscover: return
         case .favorites where !(showFavorites && browse.offersFavorites): return
+        case .watchlist where !plex.isSignedIn: return
         case .playlists(let id) where !showPlaylists || browse.playlists[id] == nil: return
         default: selection = row
         }

@@ -262,9 +262,10 @@ struct IOSRootView: View {
         }
         .onChange(of: playlistServers) { if !browse.isLoadingOtherServers { dropOrphanedLibraryTab() } }
         .onChange(of: showsFavorites) { if !browse.isLoadingOtherServers { dropOrphanedLibraryTab() } }
+        .onChange(of: showsWatchlist) { dropOrphanedLibraryTab() }
     }
 
-    /// The iPad sidebar's own tabs: Downloads, Favorites, each library, music library and playlist list.
+    /// The iPad sidebar's own tabs: Downloads, Favorites, Watchlist, each library, music library and playlist list.
     @TabContentBuilder<String>
     private var sidebarLibraryTabs: some TabContent<String> {
         if showsSidebarLibraries {
@@ -280,6 +281,13 @@ struct IOSRootView: View {
             }
             .defaultVisibility(.hidden, for: .tabBar)
             .customizationID("favorites")
+        }
+        if showsSidebarLibraries, showsWatchlist {
+            Tab("Watchlist", systemImage: "bookmark", value: "watchlist") {
+                sidebarStack("watchlist") { IOSWatchlistView(showsAccount: true) }
+            }
+            .defaultVisibility(.hidden, for: .tabBar)
+            .customizationID("watchlist")
         }
         // Not by `id`: that is the server's own section number, so two servers collide and UIKit's sidebar throws.
         ForEach(showsSidebarLibraries ? videoLibraries : [], id: \.self) { library in
@@ -365,7 +373,7 @@ struct IOSRootView: View {
 
     /// The library picked for the tab after Home, once loaded and not hidden.
     private var secondLibrary: MediaLibrary? {
-        guard secondTab != IOSSecondTab.discover else { return nil }
+        guard secondTab != IOSSecondTab.discover, secondTab != IOSSecondTab.watchlist else { return nil }
         let libraries = browse.shownLibraries + musicLibraries
         // The selected Plex server's id can be a hash of its URL, which changes with the URL:
         // the library's own id and name still find it.
@@ -376,21 +384,24 @@ struct IOSRootView: View {
 
     /// The picked library has not loaded yet; once every server has answered without it, Discover returns.
     private var secondTabWaiting: Bool {
-        secondTab != IOSSecondTab.discover && secondLibrary == nil && !librariesSettled
+        secondTab != IOSSecondTab.discover && secondTab != IOSSecondTab.watchlist && secondLibrary == nil && !librariesSettled
     }
 
     private var showsSecondTab: Bool { secondLibrary != nil || secondTabWaiting || showsDiscover }
 
+    /// The Watchlist picked for the tab, with Plex signed in; signed out, Discover's rule hides the tab.
+    private var secondIsWatchlist: Bool { secondTab == IOSSecondTab.watchlist && plex.isSignedIn }
+
     private var secondTabTitle: String {
         if let library = secondLibrary { return browse.labels.title(library.title, providerID: library.providerID) }
         if secondTabWaiting, !secondTabStoredTitle.isEmpty { return secondTabStoredTitle }
-        return String(localized: "Discover")
+        return secondIsWatchlist ? String(localized: "Watchlist") : String(localized: "Discover")
     }
 
     private var secondTabIcon: String {
         if let library = secondLibrary { return IOSSecondTab.icon(library, isMusic: musicLibraries.contains(library)) }
         if secondTabWaiting, !secondTabStoredIcon.isEmpty { return secondTabStoredIcon }
-        return "sparkles"
+        return secondIsWatchlist ? "bookmark" : "sparkles"
     }
 
     @ViewBuilder
@@ -403,6 +414,8 @@ struct IOSRootView: View {
             }
         } else if secondTabWaiting {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if secondIsWatchlist {
+            IOSWatchlistView(showsAccount: true)
         } else {
             IOSDiscoverView()
         }
@@ -470,13 +483,14 @@ struct IOSRootView: View {
     }
 
     private static func isSidebarTab(_ tab: String) -> Bool {
-        tab.hasPrefix("library:") || tab.hasPrefix("playlists:") || tab == "downloads" || tab == "favorites"
+        tab.hasPrefix("library:") || tab.hasPrefix("playlists:") || tab == "downloads" || tab == "favorites" || tab == "watchlist"
     }
 
     private func tab(for selection: IOSLibrarySelection) -> String {
         switch selection {
         case .downloads: "downloads"
         case .favorites: "favorites"
+        case .watchlist: "watchlist"
         case .library(let library), .music(let library): libraryTab(library)
         case .playlists(let providerID): playlistsTab(providerID)
         }
@@ -485,6 +499,7 @@ struct IOSRootView: View {
     private func librarySelection(forTab tab: String) -> IOSLibrarySelection? {
         if tab == "downloads" { return .downloads }
         if tab == "favorites", showsFavorites { return .favorites }
+        if tab == "watchlist", showsWatchlist { return .watchlist }
         if let library = videoLibraries.first(where: { libraryTab($0) == tab }) { return .library(library) }
         if let library = musicLibraries.first(where: { libraryTab($0) == tab }) { return .music(library) }
         if let id = playlistServers.first(where: { playlistsTab($0) == tab }) { return .playlists(providerID: id) }
@@ -495,11 +510,14 @@ struct IOSRootView: View {
     private var sidebarTabs: [String] {
         guard showsSidebarLibraries else { return [] }
         return videoLibraries.map(libraryTab) + musicLibraries.map(libraryTab) + playlistServers.map(playlistsTab) + ["downloads"]
-            + (showsFavorites ? ["favorites"] : [])
+            + (showsFavorites ? ["favorites"] : []) + (showsWatchlist ? ["watchlist"] : [])
     }
 
     /// The Library list's Favorites row, which Account > Library turns on.
     private var showsFavorites: Bool { showFavorites && browse.offersFavorites }
+
+    /// The Plex account's Watchlist, with Plex signed in.
+    private var showsWatchlist: Bool { plex.isSignedIn }
 
     /// iPad only: a Plus/Max/Air iPhone is regular width in landscape, and tabs added
     /// there crashed UIKit's tab bar rebuild on rotation.
@@ -608,6 +626,7 @@ enum IOSSecondTab {
     static let titleKey = "iosSecondTabTitle"
     static let iconKey = "iosSecondTabIcon"
     static let discover = "discover"
+    static let watchlist = "watchlist"
 
     /// The library's tab value, the same as its iPad sidebar tab.
     static func id(_ library: MediaLibrary) -> String { "library:\(library.providerID)|\(library.id)" }

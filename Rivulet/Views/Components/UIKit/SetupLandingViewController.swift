@@ -11,14 +11,7 @@ import UIKit
 final class SetupLandingViewController: UIViewController {
 
     /// Plex, Jellyfin, Emby, or a Live TV source the user added (not one that follows a server).
-    static var hasAnySource: Bool {
-        PlexAuthManager.shared.hasCredentials || JellyfinSession.account != nil
-            || EmbySession.account != nil || !addedLiveTVSources.isEmpty
-    }
-
-    private static var addedLiveTVSources: [LiveTVDataStore.LiveTVSourceInfo] {
-        LiveTVDataStore.shared.sources.filter { !$0.sourceType.followsServer }
-    }
+    static var hasAnySource: Bool { SetupSources.hasAnySource }
 
     var onDone: (() -> Void)?
 
@@ -201,17 +194,10 @@ final class SetupLandingViewController: UIViewController {
     // MARK: - State
 
     private func refresh() {
-        let auth = PlexAuthManager.shared
-        let plexServers = auth.isAuthenticated ? 1 + PlexExtraServers.shared.current.count : 0
-        let plexDetail: String? = plexServers > 1 ? String(localized: "\(plexServers) Servers")
-            : plexServers == 1 ? auth.savedServerName ?? String(localized: "Connected") : nil
-        Self.setDone(plexCard, prompt: String(localized: "Sign In"), detail: plexDetail)
-        Self.setDone(jellyfinCard, prompt: String(localized: "Sign In"), detail: JellyfinSession.account?.serverName)
-        let added = Self.addedLiveTVSources
-        let liveTVDetail: String? = added.isEmpty ? nil
-            : added.count == 1 ? added[0].displayName : String(localized: "\(added.count) Sources")
-        Self.setDone(embyCard, prompt: String(localized: "Sign In"), detail: EmbySession.account?.serverName)
-        Self.setDone(liveTVCard, prompt: String(localized: "Add a Source"), detail: liveTVDetail)
+        Self.setDone(plexCard, prompt: String(localized: "Sign In"), detail: SetupSources.plexDetail)
+        Self.setDone(jellyfinCard, prompt: String(localized: "Sign In"), detail: SetupSources.jellyfinDetail)
+        Self.setDone(embyCard, prompt: String(localized: "Sign In"), detail: SetupSources.embyDetail)
+        Self.setDone(liveTVCard, prompt: String(localized: "Add a Source"), detail: SetupSources.liveTVDetail)
         // Held in place while hidden, so nothing moves when it appears.
         doneButton.isEnabled = Self.hasAnySource
         doneButton.alpha = doneButton.isEnabled ? 1 : 0

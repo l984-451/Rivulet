@@ -314,7 +314,11 @@ enum SettingsDescriptorStore {
         ),
         "cinemaTrailers": SettingDescriptor(
             icon: "film.stack",
-            description: "On Plex, plays trailers and your server's pre-roll video before a movie you start from the beginning. Your server's Cinema Trailers settings choose what plays."
+            description: "Plays cinema trailers chosen by your Plex Media Server before starting a movie."
+        ),
+        "playMoviePreRolls": SettingDescriptor(
+            icon: "film",
+            description: "Play custom movie pre-roll videos configured on your Plex Media Server before starting a movie."
         ),
         "atTheCredits": SettingDescriptor(
             icon: "rectangle.stack",

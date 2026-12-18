@@ -636,6 +636,8 @@ enum SettingsContent {
                             kind: .navigationValue(.creditsPicker, value: { CreditsBehavior.current().label })),
             SettingsRowItem(id: "cinemaTrailers", title: "Trailers Before Movies",
                             kind: .navigationValue(.cinemaTrailersPicker, value: { cinemaTrailersTitle(CinemaExtras.count) })),
+            toggle(CinemaExtras.preRollsKey, "Play Movie Pre-Rolls", key: CinemaExtras.preRollsKey,
+                   default: CinemaExtras.defaultPlayPreRolls),
             .header("Home Theater"),
         ] + dolbyVisionRows + [
             toggle("upscaleLowResolution", "Upscale SD and 720p", key: AetherPlayer.upscaleKey, default: false),

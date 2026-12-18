@@ -23592,6 +23592,40 @@
         }
       }
     },
+    "Play Movie Pre-Rolls" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Film-Pre-Rolls abspielen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αναπαραγωγή εισαγωγικών βίντεο ταινιών"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lire les vidéos de préprogramme"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放电影前贴片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放電影前導影片"
+          }
+        }
+      }
+    },
     "Play Next" : {
       "localizations" : {
         "de" : {
@@ -23764,6 +23798,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Rivulet 上播放電影或影集"
+          }
+        }
+      }
+    },
+    "Play custom movie pre-roll videos configured on your Plex Media Server before starting a movie." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spielt vor dem Filmstart eigene Pre-Roll-Videos ab, die auf deinem Plex Media Server eingerichtet sind."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αναπαράγει τα προσαρμοσμένα εισαγωγικά βίντεο που έχουν ρυθμιστεί στον Plex Media Server πριν από την έναρξη μιας ταινίας."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lit les vidéos de préprogramme personnalisées configurées sur votre serveur Plex avant le début d’un film."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电影开始前播放 Plex 媒体服务器上配置的自定义前贴片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在電影開始前播放 Plex 媒體伺服器上設定的自訂前導影片。"
           }
         }
       }
@@ -24220,30 +24288,30 @@
         }
       }
     },
-    "On Plex, plays trailers and your server's pre-roll video before a movie you start from the beginning. Your server's Cinema Trailers settings choose what plays." : {
+    "Plays cinema trailers chosen by your Plex Media Server before starting a movie." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spielt auf Plex vor einem Film, der von Anfang an startet, Trailer und das Pre-Roll-Video deines Servers ab. Was läuft, legen seine Cinema-Trailers-Einstellungen fest."
+            "value" : "Spielt vor dem Filmstart Kinotrailer ab, die dein Plex Media Server auswählt."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur Plex, lit bandes-annonces et vidéo de préprogramme du serveur avant un film lancé depuis le début. Les réglages du serveur décident."
+            "value" : "Lit les bandes-annonces choisies par votre serveur Plex avant le début d’un film."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Plex 上，从头播放电影前会先播放预告片和服务器的前贴片。播放内容由服务器的“影院预告片”设置决定。"
+            "value" : "在电影开始前播放 Plex 媒体服务器选择的影院预告片。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Plex 上，從頭播放電影前會先播放預告片和伺服器的前導影片。播放內容由伺服器的「電影院預告片」設定決定。"
+            "value" : "在電影開始前播放 Plex 媒體伺服器選擇的電影院預告片。"
           }
         }
       }
@@ -32472,6 +32540,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預覽卡片"
+          }
+        }
+      }
+    },
+    "Skip Pre-Roll" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pre-Roll überspringen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Παράλειψη εισαγωγικού βίντεο"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passer la vidéo de préprogramme"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过前贴片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過前導影片"
           }
         }
       }

@@ -16,23 +16,67 @@ final class CinemaExtrasTests: XCTestCase {
         XCTAssertFalse(CinemaExtras.applies(type: "clip", startOffset: nil, inPlaylist: false, count: 2), "a trailer has no trailers")
     }
 
-    /// The shape of PMS 1.43.5's reply: trailers, pre-rolls, then the movie.
-    func test_clipsKeepTheServersOrderAndDropTheMovie() {
-        func item(_ key: String, _ type: String) -> PlexMetadata {
-            var meta = PlexMetadata()
-            meta.ratingKey = key
-            meta.type = type
-            return meta
-        }
-        let clips = PlexNetworkManager.cinemaClips(in: [item("22", "clip"), item("238", "clip"), item("3", "movie")])
-        XCTAssertEqual(clips.map(\.ratingKey), ["22", "238"])
+    func test_preRollsDoNotRequireTrailersAndOnlyPlayAtTheBeginningOfMovies() {
+        XCTAssertTrue(CinemaExtras.applies(type: "movie", startOffset: nil, inPlaylist: false, count: 0, playPreRolls: true))
+        XCTAssertTrue(CinemaExtras.applies(type: "movie", startOffset: 0, inPlaylist: false, count: 0, playPreRolls: true))
+        XCTAssertFalse(CinemaExtras.applies(type: "movie", startOffset: 12, inPlaylist: false, count: 0, playPreRolls: true))
+        XCTAssertFalse(CinemaExtras.applies(type: "episode", startOffset: nil, inPlaylist: false, count: 0, playPreRolls: true))
+        XCTAssertFalse(CinemaExtras.applies(type: "movie", startOffset: nil, inPlaylist: true, count: 0, playPreRolls: true))
+    }
+
+    func test_preRollPreferenceMigratesTheOldTrailerChoiceOnlyOnce() throws {
+        let domain = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        CinemaExtras.migratePreRollPreference(in: defaults)
+        XCTAssertEqual(defaults.object(forKey: CinemaExtras.preRollsKey) as? Bool, false)
+        defaults.set(2, forKey: CinemaExtras.countKey)
+        CinemaExtras.migratePreRollPreference(in: defaults)
+        XCTAssertFalse(defaults.bool(forKey: CinemaExtras.preRollsKey))
+        defaults.removeObject(forKey: CinemaExtras.preRollsKey)
+        CinemaExtras.migratePreRollPreference(in: defaults)
+        XCTAssertTrue(defaults.bool(forKey: CinemaExtras.preRollsKey))
+    }
+
+    func test_queueFiltersTrailersAndPreRollsIndependentlyAndKeepsTheirOrder() throws {
+        let response = try JSONDecoder().decode(PlexMediaContainerWrapper.self, from: Data("""
+        {"MediaContainer":{"size":6,"Metadata":[
+          {"ratingKey":"22","type":"clip","subtype":"trailer"},
+          {"ratingKey":"23","type":"clip","extraType":1},
+          {"ratingKey":"238","type":"clip","Media":[{"id":1,"Part":[{"id":1,"key":"/library/parts/1/file.mp4"}]}]},
+          {"ratingKey":"39","type":"clip"},
+          {"ratingKey":"3","type":"movie"},
+          {"ratingKey":"40","type":"clip"}
+        ]}}
+        """.utf8))
+        let queue = try XCTUnwrap(response.MediaContainer.Metadata)
+        let preRolls = PlexNetworkManager.cinemaClips(in: queue, before: "3", trailerCount: 0, includePreRolls: true)
+        XCTAssertEqual(preRolls.map(\.ratingKey), ["238", "39"])
+        XCTAssertEqual(preRolls.first?.Media?.first?.Part?.first?.key, "/library/parts/1/file.mp4")
+        XCTAssertTrue(PlexNetworkManager.cinemaClips(in: queue, before: "3", trailerCount: 0,
+                                                    includePreRolls: false).isEmpty)
+        XCTAssertEqual(PlexNetworkManager.cinemaClips(in: queue, before: "3", trailerCount: 2, includePreRolls: false)
+            .map(\.ratingKey), ["22", "23"])
+        XCTAssertEqual(PlexNetworkManager.cinemaClips(in: queue, before: "3", trailerCount: 2, includePreRolls: true)
+            .map(\.ratingKey), ["22", "23", "238", "39"])
+        XCTAssertTrue(PlexNetworkManager.cinemaClips(in: Array(queue.suffix(2)), before: "3", trailerCount: 0,
+                                                    includePreRolls: true).isEmpty)
+        XCTAssertTrue(PlexNetworkManager.cinemaClips(in: queue, before: "missing", trailerCount: 0,
+                                                    includePreRolls: true).isEmpty)
     }
 
     /// A clip that can't start moves on, and the movie comes back with its timeline duties.
     @MainActor
     func test_failedClip_handsOverToTheMovie() async throws {
-        UserDefaults.standard.set(2, forKey: CinemaExtras.countKey)
-        defer { UserDefaults.standard.removeObject(forKey: CinemaExtras.countKey) }
+        let defaults = UserDefaults.standard
+        let count = defaults.object(forKey: CinemaExtras.countKey)
+        let preRolls = defaults.object(forKey: CinemaExtras.preRollsKey)
+        defer {
+            defaults.set(count, forKey: CinemaExtras.countKey)
+            defaults.set(preRolls, forKey: CinemaExtras.preRollsKey)
+        }
+        defaults.set(0, forKey: CinemaExtras.countKey)
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
         var movie = PlexMetadata()
         movie.ratingKey = "3"
         movie.type = "movie"
@@ -41,12 +85,16 @@ final class CinemaExtrasTests: XCTestCase {
         clip.type = "clip"
         let vm = UniversalPlayerViewModel(metadata: movie, serverURL: "http://127.0.0.1:9", authToken: "t")
         var asked = 0
-        vm.plexCinemaExtras = { _, _, key, count in
+        vm.plexCinemaExtras = { _, _, key, count, includePreRolls in
             asked += 1
             XCTAssertEqual(key, "3")
-            XCTAssertEqual(count, 2)
+            XCTAssertEqual(count, 0)
+            XCTAssertTrue(includePreRolls)
             return [clip]
         }
+        vm.plexMetadataFetch = { _, _, key in key == "22" ? clip : movie }
+        vm.plexTranscodeStop = { _, _, _ in }
+        vm.playbackRouteStart = { _, _, _ in throw URLError(.cannotOpenFile) }
         await vm.startPlayback()
         XCTAssertEqual(asked, 1)
         XCTAssertEqual(vm.metadata.ratingKey, "3")
@@ -65,7 +113,7 @@ final class CinemaExtrasTests: XCTestCase {
         clip.ratingKey = "22"
         clip.type = "clip"
         let vm = UniversalPlayerViewModel(metadata: movie, serverURL: "http://127.0.0.1:9", authToken: "t")
-        vm.plexCinemaExtras = { [weak vm] _, _, _, _ in
+        vm.plexCinemaExtras = { [weak vm] _, _, _, _, _ in
             await MainActor.run { vm?.stopPlayback() }
             return [clip]
         }

@@ -572,9 +572,15 @@ private final class IOSLiveGuideLayout: UICollectionViewLayout {
         let last = min(rowCount - 1, Int(((rect.maxY - metrics.rulerHeight) / metrics.rowHeight).rounded(.down)))
         if first <= last {
             for section in first...last {
-                for (item, span) in coordinator.rows[section].enumerated() {
-                    let minX = minuteX(span.startMinute)
-                    guard minX <= rect.maxX, minX + span.minutes * metrics.pointsPerMinute >= rect.minX else { continue }
+                // Spans are sorted and don't overlap: find the first one still in view, stop past the last.
+                let spans = coordinator.rows[section]
+                var low = 0, high = spans.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if minuteX(spans[mid].startMinute + spans[mid].minutes) < rect.minX { low = mid + 1 } else { high = mid }
+                }
+                for item in low..<spans.count {
+                    if minuteX(spans[item].startMinute) > rect.maxX { break }
                     if let cell = layoutAttributesForItem(at: IndexPath(item: item, section: section)) { result.append(cell) }
                 }
                 if let channel = layoutAttributesForSupplementaryView(ofKind: Kind.channel.rawValue,

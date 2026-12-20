@@ -12,8 +12,12 @@ final class PosterCell: UICollectionViewCell {
     static let reuseID = "PosterCell"
 
     private let posterView = TVPosterView()
+    /// Scales the poster up past its clear border (`RoundedPoster.borderScale`).
+    private let borderScaler = PosterBorderScaler()
 
     private let overlayContainer = UIView()
+    /// The overlay view's extent, border included; `overlayContainer` is the artwork inside it.
+    private let overlayFrame = UIView()
 
     /// A show's unwatched episodes.
     private let unwatchedBadge = SourceBadgeView(style: .onArtwork)
@@ -86,7 +90,7 @@ final class PosterCell: UICollectionViewCell {
     private var tileBlankArtwork: UIImage { tile.art == MediaRowMetrics.music.art ? Self.blankMusicArtwork : Self.blankArtwork }
 
     /// The poster and overlay corner.
-    private let cornerRadius = RoundedPoster.cornerRadius
+    private let cornerRadius = RoundedPoster.posterCornerRadius
     /// The tile the cell shows; the host view is TVUIKit's focused size (`hostSize`).
     private var tile = MediaRowMetrics.poster
 
@@ -114,16 +118,26 @@ final class PosterCell: UICollectionViewCell {
 
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = Self.blankArtwork
-        contentView.addSubview(posterView)
+        // The border scale lives on a plain wrapper: TVPosterView resets its own transform on unfocus.
+        borderScaler.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(borderScaler)
+        borderScaler.addSubview(posterView)
+        NSLayoutConstraint.activate([
+            borderScaler.topAnchor.constraint(equalTo: posterView.topAnchor),
+            borderScaler.bottomAnchor.constraint(equalTo: posterView.bottomAnchor),
+            borderScaler.leadingAnchor.constraint(equalTo: posterView.leadingAnchor),
+            borderScaler.trailingAnchor.constraint(equalTo: posterView.trailingAnchor)
+        ])
         posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
 
         // Overlay container clipped to the same rounded rect as the poster.
         overlayContainer.translatesAutoresizingMaskIntoConstraints = false
         overlayContainer.isUserInteractionEnabled = false
         overlayContainer.clipsToBounds = true
-        RoundedPoster.configureViewCorners(overlayContainer)
+        RoundedPoster.configureViewCorners(overlayContainer, radius: cornerRadius)
         let overlayHost = posterView.imageView.overlayContentView
-        overlayHost.addSubview(overlayContainer)
+        overlayHost.addSubview(overlayFrame)
+        overlayFrame.addSubview(overlayContainer)
 
         // Placeholder (backmost): covers TVPosterView's bare gray while artwork loads.
         placeholderPanel.translatesAutoresizingMaskIntoConstraints = false
@@ -203,16 +217,13 @@ final class PosterCell: UICollectionViewCell {
                                 tileCenterY: posterCenterY)
         posterWidthConstraint = posterView.widthAnchor.constraint(equalToConstant: tile.hostSize.width)
         posterHeightConstraint = posterView.heightAnchor.constraint(equalToConstant: tile.hostSize.height)
+        NSLayoutConstraint.activate(RoundedPoster.pinToArtwork(overlayContainer, in: overlayHost,
+                                                               frameView: overlayFrame))
         NSLayoutConstraint.activate([
             posterCenterY,
             posterView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             posterWidthConstraint,
             posterHeightConstraint,
-
-            overlayContainer.topAnchor.constraint(equalTo: overlayHost.topAnchor),
-            overlayContainer.bottomAnchor.constraint(equalTo: overlayHost.bottomAnchor),
-            overlayContainer.leadingAnchor.constraint(equalTo: overlayHost.leadingAnchor),
-            overlayContainer.trailingAnchor.constraint(equalTo: overlayHost.trailingAnchor),
 
             // Same slot as ContinueWatchingCell's status row.
             progressInfoBar.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor,

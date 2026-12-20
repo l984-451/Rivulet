@@ -12,6 +12,8 @@ final class WatchlistPosterCell: UICollectionViewCell {
     static let reuseID = "WatchlistPosterCell"
 
     private let posterView = TVPosterView()
+    /// Scales the poster up past its clear border (`RoundedPoster.borderScale`).
+    private let borderScaler = PosterBorderScaler()
     /// Overlay clipped to the same rounded rect — shows the placeholder
     /// gradient + icon when there is no poster URL or the load fails.
     private let placeholderView = UIView()
@@ -24,7 +26,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
     /// True once real artwork is showing; `posterView.image` is never nil.
     private var hasArtwork = false
 
-    private let cornerRadius = RoundedPoster.cornerRadius
+    private let cornerRadius = RoundedPoster.posterCornerRadius
     private let tile = MediaRowMetrics.poster
 
     override init(frame: CGRect) {
@@ -42,7 +44,16 @@ final class WatchlistPosterCell: UICollectionViewCell {
 
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = PosterCell.blankArtwork
-        contentView.addSubview(posterView)
+        // The border scale lives on a plain wrapper: TVPosterView resets its own transform on unfocus.
+        borderScaler.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(borderScaler)
+        borderScaler.addSubview(posterView)
+        NSLayoutConstraint.activate([
+            borderScaler.topAnchor.constraint(equalTo: posterView.topAnchor),
+            borderScaler.bottomAnchor.constraint(equalTo: posterView.bottomAnchor),
+            borderScaler.leadingAnchor.constraint(equalTo: posterView.leadingAnchor),
+            borderScaler.trailingAnchor.constraint(equalTo: posterView.trailingAnchor)
+        ])
         posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
 
         // Placeholder underlay (dark gradient + centred SF symbol). Visible
@@ -66,7 +77,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
         placeholderView.addSubview(placeholderIcon)
 
         // Insert placeholder below the poster view so the image covers it.
-        contentView.insertSubview(placeholderView, belowSubview: posterView)
+        contentView.insertSubview(placeholderView, belowSubview: borderScaler)
 
         let posterCenterY = posterView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
         caption = PosterCaption(in: contentView, under: posterView,

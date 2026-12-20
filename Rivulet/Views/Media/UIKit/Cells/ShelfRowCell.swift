@@ -517,8 +517,11 @@ final class ShelfRowCell: UICollectionViewCell {
 
     static func clearFocusAppearance(in view: UIView) {
         view.layer.removeAllAnimations()
-        if !view.transform.isIdentity { view.transform = .identity }
-        if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        // A poster's border scale is its resting size, not a focus transform.
+        if !(view is PosterBorderScaler) {
+            if !view.transform.isIdentity { view.transform = .identity }
+            if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        }
         view.motionEffects.forEach { view.removeMotionEffect($0) }
         view.subviews.forEach { clearFocusAppearance(in: $0) }
     }

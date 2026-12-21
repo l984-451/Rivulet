@@ -87,7 +87,7 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         vm.plexPlaybackRefresh = {}
         vm.plexMetadataFetch = { _, _, _ in throw URLError(.resourceUnavailable) }
         vm.plexMetadataLookup = { _, _, _ in throw URLError(.resourceUnavailable) }
-        vm.plexCinemaExtras = { _, _, _, _ in [] }
+        vm.plexCinemaExtras = { _, _, _, _, _ in [] }
         vm.plexTranscodeStop = { _, _, _ in }
         vm.playbackRouteStart = { _, _, _ in throw URLError(.resourceUnavailable) }
     }
@@ -1345,7 +1345,7 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         clip.ratingKey = "22"
         clip.type = "clip"
         let movie = vm.metadata
-        vm.plexCinemaExtras = { _, _, _, _ in [clip] }
+        vm.plexCinemaExtras = { _, _, _, _, _ in [clip] }
         vm.plexMetadataFetch = { _, _, key in key == "22" ? clip : movie }
         await vm.startPlayback()
         XCTAssertEqual(vm.metadata.ratingKey, "100")
@@ -1354,5 +1354,41 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         await vm.reportFinalProgress(time: 20, duration: 100)
         XCTAssertEqual(requests.events, ["playing:100", "stopped:100"])
         vm.stopPlayback()
+    }
+
+    func testCancellingCinemaLookupDoesNotSendMovieTimeline() async throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: CinemaExtras.preRollsKey)
+        defer { defaults.set(previous, forKey: CinemaExtras.preRollsKey) }
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
+        let requests = Requests()
+        let vm = try await player(requests)
+        vm.plexCinemaExtras = { [weak vm] _, _, _, _, _ in
+            vm?.stopPlayback()
+            return []
+        }
+        await vm.startPlayback()
+        await vm.reportFinalProgress(time: 0, duration: 100)
+        XCTAssertTrue(requests.events.isEmpty)
+    }
+
+    func testClosingDuringACinemaClipDoesNotStartTheMovieOrReportProgress() async throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: CinemaExtras.preRollsKey)
+        defer { defaults.set(previous, forKey: CinemaExtras.preRollsKey) }
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
+        let requests = Requests()
+        let vm = try await player(requests)
+        let clip = PlexMetadata(ratingKey: "22", type: "clip")
+        vm.plexCinemaExtras = { _, _, _, _, _ in [clip] }
+        vm.plexMetadataFetch = { _, _, _ in clip }
+        vm.playbackRouteStart = { vm, _, _ in vm.updatePlaybackState(.playing) }
+        await vm.startPlayback()
+        XCTAssertTrue(vm.isPlayingCinemaExtra)
+        vm.stopPlayback()
+        await vm.finishPlayback()
+        await vm.reportFinalProgress(time: 95, duration: 100)
+        XCTAssertEqual(vm.metadata.ratingKey, "22")
+        XCTAssertTrue(requests.events.isEmpty)
     }
 }

@@ -1126,42 +1126,99 @@ final class ContentFilterManagerTests: XCTestCase {
     }
 
     func testMaskedWordsMasksMutedWordsOnly() {
-        let masked = manager.maskedWords(for: spoken(["What", "the", "fuck", "up"]))
+        let masked = manager.captionFilter.maskedWords(for: spoken(["What", "the", "fuck", "up"]))
         XCTAssertEqual(masked.map(\.text), ["What", "the", "****", "up"])
         XCTAssertEqual(masked.map(\.start), [0, 1, 2, 3])   // timings untouched
     }
 
     func testMaskedWordsKeepsPunctuationAndLength() {
-        let masked = manager.maskedWords(for: spoken(["What the shit,", "out loud!"]))
+        let masked = manager.captionFilter.maskedWords(for: spoken(["What the shit,", "out loud!"]))
         XCTAssertEqual(masked.map(\.text), ["What the ****,", "out loud!"])
+    }
+
+    func testMaskedWordsPreserveRecognitionChunksAndMetadata() {
+        let words = spoken(["…", "That’s sh!t—really?", "Fine, fuck-it!", ""])
+        let masked = manager.captionFilter.maskedWords(for: words)
+        XCTAssertEqual(masked.map(\.text), ["…", "That’s **!*—really?", "Fine, ****-it!", ""])
+        XCTAssertEqual(masked.map(\.start), words.map(\.start))
+        XCTAssertEqual(masked.map(\.end), words.map(\.end))
+        XCTAssertEqual(masked.map(\.confidence), words.map(\.confidence))
+    }
+
+    func testMaskedCustomPhraseSpansChunksButNotLongGaps() {
+        UserDefaults.standard.set(["red fox"], forKey: ContentFilterManager.Keys.customWords)
+        manager.refreshSettings()
+        let words = spoken(["a red", "fox jumps", "red", "over", "fox"])
+        let filter = manager.captionFilter
+        XCTAssertEqual(filter.maskedWords(for: words).map(\.text), ["a ***", "*** jumps", "red", "over", "fox"])
+        let separated = [words[2], words[4]]
+        XCTAssertEqual(filter.maskedWords(for: separated), separated)
+    }
+
+    func testGeneratedLinesReevaluateOriginalWordsWithoutNewSpeech() async {
+        let words = spoken(["What the hell?", "Really?"])
+        let original = SpeechCaptions.lines(from: words)
+        let renderer = ContentFilterManager.CaptionRenderer()
+        let moderate = await renderer.lines(for: words, filter: manager.captionFilter)
+        XCTAssertEqual(moderate, original)
+
+        UserDefaults.standard.set(FilterSeverity.mild.rawValue, forKey: ContentFilterManager.Keys.profanityStrength)
+        manager.refreshSettings()
+        let mild = await renderer.lines(for: words, filter: manager.captionFilter)
+        XCTAssertEqual(mild.map(\.text), ["What the ****? Really?"])
+        XCTAssertEqual(mild.map(\.start), original.map(\.start))
+        XCTAssertEqual(mild.map(\.end), original.map(\.end))
+
+        manager.setPaused(true)
+        let paused = await renderer.lines(for: words, filter: manager.captionFilter)
+        XCTAssertEqual(paused, original)
+        manager.setPaused(false)
+        let resumed = await renderer.lines(for: words, filter: manager.captionFilter)
+        XCTAssertEqual(resumed, mild)
+    }
+
+    func testGeneratedLinesUpdateAcrossSpeechWindowsAndSeeks() async {
+        UserDefaults.standard.set(["red fox"], forKey: ContentFilterManager.Keys.customWords)
+        manager.refreshSettings()
+        let renderer = ContentFilterManager.CaptionRenderer()
+        let words = spoken(["A shit!", "", "", "The red", "fox", "runs"])
+        let first = [words[0], words[3]]
+        let partial = await renderer.lines(for: first, filter: manager.captionFilter)
+        XCTAssertEqual(partial.map(\.text), ["A ****!", "The red"])
+        let complete = await renderer.lines(for: first + [words[4], words[5]], filter: manager.captionFilter)
+        XCTAssertEqual(complete.map(\.text), ["A ****!", "The *** *** runs"])
+        let revised = await renderer.lines(for: first + [words[5]], filter: manager.captionFilter)
+        XCTAssertEqual(revised.map(\.text), ["A ****!", "The red", "runs"])
+        let seek = await renderer.lines(for: spoken(["Fine."]), filter: manager.captionFilter)
+        XCTAssertEqual(seek.map(\.text), ["Fine."])
     }
 
     func testMaskedWordsMasksWholePhrase() {
         // "my god" and "god damn" both match; every covered word masks.
-        let masked = manager.maskedWords(for: spoken(["Oh", "my", "god", "damn"]))
+        let masked = manager.captionFilter.maskedWords(for: spoken(["Oh", "my", "god", "damn"]))
         XCTAssertEqual(masked.map(\.text), ["Oh", "**", "***", "****"])
     }
 
     func testMaskedWordsOffWhenFilterDisabled() {
         UserDefaults.standard.set(false, forKey: ContentFilterManager.Keys.enabled)
         manager.refreshSettings()
-        XCTAssertEqual(manager.maskedWords(for: spoken(["What the fuck"])).map(\.text),
+        XCTAssertEqual(manager.captionFilter.maskedWords(for: spoken(["What", "the", "fuck"])).map(\.text),
                        ["What", "the", "fuck"])
     }
 
     func testMaskedWordsOffWhenPaused() {
         manager.setPaused(true)
-        XCTAssertEqual(manager.maskedWords(for: spoken(["What the fuck"])).map(\.text),
+        XCTAssertEqual(manager.captionFilter.maskedWords(for: spoken(["What", "the", "fuck"])).map(\.text),
                        ["What", "the", "fuck"])
         manager.setPaused(false)
-        XCTAssertEqual(manager.maskedWords(for: spoken(["What the fuck"])).map(\.text),
+        XCTAssertEqual(manager.captionFilter.maskedWords(for: spoken(["What", "the", "fuck"])).map(\.text),
                        ["What", "the", "****"])
     }
 
     func testMaskedWordsFollowCategoryToggles() {
         UserDefaults.standard.set(false, forKey: FilterCategory.profanity.enabledDefaultsKey)
         manager.refreshSettings()
-        XCTAssertEqual(manager.maskedWords(for: spoken(["What the shit"])).map(\.text),
+        XCTAssertEqual(manager.captionFilter.maskedWords(for: spoken(["What", "the", "shit"])).map(\.text),
                        ["What", "the", "shit"])
     }
 
@@ -1169,7 +1226,7 @@ final class ContentFilterManagerTests: XCTestCase {
         UserDefaults.standard.set(FilterSeverity.strong.rawValue,
                                   forKey: ContentFilterManager.Keys.profanityStrength)
         manager.refreshSettings()
-        let masked = manager.maskedWords(for: spoken(["Damn", "the", "fuck"]))
+        let masked = manager.captionFilter.maskedWords(for: spoken(["Damn", "the", "fuck"]))
         XCTAssertEqual(masked.map(\.text), ["Damn", "the", "****"])   // mild stays, strong masks
     }
 
@@ -1178,14 +1235,14 @@ final class ContentFilterManagerTests: XCTestCase {
         UserDefaults.standard.set(["idiot"], forKey: ContentFilterManager.Keys.customWords)
         defer { UserDefaults.standard.removeObject(forKey: ContentFilterManager.Keys.customWords) }
         manager.refreshSettings()
-        let masked = manager.maskedWords(for: spoken(["You", "idiots", "all"]))
-        XCTAssertEqual(masked.map(\.text), ["You", "*****", "all"])
+        let masked = manager.captionFilter.maskedWords(for: spoken(["You", "idiots", "all"]))
+        XCTAssertEqual(masked.map(\.text), ["You", "******", "all"])
     }
 
     func testMaskedWordsLowConfidenceStillMasksInCaptions() {
         // Captions show every heard word, so the audio-only confidence floor
         // does not apply here.
-        let words = [SpokenWord(text: "damn", start: 0, end: 0.3, confidence: 0.2)]
-        XCTAssertEqual(manager.maskedWords(for: words).map(\.text), ["****"])
+        let words = [SpokenWord(text: "shit", start: 0, end: 0.3, confidence: 0.2)]
+        XCTAssertEqual(manager.captionFilter.maskedWords(for: words).map(\.text), ["****"])
     }
 }

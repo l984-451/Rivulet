@@ -32,7 +32,7 @@ The video player is **AetherPlayer** — an adapter around AetherEngine (FFmpeg 
 ## Quick Reference
 
 - **Platform**: tvOS 26+ (Apple TV)
-- **Language**: Swift 6
+- **Language**: Swift 6 compiler, Swift 5 language mode (`SWIFT_VERSION = 5.0`, MainActor default isolation). The ~280 actor-isolation warnings are cleared file by file before the mode flips: Swift 6 mode adds runtime isolation checks that crash instead of warn.
 - **UI Framework**: UIKit for the primary surfaces (see above); SwiftUI for the rest
 - **Video Player**: AetherPlayer for VOD and Live TV; AVPlayer only for the `hls` route (server transcode, primary-when-no-direct-URL or Aether fallback). See `Docs/RIVULET_PLAYER.md`.
 - **AetherEngine**: consumed as an **upstream** SwiftPM dependency (`superuser404notfound/AetherEngine`), pinned `exactVersion` (7.83.0), with one optional package trait, `DolbyVisionFelCurves` (P7 FEL curve fold), set in `project.pbxproj`; the other four stay off in every committed build. `Scripts/enthusiast-build.py --fel --height-audio` turns on `DualLayerDolbyVision` + `DolbyVisionStillReshaping` and `TrueHDObjectAudio` + `DTSXObjectAudio` for a self-built copy (#609); the app finds them through `AetherEngine.OptionalComponent` (`AetherPlayer.buildsFEL` / `buildsHeightAudio`) and only then shows the Dual Layer option of the Dolby Vision setting and the Height Speakers row. `restore-package-traits.py` fails CI if any of the four is committed. A bump must keep it: CI's `Scripts/restore-package-traits.py` puts it back after `use-profiles`. **There is no fork** — engine fixes need an upstream release or a host-side workaround; do not propose editing engine sources. Bumping it has a procedure: use the `aether-update` skill. Every bump gets a changelog line. FFmpeg + libdovi arrive **only transitively through Aether**; there is no app-level FFmpeg layer and no direct FFmpegBuild dependency. Since FFmpegBuild 2.0.0 the FFmpeg libs ship as **embedded dynamic frameworks** in `Rivulet.app/Frameworks/` — their `MinimumOSVersion` (26.0) must stay >= `TVOS_DEPLOYMENT_TARGET` (26.0), so do not raise the deployment target.
@@ -645,7 +645,7 @@ Key components:
 - **Generated subtitles** (the player's subtitle menu, aether route only; the first
   pick downloads the model and the open menu shows its progress) are written from the content filter's speech model (`SpeechCaptions` groups
   the heard words into lines). With the filter on and not paused, words it would
-  mute are shown as asterisks (`ContentFilterManager.maskedWords`). The track is id `generatedSubtitleId` (-2), added only
+  mute are shown as asterisks (`ContentFilterManager.CaptionFilter.maskedWords`). The track is id `generatedSubtitleId` (-2), added only
   to the menu (`subtitleMenuTracks`), never to `subtitleTracks`, so intent, Plex
   timeline ids and the filter's track logic never see it. While it shows, the
   overlay's model holds generated cues and the engine's cues (the filter's unseen
@@ -1172,9 +1172,12 @@ Settings → About → Changelog renders the full history; the fresh-launch
 "What's New" shows only the current build's entry.
 
 **The build number in that key comes from the git tag, and nothing warns you
-when it is wrong.** CI derives `CFBundleVersion` from the tag suffix
-(`v1.0.4-74` → 74) and overwrites `CURRENT_PROJECT_VERSION`, so an entry keyed
-to a build that never ships is dead. The lookup is an exact match on
+when it is wrong.** Xcode Cloud stamps its own build number on every run and
+ignores the project's, so before tagging `vX.Y.Z-<build>` set Next Build Number
+(Xcode: Cloud > product settings > Build Number) to that build;
+`ci_pre_xcodebuild.sh` fails a tag run whose number differs. Every run uses a
+number, failed and manual ones included, so an entry keyed to a build that never
+ships is dead. The lookup is an exact match on
 `"<CFBundleShortVersionString> (<CFBundleVersion>)"`; Settings → Changelog
 falls back to `changelogs.first` on a miss, but the fresh-launch What's New
 gates on `features(for:) != nil` with **no fallback**, so a mismatched key
@@ -1352,9 +1355,9 @@ xcodebuild test -scheme Rivulet -destination 'platform=tvOS Simulator,name=Apple
 
 Most tests live in `RivuletTests/Unit/` (mirrors `Rivulet/` roughly by feature — Parsers, Playback, Player, Preferences, Services, Siri, etc.), with shared fixtures/mocks in `RivuletTests/Fixtures/`, `RivuletTests/Helpers/`, `RivuletTests/Mocks/`. A few sit at the `RivuletTests/` root (`PlexDeviceDecodingTests.swift`).
 
-**Building requires full Xcode** (not just Command Line Tools) since it's tvOS. There is still no CI test run — run tests locally. CI is split across two systems: `codemagic.yaml` archives and publishes to TestFlight on tag push (one `vX.Y.Z-<build>` tag starts the tvOS, iOS and macOS workflows; tvOS and iOS IPAs attach to one GitHub release as `Rivulet.ipa` and `Rivulet-iOS.ipa`), and `.github/workflows/` holds the SwiftLint gate, two Claude review/mention bots, an Aether pin guard, and three build checks (`build-ios.yml`, `build-mac.yml`, `build-tvos-core.yml`). The build checks are manual (`workflow_dispatch`) since 2026-11-30: the hosted `xcode-27` runner was often not acquired in time and failed runs that never built. So a change to `RivuletCore/**` or the project file must be built locally for all three apps before it merges. `build-your-own.yml` is for users: it builds an unsigned tvOS IPA with the self-build options in their fork, and refuses to run in this repo. Signing and archives stay on Codemagic.
+**Building requires full Xcode** (not just Command Line Tools) since it's tvOS. There is still no CI test run — run tests locally. CI is split across two systems: **Xcode Cloud** archives and publishes to TestFlight (one workflow, "Default", with three Archive actions: `Rivulet` tvOS, `Rivulet iOS`, `Rivulet Mac`; one run is one build number for all three), its scripts in `ci_scripts/` (write `Secrets.swift` from env, the package-trait guard, the tag/build-number check, dSYMs to GlitchTip, tvOS and iOS IPAs to the tag's GitHub release as `Rivulet.ipa` and `Rivulet-iOS.ipa`), and `.github/workflows/` holds the SwiftLint gate, two Claude review/mention bots, an Aether pin guard, and three build checks (`build-ios.yml`, `build-mac.yml`, `build-tvos-core.yml`). The build checks are manual (`workflow_dispatch`) since 2026-11-30: the hosted `xcode-27` runner was often not acquired in time and failed runs that never built. So a change to `RivuletCore/**` or the project file must be built locally for all three apps before it merges. `build-your-own.yml` is for users: it builds an unsigned tvOS IPA with the self-build options in their fork, and refuses to run in this repo. Codemagic was retired 2026-12-16; its pipeline is kept in `Scripts/codemagic.yaml` (inert there, Codemagic reads only the root).
 
-**One Xcode everywhere: `codemagic.yaml`'s `xcode:` pin.** Both build checks read it, and it must equal the Xcode you build with locally (27.2 today). When you upgrade local Xcode, bump the pin in the same commit (and the checks' `runs-on` image on a major). The type checker is the reason: a newer compiler accepts expressions an older one gives up on ("unable to type-check this expression in reasonable time"), so a mismatch passes every local build and breaks CI after the push. It happened twice before the pin (`e602163`, the favorites sort in `LiveTVDataStore`).
+**One Xcode everywhere: the `.xcode-version` pin.** The build checks read it, the Xcode Cloud workflow's Xcode must be set to the same version by hand, and it must equal the Xcode you build with locally (27.2 today). When you upgrade local Xcode, bump the pin in the same commit (and the checks' `runs-on` image on a major). The type checker is the reason: a newer compiler accepts expressions an older one gives up on ("unable to type-check this expression in reasonable time"), so a mismatch passes every local build and breaks CI after the push. It happened twice before the pin (`e602163`, the favorites sort in `LiveTVDataStore`).
 
 **No `.metal` files.** Compiling one needs Apple's separate Metal Toolchain download, which the GitHub runners (and likely Codemagic) lack: the tvOS check failed on it once. Ship a shader as source and compile it at runtime with `makeLibrary(source:)`, as `WelcomeGlowShader` does.
 
@@ -1582,7 +1585,7 @@ canonical form working Plex clients ship; do not "fix" it back to raw commas.
 ## Sentry Error Patterns
 
 **Reports go to self-hosted GlitchTip on Unraid.** The Sentry SDK and
-`SentryBridge` are unchanged; only the DSN (Codemagic env group `rivulet`) and the
+`SentryBridge` are unchanged; only the DSN (an Xcode Cloud workflow secret, `SENTRY_DSN`) and the
 dSYM upload URL point at `errors.gurleystudios.com`, which is public only for ingest
 and CI's dSYM upload. Ingest needs an attested pass in the DSN path (`IngestPass`, from
 insights-api `/v1/ingest-pass`): a device that can't attest never starts Sentry. Aspen

@@ -16,9 +16,10 @@ struct IOSLibrarySettingsView: View {
 
     static let showPlaylistsKey = "iosShowPlaylists"
 
-    /// Libraries Settings has not hidden, music included, in sidebar order.
+    /// The libraries not hidden, music included, in the Library tab's order.
     private var tabLibraries: [MediaLibrary] {
-        (browse.shownLibraries + browse.shownMusic(music.libraries)).sidebarOrder(servers: browse.providerOrder)
+        SidebarLibraryOrder.arranged((browse.shownLibraries + browse.shownMusic(music.libraries)).sidebarOrder(servers: browse.providerOrder),
+                                     order: browse.libraryOrder)
     }
 
     /// Keeps the picked library's name and symbol for the tab bar to show while it loads at launch.
@@ -59,21 +60,6 @@ struct IOSLibrarySettingsView: View {
                     Toggle("Favorites", isOn: $showFavorites)
                 } footer: {
                     Text("Lists your favorite movies and shows from every server under Library.")
-                }
-            }
-            let libraries = (browse.libraries + browse.photoLibraries + music.libraries).sidebarOrder(servers: browse.providerOrder)
-            if !libraries.isEmpty {
-                Section {
-                    ForEach(libraries) { library in
-                        Toggle(isOn: Binding(get: { browse.isSidebarLibraryShown(library) },
-                                             set: { browse.setSidebarLibrary(library, shown: $0) })) {
-                            Text(verbatim: browse.labels.title(library.title, providerID: library.providerID))
-                        }
-                    }
-                } header: {
-                    Text("Libraries")
-                } footer: {
-                    Text("Hidden libraries stay on the server and are left out of Library and Home.")
                 }
             }
         }

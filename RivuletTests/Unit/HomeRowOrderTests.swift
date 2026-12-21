@@ -69,6 +69,21 @@ final class HomeRowOrderTests: XCTestCase {
         XCTAssertEqual(arrange(["cw", "fav", "movies", "tv"], keys), ["cw", "movies", "tv", "fav"])
     }
 
+    /// iOS's one list: a row switched on or off keeps its place, and rows not listed now are kept after.
+    func test_kept_savesTheListAsShown() {
+        let keys = HomeRowOrder.kept(["tv", "fav", "cw"], saved: ["cw", "offline", "tv"])
+        XCTAssertEqual(keys, ["tv", "fav", "cw", "offline"])
+        XCTAssertEqual(arrange(["cw", "fav", "tv"], keys), ["tv", "fav", "cw"])
+    }
+
+    /// The Library list's order: named libraries as stored, the rest after them in the order given.
+    func test_sidebarLibraryOrder_arranged() {
+        func library(_ id: String) -> MediaLibrary { MediaLibrary(id: id, providerID: "p", title: id, kind: .movies) }
+        let libraries = ["a", "b", "c", "d"].map(library)
+        let arranged = SidebarLibraryOrder.arranged(libraries, order: ["p/c", "other/x", "p/a"])
+        XCTAssertEqual(arranged.map(\.id), ["c", "a", "b", "d"])
+    }
+
     func test_key_continueWatchingIsOneRow() {
         let cw = CachedHomeHub(id: "a", title: "", isContinueWatching: true, hubKey: nil,
                                hubIdentifier: "home.continue", totalSize: nil, items: [])

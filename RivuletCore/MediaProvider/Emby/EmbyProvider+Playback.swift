@@ -74,7 +74,7 @@ extension EmbyProvider {
         guard let path = chosen.transcodingUrl, let url = client.resolve(path) else { throw MediaProviderError.transcodeRequired }
         if let id = response.playSessionId {
             let device: String
-            if let found = Self.queryValue("DeviceId", in: url) { device = found } else { device = await client.deviceID }
+            if let found = Self.queryValue("DeviceId", in: url) { device = found } else { device = client.deviceID }
             transcodeSessions.withLock { $0[id] = device }
         }
         guard let source = EmbyMediaMapper.mediaSource(

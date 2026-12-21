@@ -78,7 +78,7 @@ final class WatchTogetherClient {
 
     private func share(_ playback: any WatchTogetherPlayback, holdPaused: Bool) async throws {
         guard let item = playback.request.watchTogetherItem else { throw PartyError(.invalidMessage) }
-        let duration = playback.syncDuration > 0 ? playback.syncDuration : playback.request.item.durationSeconds ?? 1
+        let duration = playback.syncDuration > 0 ? playback.syncDuration : playback.request.item.durationSeconds
         let media = try await WatchTogetherResolver.describe(
             MediaItemRef(providerID: item.providerID, itemID: item.itemID), durationMs: Int64(max(duration, 1) * 1000))
         try session.share(media, item: item, at: holdPaused ? playback.syncPosition : 0, holdPaused: holdPaused)

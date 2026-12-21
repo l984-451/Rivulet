@@ -245,7 +245,7 @@ enum InputProbe {
         case .playPause: return "playPause"
         case .pageUp: return "pageUp"
         case .pageDown: return "pageDown"
-        @unknown default: return "raw(\(type.rawValue))"
+        default: return "raw(\(type.rawValue))"
         }
     }
 

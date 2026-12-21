@@ -1,3 +1,5 @@
+# Retired 2026-12-16: releases build on Xcode Cloud (ci_scripts/). Kept as a backup;
+# move it back to the repo root to restore the Codemagic pipeline.
 workflows:
   rivulet-tvos-testflight:
     name: Rivulet tvOS → TestFlight

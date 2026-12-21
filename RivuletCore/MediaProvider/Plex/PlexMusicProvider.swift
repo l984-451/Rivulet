@@ -408,6 +408,7 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
             items.append(URLQueryItem(name: type == 9 ? "genre" : "album.genre", value: genreID))
         }
         if filter.favoritesOnly { items.append(PlexUserRating.favoriteQueryItem) }
+        if let query = filter.query { items.append(URLQueryItem(name: "title", value: query)) }
         return items
     }
 }

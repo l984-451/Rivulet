@@ -44,6 +44,13 @@ final class MusicBrowseOrderTests: XCTestCase {
         XCTAssertTrue(EmbyMusicProvider.filterItems(MusicFilter(), sort: .mostPlayed, type: .album).isEmpty)
     }
 
+    func test_searchQueryGoesToEachServer() {
+        let filter = MusicFilter(query: "lig")
+        XCTAssertEqual(PlexMusicProvider.filterItems(filter, type: 8), [URLQueryItem(name: "title", value: "lig")])
+        XCTAssertEqual(JellyfinMusicProvider.filterItems(filter, type: .artist), [URLQueryItem(name: "searchTerm", value: "lig")])
+        XCTAssertEqual(EmbyMusicProvider.filterItems(filter, type: .album), [URLQueryItem(name: "SearchTerm", value: "lig")])
+    }
+
     func test_plex_releaseDateKeepsTheDay() throws {
         let date = try XCTUnwrap(PlexMusicMapper.releaseDate("2019-03-08"))
         let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)

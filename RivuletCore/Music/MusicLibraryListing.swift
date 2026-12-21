@@ -110,6 +110,15 @@ enum MusicLibraryEntry {
         case .track(let track): track.ref
         }
     }
+
+    var title: String {
+        switch self {
+        case .album(let album): album.title
+        case .artist(let artist): artist.name
+        case .playlist(let playlist): playlist.title
+        case .track(let track): track.title
+        }
+    }
 }
 
 @MainActor
@@ -165,6 +174,8 @@ final class MusicLibraryListing {
     private var sorts: [MusicLibraryDestination: MusicSort] = [:]
     private var filters: [MusicLibraryDestination: MusicListFilter] = [:]
     private var reversedSorts = Set<MusicLibraryDestination>()
+    /// The search field's text; nil lists everything.
+    private(set) var query: String?
 
     init(libraryKey: String, libraryTitle: String, providerID: String? = nil) {
         self.libraryKey = libraryKey
@@ -200,7 +211,17 @@ final class MusicLibraryListing {
     private var filter: MusicFilter {
         var filter = MusicFilter(favoritesOnly: isFavoritesOnly, reversed: isReversed)
         if case .genre(let genre) = destination { filter.genreID = genre.id }
+        filter.query = query
         return filter
+    }
+
+    /// Starts the list over narrowed to titles matching `text`; blank lists everything.
+    func setQuery(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = trimmed.isEmpty ? nil : trimmed
+        guard query != self.query else { return }
+        self.query = query
+        reload()
     }
 
     /// Starts the list over in `sort`.
@@ -267,7 +288,7 @@ final class MusicLibraryListing {
 
     /// The server's counts per letter match only its own title order with nothing filtered out.
     private func loadLetterIndex(generation: Int) async {
-        guard sort == .title, listFilter == .all, let source else { return }
+        guard sort == .title, listFilter == .all, query == nil, let source else { return }
         let kind: MusicKind
         switch destination {
         case .artists: kind = .artist
@@ -358,7 +379,7 @@ final class MusicLibraryListing {
 
     private func fetch(_ page: Page) async throws -> (entries: [MusicLibraryEntry], total: Int, next: Page?) {
         if listFilter == .downloads {
-            let entries = downloadedEntries()
+            let entries = downloadedEntries().filter(matchesQuery)
             return (entries, entries.count, nil)
         }
         guard let source else { throw MediaProviderError.unreachable }
@@ -367,7 +388,8 @@ final class MusicLibraryListing {
         case .playlists:
             var playlists = try await provider.playlists(in: library, sort: sort)
             if isReversed { playlists.reverse() }
-            return (playlists.map(MusicLibraryEntry.playlist), playlists.count, nil)
+            let entries = playlists.map(MusicLibraryEntry.playlist).filter(matchesQuery)
+            return (entries, entries.count, nil)
         case .artists:
             let result = try await provider.artists(in: library, sort: sort, filter: filter, page: page)
             return (result.items.map(MusicLibraryEntry.artist), result.total, result.nextPage)
@@ -378,6 +400,11 @@ final class MusicLibraryListing {
             let result = try await provider.albums(in: library, sort: sort, filter: filter, page: page)
             return (result.items.map(MusicLibraryEntry.album), result.total, result.nextPage)
         }
+    }
+
+    /// Lists read whole (playlists, downloads) search on the device.
+    private func matchesQuery(_ entry: MusicLibraryEntry) -> Bool {
+        query.map { entry.title.localizedStandardContains($0) } ?? true
     }
 
     /// This server's downloads, read on the device so the list works offline.
@@ -419,7 +446,8 @@ final class MusicLibraryListing {
     private func tracks(sort: MusicSort, from offset: Int = 0) -> MusicActions.TrackSource {
         var filter = filter
         // Favorites narrows albums and artists by their own rating; only Songs filters tracks by it.
-        if destination != .songs { filter.favoritesOnly = false }
+        // A search names album or artist titles, which a track query can't match.
+        if destination != .songs { filter.favoritesOnly = false; filter.query = nil }
         return { [source] in
             guard let source else { throw MediaProviderError.unreachable }
             return try await source.provider.tracks(in: source.library, sort: sort, filter: filter,
@@ -436,8 +464,8 @@ final class MusicLibraryListing {
     /// Header Play follows the order on screen; Shuffle asks the server for a random draw.
     func playAll(shuffled: Bool) {
         if listFilter == .downloads { return MusicActions.play(tracks: downloadedTracks(), shuffled: shuffled) }
-        // Favorite albums or artists: a track query cannot say that, so play what is listed.
-        if destination != .songs, isFavoritesOnly {
+        // Favorite or searched albums and artists: a track query cannot say that, so play what is listed.
+        if destination != .songs, isFavoritesOnly || query != nil {
             let listed = entries, source = source
             return MusicActions.play({
                 var tracks: [MusicTrack] = []

@@ -798,9 +798,9 @@ class PlexDataStore: ObservableObject {
                 // (~4.5s) + its network must NOT contend with first paint and
                 // cell realization (that contention was inflating the cache
                 // decode itself on the core-limited Apple TV). Runs 2.5s later.
-                Task { [weak self] in
+                Task {
                     try? await Task.sleep(for: .seconds(2.5))
-                    await self?.fetchHubsFromServer(serverURL: serverURL, token: token, updateLoading: false)
+                    await self.fetchHubsFromServer(serverURL: serverURL, token: token, updateLoading: false)
                 }
             } else {
                 // Cold launch (no cache at all). Keep `isLoadingHubs` true

@@ -11,6 +11,7 @@ struct MacMusicListView: View {
     let destination: MusicLibraryDestination
     @StateObject private var model: MusicListingModel
     @Environment(\.macOpen) private var open
+    @State private var query = ""
 
     init(library: MediaLibrary, destination: MusicLibraryDestination) {
         self.library = library
@@ -31,6 +32,11 @@ struct MacMusicListView: View {
                 if model.filter == .downloads { model.refresh() }
             }
             .toolbar { toolbar }
+            .searchable(text: $query, prompt: Text("Search \(destination.title)"))
+            .task(id: query) {
+                if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+                if !Task.isCancelled { model.setQuery(query) }
+            }
     }
 
     @ViewBuilder
@@ -41,6 +47,8 @@ struct MacMusicListView: View {
             }
         } else if model.isLoading {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.entries.isEmpty, !query.isEmpty {
+            ContentUnavailableView.search(text: query)
         } else if model.entries.isEmpty {
             switch model.filter {
             case .favorites: ContentUnavailableView("No Favorites", systemImage: destination.symbol ?? "music.note")

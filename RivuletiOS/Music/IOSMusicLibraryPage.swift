@@ -5,7 +5,7 @@ import Combine
 import SwiftUI
 
 /// The Music tab's one page: Apple Music's Library rows, then Home's shelves and Recently Added.
-/// The rows stay usable while the shelves load.
+/// The rows stay usable while the shelves load. Edit works in place, as Apple's does.
 struct IOSMusicLibraryPage: View {
     let library: MediaLibrary
     /// Only a tab root shows the avatar; a page pushed from the Library list does not.
@@ -14,7 +14,11 @@ struct IOSMusicLibraryPage: View {
     @StateObject private var recent: MusicListingModel
     @State private var played: [MusicItem] = []
     @State private var mostPlayed: [MusicAlbum] = []
-    @State private var editing = false
+    /// Every row while editing, the hidden ones where they were left; nil otherwise.
+    @State private var editing: [MusicShortcut]?
+    /// The edit List's edit mode, switched on a frame after the List replaces the rows, so the checks slide in.
+    @State private var editActive = false
+    @ScaledMetric(relativeTo: .title3) private var rowHeight: CGFloat = 48
     @AppStorage("iosMusicShortcuts") private var shortcuts = MusicShortcut.allCases.map(\.rawValue).joined(separator: ",")
 
     private var visible: [MusicShortcut] {
@@ -32,20 +36,16 @@ struct IOSMusicLibraryPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(spacing: 0) {
-                    ForEach(visible, id: \.self) { item in
-                        IOSMusicShortcutRow(title: item.title, symbol: item.symbol, route: item.route(in: library))
+                if editing == nil { rows } else { editList }
+                if !editActive {
+                    if !played.isEmpty {
+                        shelf("Recently Played", scope: "musicPlayed", played) { tile($0) }
                     }
+                    if !mostPlayed.isEmpty {
+                        shelf("Most Played", scope: "musicMostPlayed", mostPlayed) { IOSAlbumLink(album: $0, subtitle: $0.artistName) }
+                    }
+                    recentlyAdded
                 }
-                .padding(.horizontal, 20)
-
-                if !played.isEmpty {
-                    shelf("Recently Played", scope: "musicPlayed", played) { tile($0) }
-                }
-                if !mostPlayed.isEmpty {
-                    shelf("Most Played", scope: "musicMostPlayed", mostPlayed) { IOSAlbumLink(album: $0, subtitle: $0.artistName) }
-                }
-                recentlyAdded
             }
             .padding(.bottom, 20)
         }
@@ -53,12 +53,17 @@ struct IOSMusicLibraryPage: View {
         .navigationTitle(browse.labels.title(library.title, providerID: library.providerID))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Edit") { editing = true }
+                Button(editActive ? "Done" : "Edit") {
+                    if editing == nil {
+                        editing = visible + MusicShortcut.allCases.filter { !visible.contains($0) }
+                        DispatchQueue.main.async { if editing != nil { withAnimation { editActive = true } } }
+                    } else {
+                        withAnimation { editActive = false } completion: { editing = nil }
+                    }
+                }
+                .fontWeight(editActive ? .semibold : .regular)
             }
             if showsAccount { IOSAccountToolbarItem() }
-        }
-        .sheet(isPresented: $editing) {
-            MusicShortcutEditor(visible: visible) { shortcuts = $0.map(\.rawValue).joined(separator: ",") }
         }
         .refreshable {
             recent.refresh()
@@ -66,6 +71,69 @@ struct IOSMusicLibraryPage: View {
         }
         .onChange(of: MusicProviderRegistry.shared.generation) { recent.refresh() }
         .task(id: MusicProviderRegistry.shared.generation) { await loadShelves() }
+    }
+
+    /// The Library rows. A List here would collapse the large title on a push, so it stands in only while editing.
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(visible, id: \.self) { item in
+                NavigationLink(value: item.route(in: library)) {
+                    HStack {
+                        IOSMusicShortcutLabel(title: item.title, symbol: item.symbol)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                    }
+                    .frame(height: rowHeight)
+                    .contentShape(.rect)
+                    .overlay(alignment: .bottom) { Color(uiColor: .separator).frame(height: 1 / 3).padding(.leading, 42) }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    /// The rows as a List sized to fit, for its edit mode's checks and grips. The page stays a
+    /// ScrollView, where each album tile keeps its own long-press menu.
+    private var editList: some View {
+        let items = editActive ? (editing ?? visible) : visible
+        return List {
+            Section {
+                ForEach(items, id: \.self) { item in
+                    NavigationLink(value: item.route(in: library)) {
+                        IOSEditableRow(isOn: editActive ? visible.contains(item) : nil, toggle: { toggle(item) }) {
+                            IOSMusicShortcutLabel(title: item.title, symbol: item.symbol)
+                        }
+                        .frame(height: rowHeight)
+                    }
+                    .navigationLinkIndicatorVisibility(editActive ? .hidden : .automatic)
+                }
+                .onMove(perform: editActive ? { from, to in
+                    editing?.move(fromOffsets: from, toOffset: to)
+                    save()
+                } : nil)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+            }
+            .listSectionSeparator(.hidden, edges: .top)
+        }
+        .listStyle(.plain)
+        .scrollDisabled(true)
+        .tint(.pink)
+        .environment(\.defaultMinListRowHeight, rowHeight)
+        .environment(\.editMode, .constant(editActive ? .active : .inactive))
+        .frame(height: rowHeight * CGFloat(items.count))
+    }
+
+    private func toggle(_ item: MusicShortcut) {
+        var shown = Set(visible)
+        if shown.remove(item) == nil { shown.insert(item) }
+        save(shown)
+    }
+
+    private func save(_ shown: Set<MusicShortcut>? = nil) {
+        guard let editing else { return }
+        let shown = shown ?? Set(visible)
+        shortcuts = editing.filter(shown.contains).map(\.rawValue).joined(separator: ",")
     }
 
     private var recentlyAdded: some View {
@@ -120,6 +188,7 @@ struct IOSMusicLibraryPage: View {
                 IOSMusicTile(url: artist.artwork.poster, title: artist.name, isArtist: true)
             }
             .buttonStyle(.plain)
+            .contextMenu { IOSMusicArtistMenu(artist: artist) }
         case .track(let track):
             Button { MusicActions.play(tracks: [track]) } label: {
                 IOSMusicTile(url: track.artwork.poster, title: track.title, subtitle: track.artistName)
@@ -151,26 +220,28 @@ struct IOSMusicLibraryPage: View {
     }
 }
 
-/// A Library row: a glyph, a title, a chevron, as Apple Music's Library and Downloaded pages.
+/// A Library row: a glyph, a title, the List's chevron, as Apple Music's Library and Downloaded pages.
 struct IOSMusicShortcutRow: View {
     let title: String
     let symbol: String
     let route: IOSMusicRoute
 
     var body: some View {
-        NavigationLink(value: route) {
-            HStack(spacing: 12) {
-                Image(systemName: symbol).frame(width: 30)
-                Text(title)
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
-            }
-            .font(.title3)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottom) { Color.secondary.opacity(0.25).frame(height: 0.5).padding(.leading, 42) }
+        NavigationLink(value: route) { IOSMusicShortcutLabel(title: title, symbol: symbol) }
+    }
+}
+
+struct IOSMusicShortcutLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 30).foregroundStyle(.primary)
+            Text(title)
         }
-        .buttonStyle(.plain)
+        .font(.title3)
+        .padding(.vertical, 6)
     }
 }
 
@@ -179,15 +250,17 @@ struct IOSMusicDownloadedView: View {
     let library: MediaLibrary
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
+        List {
+            Section {
                 ForEach([MusicLibraryDestination.playlists, .artists, .albums, .songs], id: \.self) { destination in
                     IOSMusicShortcutRow(title: destination.title, symbol: destination.symbol ?? "music.note",
                                         route: .destination(library, destination, filter: .downloads))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 }
             }
-            .padding(.horizontal, 20)
+            .listSectionSeparator(.hidden, edges: .top)
         }
+        .listStyle(.plain)
         .navigationTitle("Downloaded")
         .navigationBarTitleDisplayMode(.large)
     }
@@ -229,46 +302,6 @@ private enum MusicShortcut: String, CaseIterable {
         case .downloaded: .downloaded(library)
         default: destination.map { .destination(library, $0) } ?? .genres(library)
         }
-    }
-}
-
-private struct MusicShortcutEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var order: [MusicShortcut]
-    @State private var selected: Set<MusicShortcut>
-    let save: ([MusicShortcut]) -> Void
-
-    init(visible: [MusicShortcut], save: @escaping ([MusicShortcut]) -> Void) {
-        _order = State(initialValue: visible + MusicShortcut.allCases.filter { !visible.contains($0) })
-        _selected = State(initialValue: Set(visible))
-        self.save = save
-    }
-
-    var body: some View {
-        NavigationStack {
-            List(selection: $selected) {
-                ForEach(order, id: \.self) { item in
-                    Label(item.title, systemImage: item.symbol)
-                }
-                .onMove { order.move(fromOffsets: $0, toOffset: $1) }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle("Edit Library")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        save(order.filter(selected.contains))
-                        dismiss()
-                    }
-                }
-            }
-        }
-        .tint(.pink)
-        .presentationDetents([.medium, .large])
     }
 }
 

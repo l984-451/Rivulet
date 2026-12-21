@@ -68,9 +68,7 @@ struct FocusMemoryModifier: ViewModifier {
     @Environment(\.focusMemory) private var focusMemory
 
     #if DEBUG
-    private func debugLog(_ event: String, extra: String = "") {
-        let suffix = extra.isEmpty ? "" : " | \(extra)"
-    }
+    private func debugLog(_ event: String, extra: String = "") {}
     #else
     private func debugLog(_ event: String, extra: String = "") {}
     #endif

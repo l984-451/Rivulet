@@ -109,8 +109,6 @@ struct IOSLibraryMenu: View {
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @ObservedObject private var musicStore = MusicLibraries.shared
-    /// Music libraries Settings > Library has not hidden.
-    private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
 
     var body: some View {
         // As tall as its rows, scrolling only once they outgrow the screen.
@@ -129,7 +127,7 @@ struct IOSLibraryMenu: View {
             if plex.isSignedIn {
                 row(Text("Watchlist"), icon: "bookmark", .watchlist)
             }
-            ForEach(browse.libraryGroups(music: musicLibraries), id: \.id) { group in
+            ForEach(browse.libraryGroups(music: musicStore.libraries), id: \.id) { group in
                 Divider().padding(.vertical, 6)
                 if let name = group.name {
                     Text(name).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -137,13 +135,10 @@ struct IOSLibraryMenu: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 ForEach(group.libraries) { library in
-                    row(Text(verbatim: library.title), icon: library.iosIcon, .library(library))
+                    row(Text(verbatim: library.title), icon: library.listIcon, library.selection)
                 }
-                ForEach(group.music) { library in
-                    row(Text(verbatim: library.title), icon: "music.note", .music(library))
-                }
-                if showPlaylists, !browse.playlists(providerID: group.providerID).isEmpty {
-                    row(Text("Playlists"), icon: "list.and.film", .playlists(providerID: group.providerID))
+                if showPlaylists, !browse.playlists(providerID: group.id).isEmpty {
+                    row(Text("Playlists"), icon: "list.and.film", .playlists(providerID: group.id))
                 }
             }
         }
@@ -171,15 +166,21 @@ struct IOSLibraryMenu: View {
 }
 
 private extension BrowseStore {
-    /// The shown libraries, one group per server, named once there are several. A server with only
-    /// music still has its group; music follows the video libraries.
-    func libraryGroups(music: [MediaLibrary]) -> [(id: String, providerID: String, name: String?, libraries: [MediaLibrary], music: [MediaLibrary])] {
-        let ids = (shownLibraries + music).reduce(into: [String]()) { if !$0.contains($1.providerID) { $0.append($1.providerID) } }
+    /// The libraries, music included, one group per server, named once there are several, each in the
+    /// profile's order. `all` keeps the hidden ones, for Edit.
+    func libraryGroups(music: [MediaLibrary], all: Bool = false) -> [(id: String, name: String?, libraries: [MediaLibrary])] {
+        let pool = (libraries + photoLibraries + music).filter { all || isSidebarLibraryShown($0) }
+        let ids = pool.reduce(into: [String]()) { if !$0.contains($1.providerID) { $0.append($1.providerID) } }
         return ids.map { id in
-            (id, id, ids.count > 1 ? labels.badge(providerID: id) : nil,
-             shownLibraries.filter { $0.providerID == id }, music.filter { $0.providerID == id })
+            (id, ids.count > 1 ? labels.badge(providerID: id) : nil,
+             SidebarLibraryOrder.arranged(pool.filter { $0.providerID == id }, order: libraryOrder))
         }
     }
+}
+
+private extension MediaLibrary {
+    var selection: IOSLibrarySelection { kind == .music ? .music(self) : .library(self) }
+    var listIcon: String { kind == .music ? "music.note" : iosIcon }
 }
 
 /// The Library tab's list: Downloads, then the server's movie and TV libraries.
@@ -192,6 +193,7 @@ struct IOSPlexLibrariesView: View {
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @ObservedObject private var musicStore = MusicLibraries.shared
+    @State private var editing = false
     /// Music libraries Settings > Library has not hidden.
     private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
 
@@ -201,61 +203,77 @@ struct IOSPlexLibrariesView: View {
                 IOSPlexConnectView()
             } else {
                 List(selection: $selection) {
-                    Section {
-                        NavigationLink(value: IOSLibrarySelection.downloads) {
-                            Label("Downloads", systemImage: "arrow.down.circle")
-                        }
-                        // The tvOS sidebar's Favorites page, off until Account > Home turns it on.
-                        if showFavorites, browse.offersFavorites {
-                            NavigationLink(value: IOSLibrarySelection.favorites) {
-                                Label("Favorites", systemImage: "heart")
+                    if !editing {
+                        Section {
+                            NavigationLink(value: IOSLibrarySelection.downloads) {
+                                Label("Downloads", systemImage: "arrow.down.circle")
                             }
-                        }
-                        // The Plex account's Watchlist, as on tvOS.
-                        if plex.isSignedIn {
-                            NavigationLink(value: IOSLibrarySelection.watchlist) {
-                                Label("Watchlist", systemImage: "bookmark")
+                            // The tvOS sidebar's Favorites page, off until Account > Home turns it on.
+                            if showFavorites, browse.offersFavorites {
+                                NavigationLink(value: IOSLibrarySelection.favorites) {
+                                    Label("Favorites", systemImage: "heart")
+                                }
+                            }
+                            // The Plex account's Watchlist, as on tvOS.
+                            if plex.isSignedIn {
+                                NavigationLink(value: IOSLibrarySelection.watchlist) {
+                                    Label("Watchlist", systemImage: "bookmark")
+                                }
                             }
                         }
                     }
                     if !browse.hasServers {
                         IOSPlexConnectView().listRowBackground(Color.clear)
-                    } else if videoLibraries.isEmpty, musicLibraries.isEmpty {
+                    } else if !editing, videoLibraries.isEmpty, musicLibraries.isEmpty {
                         IOSLibrariesStatus().frame(maxWidth: .infinity).listRowBackground(Color.clear)
                     } else {
                         // One section per server, under its name once there are several.
-                        ForEach(browse.libraryGroups(music: musicLibraries), id: \.id) { group in
+                        ForEach(browse.libraryGroups(music: musicStore.libraries, all: editing), id: \.id) { group in
                             Section(group.name ?? "") {
                                 ForEach(group.libraries) { library in
-                                    NavigationLink(value: IOSLibrarySelection.library(library)) {
-                                        Label(library.title, systemImage: library.iosIcon)
+                                    let shown = browse.isSidebarLibraryShown(library)
+                                    NavigationLink(value: library.selection) {
+                                        IOSEditableRow(isOn: editing ? shown : nil, toggle: { browse.setSidebarLibrary(library, shown: !shown) }) {
+                                            Label(library.title, systemImage: library.listIcon)
+                                        }
                                     }
+                                    .navigationLinkIndicatorVisibility(editing ? .hidden : .automatic)
                                 }
-                                ForEach(group.music) { library in
-                                    NavigationLink(value: IOSLibrarySelection.music(library)) {
-                                        Label(library.title, systemImage: "music.note")
-                                    }
-                                }
-                                if showPlaylists, !browse.playlists(providerID: group.providerID).isEmpty {
-                                    NavigationLink(value: IOSLibrarySelection.playlists(providerID: group.providerID)) {
+                                .onMove(perform: editing ? { from, to in
+                                    var moved = group.libraries
+                                    moved.move(fromOffsets: from, toOffset: to)
+                                    browse.setLibraryOrder(moved)
+                                } : nil)
+                                if !editing, showPlaylists, !browse.playlists(providerID: group.id).isEmpty {
+                                    NavigationLink(value: IOSLibrarySelection.playlists(providerID: group.id)) {
                                         Label("Playlists", systemImage: "list.and.film")
                                     }
                                 }
                             }
                         }
                         // A server that failed is named in its own section; the others still list.
-                        ForEach(browse.failedServers) { failure in
-                            Section { IOSServerFailureBanner(failure: failure).listRowInsets(EdgeInsets()) }
+                        if !editing {
+                            ForEach(browse.failedServers) { failure in
+                                Section { IOSServerFailureBanner(failure: failure).listRowInsets(EdgeInsets()) }
+                            }
                         }
                     }
                 }
                 .listStyle(.insetGrouped)
+                .environment(\.editMode, .constant(editing ? .active : .inactive))
                 .refreshable { await browse.refresh() }
             }
         }
         .navigationTitle("Library")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
+            // Shows, hides and orders the libraries, as Apple Music's Library Edit.
+            if browse.hasServers {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(editing ? "Done" : "Edit") { withAnimation { editing.toggle() } }
+                        .fontWeight(editing ? .semibold : .regular)
+                }
+            }
             IOSAccountToolbarItem()
         }
     }

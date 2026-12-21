@@ -186,15 +186,18 @@ nonisolated enum ProfanityDictionary {
         for ch in lowered {
             if ch == "'" || ch == "’" {
                 out.append("'")  // curly → straight so phrase terms match
-            } else if ch.isLetter || ch.isNumber {
-                out.append(ch)
-            } else if maskingCharacters.contains(ch) {
+            } else if isTokenCharacter(ch) {
                 out.append(ch)
             } else {
                 out.append(" ")
             }
         }
         return out.split(separator: " ").joined(separator: " ")
+    }
+
+    /// Keep the original caption's token boundaries in step with normalization.
+    static func isTokenCharacter(_ ch: Character) -> Bool {
+        ch.isLetter || ch.isNumber || ch == "'" || ch == "’" || maskingCharacters.contains(ch)
     }
 
     private static let maskingCharacters: Set<Character> = ["*", "!", "@", "$", "#", "%", "&"]

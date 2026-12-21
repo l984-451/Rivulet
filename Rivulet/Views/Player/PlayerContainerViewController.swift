@@ -731,7 +731,7 @@ class PlayerContainerViewController: UIViewController {
         vm.$playbackState
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak vm] state in
-                guard let self, let vm else { return }
+                guard let self, vm != nil else { return }
                 let loading = state == .loading || state == .idle
                 // Startup can pass through a split-second .paused before
                 // the first .playing; the paused presentation (indicator,

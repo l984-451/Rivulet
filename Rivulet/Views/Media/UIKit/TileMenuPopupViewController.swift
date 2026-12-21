@@ -185,7 +185,7 @@ final class TileMenuPopupViewController: UIViewController {
             arranged.append(headerView)
             if !sections.isEmpty { arranged.append(DividerView()) }
         }
-        for (sectionIndex, section) in sections.enumerated() {
+        for section in sections {
             for action in section {
                 let row = MenuRowButton(action: action) { [weak self] handler in
                     self?.animateOut { handler() }

@@ -10,6 +10,7 @@ struct IOSMusicListView: View {
     @StateObject private var model: MusicListingModel
     @AppStorage private var layout: String
     @State private var pendingJump: Int?
+    @State private var query = ""
 
     init(library: MediaLibrary, destination: MusicLibraryDestination, filter: MusicListFilter = .all) {
         _model = StateObject(wrappedValue: MusicListingModel(
@@ -36,11 +37,22 @@ struct IOSMusicListView: View {
         }
         .overlay {
             if model.entries.isEmpty {
-                IOSMusicStatus(isLoading: model.isLoading, failed: model.failed, isEmpty: true) { model.refresh() }
+                if !query.isEmpty, !model.isLoading, !model.failed {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    IOSMusicStatus(isLoading: model.isLoading, failed: model.failed, isEmpty: true) { model.refresh() }
+                }
             }
         }
         .navigationTitle(destination.title)
         .navigationBarTitleDisplayMode(.large)
+        // Hidden until the list is pulled down, as Apple Music's.
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
+                    prompt: Text("Search \(destination.title)"))
+        .task(id: query) {
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+            if !Task.isCancelled { model.setQuery(query) }
+        }
         .toolbar { toolbar }
         .refreshable { model.refresh() }
         .onChange(of: MusicProviderRegistry.shared.generation) { model.refresh() }
@@ -53,7 +65,7 @@ struct IOSMusicListView: View {
 
     @ViewBuilder
     private var header: some View {
-        if destination.offersPlay && destination != .artists {
+        if destination.offersPlay && destination != .artists && query.isEmpty {
             IOSMusicPlayButtons(play: { model.playAll(shuffled: false) }, shuffle: { model.playAll(shuffled: true) })
         }
     }
@@ -125,6 +137,7 @@ struct IOSMusicListView: View {
                     Text(artist.name).lineLimit(2)
                 }
             }
+            .contextMenu { IOSMusicArtistMenu(artist: artist) }
         }
     }
 

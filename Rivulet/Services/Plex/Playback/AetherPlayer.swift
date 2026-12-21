@@ -1543,7 +1543,7 @@ final class AetherPlayer: PlayerProtocol {
         }
         audioTapOwner += 1
         let owner = audioTapOwner
-        continuation.onTermination = { _ in
+        continuation.onTermination = { [weak self] _ in
             task.cancel()
             // A newer stream may already own the engine's one tap; only the latest removes it.
             Task { @MainActor [weak self] in

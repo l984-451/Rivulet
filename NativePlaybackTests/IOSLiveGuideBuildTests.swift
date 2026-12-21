@@ -56,6 +56,30 @@ struct IOSLiveGuideBuildTests {
         #expect(rows[1].count == 1 && rows[1][0].program == nil && rows[1][0].minutes == 60)
     }
 
+    @Test func visibleIndicesMatchFullScanWithOverlapsAndGaps() {
+        // The first listing still covers minute 60 even though the next two have ended.
+        let intervals = [(-10, 120), (10, 20), (30, 40), (90, 110), (90, 100), (140, 190)]
+        let programs = intervals.enumerated().map { index, interval in
+            UnifiedProgram(id: String(index), channelId: "c0", title: "p",
+                           startTime: base.addingTimeInterval(Double(interval.0) * 60),
+                           endTime: base.addingTimeInterval(Double(interval.1) * 60))
+        }
+        let rows = IOSGuideRows.build(IOSGuideSnapshot(channels: channels(2), epg: ["c0": programs],
+                                                       recordingIds: [], start: base, end: base.addingTimeInterval(180 * 60)))
+        // Include the empty channel's placeholder, exact boundaries and windows outside the guide.
+        for row in rows {
+            for minute in stride(from: -10, through: 190, by: 5) {
+                let start = CGFloat(minute), end = start + 5
+                let expected = row.indices.filter {
+                    row[$0].startMinute <= end && row[$0].startMinute + row[$0].minutes >= start
+                }
+                var actual: [Int] = []
+                IOSGuideRows.forEachVisibleIndex(in: row, from: start, through: end) { actual.append($0) }
+                #expect(actual == expected)
+            }
+        }
+    }
+
     @Test func smallGuideInstallsBeforeUpdateReturns() {
         let coordinator = IOSLiveGuideCoordinator()
         coordinator.update(view(channels(3), perChannel: 12))

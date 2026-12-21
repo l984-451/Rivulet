@@ -424,6 +424,30 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         }
     }
 
+    func testIntroLeadInDuringRecapHandsPillToIntro() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["showSkipIntro", "autoSkipIntro", "showSkipRecap", "autoSkipRecap"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        MarkerSkipMode.set(.manual, for: "intro")
+        MarkerSkipMode.set(.manual, for: "recap")
+        // The intro's 5 s lead-in (58 s) starts before the recap ends (60 s).
+        let recap = PlexMarker(id: 1, type: "recap", startTimeOffset: 0, endTimeOffset: 60000)
+        let intro = PlexMarker(id: 2, type: "intro", startTimeOffset: 63000, endTimeOffset: 90000)
+        let vm = try await player(Requests(), markers: [recap, intro], type: "episode")
+
+        vm.checkMarkers(at: 10)
+        XCTAssertEqual(vm.activeMarker?.id, recap.id)
+        vm.checkMarkers(at: 59)
+        XCTAssertEqual(vm.activeMarker?.id, recap.id)
+        vm.checkMarkers(at: 60.5)
+        XCTAssertEqual(vm.activeMarker?.id, intro.id)
+        XCTAssertTrue(vm.showSkipButton)
+        vm.checkMarkers(at: 70)
+        XCTAssertEqual(vm.activeMarker?.id, intro.id)
+        vm.stopPlayback()
+    }
+
     func testMultipleCreditsSkipsKeepPostCreditsSceneOpenAndStopOnlyAtFinalCredits() async throws {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: CreditsBehavior.storageKey)

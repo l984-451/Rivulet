@@ -5649,6 +5649,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
 
             if time >= previewStart && time < recap.endTimeSeconds {
+                releaseActiveMarker(unlessItIs: recap)
                 handleRecapMarkerActive(recap, currentTime: time)
                 return
             }
@@ -5684,6 +5685,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
 
             if time >= previewStart && time < intro.endTimeSeconds {
+                releaseActiveMarker(unlessItIs: intro)
                 handleMarkerActive(intro, isIntro: true, currentTime: time)
                 return
             }
@@ -5722,6 +5724,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             // the native Up Next card, which presents at the marker start. Only
             // show if the credits marker is in a valid position.
             if creditsAreValid && time >= credits.startTimeSeconds && time < credits.endTimeSeconds {
+                releaseActiveMarker(unlessItIs: credits)
                 handleCreditsMarkerActive(credits, currentTime: time)
 
                 // Trigger post-video summary when FIRST credits marker actually starts
@@ -5756,6 +5759,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
 
             if time >= previewStart && time < commercial.endTimeSeconds {
+                releaseActiveMarker(unlessItIs: commercial)
                 handleCommercialMarkerActive(commercial, currentTime: time)
                 return
             }
@@ -5777,6 +5781,21 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             userDeclinedAutoSkip = false
             cancelSkipCountdownTimer()
         }
+    }
+
+    /// Playback ran from one marker straight into the next: an intro's lead-in starts
+    /// before the recap ends, so no tick lands between them to clear the pill. Drop the
+    /// old marker (and its countdown) so the new one can take the pill. If the new marker's
+    /// handler then shows nothing (kind off, already skipped), the pill simply goes away.
+    /// Compares type and start as well as id: backfilled markers share one id per kind.
+    private func releaseActiveMarker(unlessItIs marker: PlexMarker) {
+        guard let active = activeMarker, !isPlayingCinemaExtra,
+              active.type != marker.type || active.id != marker.id
+                || active.startTimeOffset != marker.startTimeOffset else { return }
+        activeMarker = nil
+        showSkipButton = false
+        userDeclinedAutoSkip = false
+        cancelSkipCountdownTimer()
     }
 
     /// Handle when playback enters an intro marker range (or preview window)

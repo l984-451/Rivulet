@@ -409,6 +409,88 @@ final class ContentFilterManager: ObservableObject {
         return SpokenWordAlignment.merged(spans)
     }
 
+    /// Snapshot the rules so a long transcript can be processed off the main actor.
+    var captionFilter: CaptionFilter {
+        CaptionFilter(active: isActive, categories: enabledCategories,
+                      threshold: profanityThreshold, customWords: customWords)
+    }
+
+    nonisolated struct CaptionFilter: Sendable, Equatable {
+        let active: Bool
+        let categories: Set<FilterCategory>
+        let threshold: FilterSeverity
+        let customWords: [String]
+
+        /// Match phrases across speech results, but never across a break in dialogue.
+        func maskedWords(for words: [SpokenWord]) -> [SpokenWord] {
+            guard active, !words.isEmpty else { return words }
+            var result = words
+            var start = 0
+            for end in 1...words.count {
+                guard end == words.count || words[end].start - words[end - 1].end > SpeechCaptions.longPause else { continue }
+                if Task.isCancelled { return [] }
+                mask(&result, in: start..<end)
+                start = end
+            }
+            return result
+        }
+
+        private func mask(_ words: inout [SpokenWord], in range: Range<Int>) {
+            let text = words[range].map(\.text).joined(separator: " ")
+            var flagged = Set<Int>()
+            for match in ProfanityDictionary.matches(in: text, customTerms: customWords)
+            where match.mutes(enabledCategories: categories, profanityThreshold: threshold) {
+                flagged.formUnion(match.tokens)
+            }
+            guard !flagged.isEmpty else { return }
+
+            // A single recognition result can contain several tokens. Count them
+            // across results, but replace only the letters and digits of a match.
+            var token = -1
+            for index in range {
+                let word = words[index]
+                var inToken = false
+                let masked = String(word.text.map { ch -> Character in
+                    guard ProfanityDictionary.isTokenCharacter(ch) else {
+                        inToken = false
+                        return ch
+                    }
+                    if !inToken { token += 1 }
+                    inToken = true
+                    return flagged.contains(token) && (ch.isLetter || ch.isNumber) ? "*" : ch
+                })
+                words[index] = SpokenWord(text: masked, start: word.start, end: word.end, confidence: word.confidence)
+            }
+        }
+    }
+
+    /// Each speech update normally appends just a few words. Reuse the masked
+    /// prefix up to the last shared pause. The unfinished phrase can still
+    /// change, and a seek can replace earlier words anywhere in the transcript.
+    actor CaptionRenderer {
+        private var previousFilter: CaptionFilter?
+        private var original: [SpokenWord] = []
+        private var masked: [SpokenWord] = []
+
+        func lines(for words: [SpokenWord], filter: CaptionFilter) -> [SpeechCaptions.Line] {
+            guard !Task.isCancelled else { return [] }
+            guard filter.active else { return SpeechCaptions.lines(from: words) }
+            var reuse = 0
+            if filter == previousFilter {
+                for i in 0..<min(words.count, original.count) {
+                    guard words[i] == original[i] else { break }
+                    if i > 0, words[i].start - words[i - 1].end > SpeechCaptions.longPause { reuse = i }
+                }
+            }
+            let tail = filter.maskedWords(for: Array(words.dropFirst(reuse)))
+            guard !Task.isCancelled else { return [] }
+            masked.replaceSubrange(reuse..., with: tail)
+            previousFilter = filter
+            original = words
+            return SpeechCaptions.lines(from: masked)
+        }
+    }
+
     // MARK: - Loading
 
     /// Restore the cached list for this title, then refresh it from the source.

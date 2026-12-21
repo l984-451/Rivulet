@@ -369,6 +369,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private weak var speechPlayer: AetherPlayer?
     /// Words the speech model heard this item, for generated subtitles.
     private var heardWords = SpokenWordStore()
+    private var captionRenderer = ContentFilterManager.CaptionRenderer()
+    private var generatedCueTask: Task<Void, Never>?
     /// The engine's cues, kept while generated subtitles hold the overlay.
     private var engineCues: [AetherSubtitleCue] = []
     private var muteEdgeWork: DispatchWorkItem?
@@ -1194,6 +1196,14 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             }
             .store(in: &cancellables)
 
+        // Rebuild from the original words even if no new speech arrives.
+        // refreshSettings publishes isEnabled on every settings reload.
+        contentFilter.$isEnabled.combineLatest(contentFilter.$isPaused)
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshGeneratedCues() }
+            .store(in: &cancellables)
+
         // Pausing, Settings, or a list or file arriving all change whether a track is read unseen.
         contentFilter.$isEnabled
             .combineLatest(contentFilter.$isPaused, contentFilter.$hasLanguageSource)
@@ -1497,12 +1507,23 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     private func captionWordsHeard(_ words: [SpokenWord], covering range: ClosedRange<Double>) {
         heardWords.add(words, covering: range)
-        if showsGeneratedSubtitles { aetherSubtitleModel.update(cues: generatedCues()) }
+        refreshGeneratedCues()
     }
 
-    private func generatedCues() -> [AetherSubtitleCue] {
-        SpeechCaptions.lines(from: heardWords.words).map { line in
-            AetherSubtitleCue(id: Int(line.start * 1000), startTime: line.start, endTime: line.end, body: .text(line.text))
+    private func refreshGeneratedCues() {
+        generatedCueTask?.cancel()
+        guard showsGeneratedSubtitles else { return }
+        guard !heardWords.words.isEmpty else {
+            aetherSubtitleModel.update(cues: [])
+            return
+        }
+        let filter = contentFilter.captionFilter
+        generatedCueTask = Task { [weak self, captionRenderer, words = heardWords.words] in
+            let lines = await captionRenderer.lines(for: words, filter: filter)
+            guard !Task.isCancelled, let self, self.showsGeneratedSubtitles else { return }
+            self.aetherSubtitleModel.update(cues: lines.map { line in
+                AetherSubtitleCue(id: Int(line.start * 1000), startTime: line.start, endTime: line.end, body: .text(line.text))
+            })
         }
     }
 
@@ -2210,6 +2231,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // After the fetch above, because both key off the file, the external
         // ids and the subtitle streams that hub items arrive without.
         contentFilter.beginItem(contentFilterItem())
+        generatedCueTask?.cancel()
+        captionRenderer = ContentFilterManager.CaptionRenderer()
         heardWords = SpokenWordStore()
         // A purged or never-finished speech model downloads again.
         if contentFilter.isEnabled { SpeechModelStore.shared.prepare() }
@@ -4481,6 +4504,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         titleLogoResolveTask?.cancel()
         titleLogoResolveTask = nil
         clearReplayWindow(reason: "playback stopped")
+        generatedCueTask?.cancel()
+        captionRenderer = ContentFilterManager.CaptionRenderer()
+        heardWords = SpokenWordStore()
         contentFilter.reset()
         muteEdgeWork?.cancel()
         muteEdgeWork = nil
@@ -5459,8 +5485,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         currentSubtitleTrackId = id
         if generated {
             SpeechModelStore.shared.prepare()
-            aetherSubtitleModel.update(cues: generatedCues())
+            if !wasGenerated { aetherSubtitleModel.update(cues: []) }
+            refreshGeneratedCues()
         } else if wasGenerated {
+            generatedCueTask?.cancel()
             aetherSubtitleModel.update(cues: engineCues)
         }
         syncSilentSubtitleRead()

@@ -644,7 +644,8 @@ Key components:
   deleted; do not revive it. Jellyfin's transcode still uses server subtitles.
 - **Generated subtitles** (the player's subtitle menu, aether route only; the first
   pick downloads the model and the open menu shows its progress) are written from the content filter's speech model (`SpeechCaptions` groups
-  the heard words into lines). The track is id `generatedSubtitleId` (-2), added only
+  the heard words into lines). With the filter on and not paused, words it would
+  mute are shown as asterisks (`ContentFilterManager.CaptionFilter.maskedWords`). The track is id `generatedSubtitleId` (-2), added only
   to the menu (`subtitleMenuTracks`), never to `subtitleTracks`, so intent, Plex
   timeline ids and the filter's track logic never see it. While it shows, the
   overlay's model holds generated cues and the engine's cues (the filter's unseen

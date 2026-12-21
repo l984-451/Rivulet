@@ -6913,6 +6913,46 @@
         }
       }
     },
+    "Before Movies" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor Filmen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Πριν από τις ταινίες"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avant les films"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед фильмами"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电影播放前"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電影播放前"
+          }
+        }
+      }
+    },
     "Behind the Scenes" : {
       "localizations" : {
         "de" : {
@@ -8513,6 +8553,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇首頁上顯示的項目及其順序。"
+          }
+        }
+      }
+    },
+    "Choose whether trailers and custom pre-rolls play before Plex movies." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle, ob vor Plex-Filmen Trailer und eigene Vorspänne laufen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επίλεξε αν θα παίζουν τρέιλερ και δικά σου εισαγωγικά βίντεο πριν από τις ταινίες Plex."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez de lire ou non les bandes-annonces et les vidéos personnalisées avant les films Plex."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, показывать ли трейлеры и собственные прероллы перед фильмами в Plex."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择是否在 Plex 电影开始前播放预告片和自定义片头。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇是否在 Plex 電影開始前播放預告片和自訂片頭。"
           }
         }
       }
@@ -28325,6 +28405,46 @@
         }
       }
     },
+    "Play Pre-Rolls" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorspänne abspielen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αναπαραγωγή εισαγωγικών βίντεο"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lire les vidéos de préprogramme"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Воспроизводить прероллы"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放自定义片头"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "播放自訂片頭"
+          }
+        }
+      }
+    },
     "Play S%lld, E%lld" : {
       "localizations" : {
         "de" : {
@@ -28447,6 +28567,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Rivulet 上播放電影或影集"
+          }
+        }
+      }
+    },
+    "Play custom movie pre-roll videos configured on your Plex Media Server before starting a movie." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spielt vor dem Filmstart eigene Pre-Roll-Videos ab, die auf deinem Plex Media Server eingerichtet sind."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αναπαράγει τα προσαρμοσμένα εισαγωγικά βίντεο που έχουν ρυθμιστεί στον Plex Media Server πριν από την έναρξη μιας ταινίας."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lit les vidéos de préprogramme personnalisées configurées sur votre serveur Plex avant le début d’un film."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед фильмом воспроизводятся прероллы, настроенные на вашем сервере Plex."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电影开始前播放 Plex 媒体服务器上配置的自定义前贴片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在電影開始前播放 Plex 媒體伺服器上設定的自訂前導影片。"
           }
         }
       }
@@ -28987,36 +29147,36 @@
         }
       }
     },
-    "On Plex, plays trailers and your server's pre-roll video before a movie you start from the beginning. Your server's Cinema Trailers settings choose what plays." : {
+    "Plays cinema trailers chosen by your Plex Media Server before starting a movie." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spielt auf Plex vor einem Film, der von Anfang an startet, Trailer und das Pre-Roll-Video deines Servers ab. Was läuft, legen seine Cinema-Trailers-Einstellungen fest."
+            "value" : "Spielt vor dem Filmstart Kinotrailer ab, die dein Plex Media Server auswählt."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur Plex, lit bandes-annonces et vidéo de préprogramme du serveur avant un film lancé depuis le début. Les réglages du serveur décident."
+            "value" : "Lit les bandes-annonces choisies par votre serveur Plex avant le début d’un film."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В Plex перед запуском фильма сначала воспроизводятся трейлеры и преролл сервера. Что именно показывать, определяется настройкой сервера Cinema Trailers."
+            "value" : "Перед фильмом показываются трейлеры, выбранные вашим сервером Plex."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Plex 上，从头播放电影前会先播放预告片和服务器的前贴片。播放内容由服务器的“影院预告片”设置决定。"
+            "value" : "在电影开始前播放 Plex 媒体服务器选择的影院预告片。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Plex 上，從頭播放電影前會先播放預告片和伺服器的前導影片。播放內容由伺服器的「電影院預告片」設定決定。"
+            "value" : "在電影開始前播放 Plex 媒體伺服器選擇的電影院預告片。"
           }
         }
       }
@@ -38752,6 +38912,46 @@
         }
       }
     },
+    "Skip Pre-Roll" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pre-Roll überspringen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Παράλειψη εισαγωγικού βίντεο"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passer la vidéo de préprogramme"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропустить преролл"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过前贴片"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "略過前導影片"
+          }
+        }
+      }
+    },
     "Skip Recap" : {
       "localizations" : {
         "de" : {
@@ -44870,46 +45070,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預告片"
-          }
-        }
-      }
-    },
-    "Trailers Before Movies" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trailer vor Filmen"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Τρέιλερ πριν από τις ταινίες"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bandes-annonces avant les films"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Трейлеры перед фильмами"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电影前播放预告片"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "電影前播放預告片"
           }
         }
       }

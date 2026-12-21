@@ -6,6 +6,41 @@ import XCTest
 
 /// #491: trailers and pre-rolls before a movie.
 final class CinemaExtrasTests: XCTestCase {
+    @MainActor
+    func test_beforeMoviesGroupsIndependentPlaybackControls() throws {
+        let defaults = UserDefaults.standard
+        let keys = [CinemaExtras.countKey, CinemaExtras.preRollsKey]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        defaults.set(0, forKey: CinemaExtras.countKey)
+        defaults.set(false, forKey: CinemaExtras.preRollsKey)
+
+        let playback = SettingsContent.rows(for: .playback)
+        let menu = try XCTUnwrap(playback.first { $0.id == "beforeMovies" })
+        guard case .navigation(.beforeMovies) = menu.kind else { return XCTFail("Expected Before Movies submenu") }
+        let rows = SettingsContent.rows(for: .beforeMovies)
+        XCTAssertEqual(rows.map(\.id), ["cinemaTrailers", CinemaExtras.preRollsKey])
+        XCTAssertTrue(Set(playback.map(\.id)).isDisjoint(with: rows.map(\.id)))
+        let trailers = try XCTUnwrap(rows.first)
+        let preRolls = try XCTUnwrap(rows.last)
+        guard case .navigationValue(.cinemaTrailersPicker, _) = trailers.kind,
+              case .toggle(let get, let set, _) = preRolls.kind else { return XCTFail("Unexpected controls") }
+
+        XCTAssertTrue(preRolls.isFocusable)
+        set(true)
+        XCTAssertTrue(get())
+        XCTAssertEqual(trailers.valueText, String(localized: "Off"))
+        let options = SettingsContent.rows(for: .cinemaTrailersPicker)
+        XCTAssertEqual(options.count, 6)
+        let last = try XCTUnwrap(options.last)
+        guard case .option(_, let select) = last.kind else { return XCTFail("Expected a trailer count") }
+        select()
+        XCTAssertEqual(trailers.valueText, "5")
+        XCTAssertTrue(get())
+        set(false)
+        XCTAssertEqual(CinemaExtras.count, 5)
+    }
+
     func test_appliesOnlyToAMovieStartedFromTheBeginning() {
         XCTAssertTrue(CinemaExtras.applies(type: "movie", startOffset: nil, inPlaylist: false, count: 2))
         XCTAssertTrue(CinemaExtras.applies(type: "movie", startOffset: 0, inPlaylist: false, count: 1))

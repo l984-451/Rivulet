@@ -37,6 +37,7 @@ final class HeroOverlayView: UIView {
     var onIndexChanged: ((Int, PlexMetadata, HeroPageDirection) -> Void)?
     var onInfo: ((PlexMetadata) -> Void)?
     var onPlay: ((PlexMetadata) -> Void)?
+    var onVersions: ((PlexMetadata, CGRect) -> Void)?
     /// False while something covers Home (a player, a preview): the timer
     /// then waits for the next interval instead of paging unseen.
     var autoAdvanceGate: (() -> Bool)?
@@ -132,6 +133,7 @@ final class HeroOverlayView: UIView {
         mediaItemOverlay?.isHidden = true
         renderSlide(animated: false)
         updateButtonStateForCurrentItem()
+        syncVersionsButton()
         renderPagingDots()
         prefetchNextBackdrop()
         updateAutoAdvanceTimer()
@@ -308,6 +310,7 @@ final class HeroOverlayView: UIView {
                   self.currentIndex == newIndex else { return }
             self.displayedSwapWorkItem = nil
             self.displayedIndex = newIndex
+            self.syncVersionsButton()
             self.buttonRow.setPagingVisible(true)
             // Hold the slide hidden, set the new content + load its logo, and
             // fade in only once the logo is resolved (loaded or absent), so the
@@ -338,12 +341,19 @@ final class HeroOverlayView: UIView {
             guard let self, let item = self.currentItem else { return }
             self.onInfo?(item)
         }
+        buttonRow.onVersions = { [weak self] frame in
+            guard let self, let item = self.currentItem else { return }
+            self.onVersions?(item, frame)
+        }
         buttonRow.onNext = { [weak self] in self?.advance() }
         buttonRow.onPrevious = { [weak self] in
             guard let self, self.currentIndex > 0 else { return }
             self.setCurrentIndex(self.currentIndex - 1, direction: .backward)
         }
     }
+
+    /// With the metadata, not on the press: the row is faded out then, so Next's shift is unseen.
+    private func syncVersionsButton() { buttonRow.offersVersions = displayedItem?.hasVersionChoice == true }
 
     private func updateButtonStateForCurrentItem() {
         buttonRow.canAdvance = items.count > 1
@@ -461,6 +471,8 @@ final class HeroOverlayView: UIView {
         onIndexChanged: @escaping (Int, MediaItem, HeroPageDirection) -> Void,
         onPlay: @escaping (MediaItem) -> Void,
         onInfo: @escaping (MediaItem) -> Void,
+        onVersions: ((MediaItem, CGRect) -> Void)? = nil,
+        playedItem: @escaping (MediaItem) -> MediaItem = { $0 },
         onToggleWatchlist: ((MediaItem) -> Void)? = nil,
         badge: ((MediaItem) -> String?)? = nil
     ) {
@@ -490,6 +502,8 @@ final class HeroOverlayView: UIView {
         mediaItemOverlay?.onPaged = { [weak self] in self?.updateAutoAdvanceTimer() }
         mediaItemOverlay?.onToggleWatchlist = onToggleWatchlist
         mediaItemOverlay?.badge = badge
+        mediaItemOverlay?.onVersions = onVersions
+        mediaItemOverlay?.playedItem = playedItem
         mediaItemOverlay?.configure(
             items: mediaItems,
             initialIndex: initialIndex,
@@ -531,6 +545,9 @@ final class MediaItemHeroOverlayView: UIView {
     var onIndexChanged: ((Int, MediaItem, HeroPageDirection) -> Void)?
     var onPlay: ((MediaItem) -> Void)?
     var onInfo: ((MediaItem) -> Void)?
+    var onVersions: ((MediaItem, CGRect) -> Void)?
+    /// What a slide plays: a Discover title's library copy, else the slide itself.
+    var playedItem: (MediaItem) -> MediaItem = { $0 }
     /// nil hides the watchlist circle: only Discover has a watchlist to
     /// toggle from the hero.
     var onToggleWatchlist: ((MediaItem) -> Void)? {
@@ -632,6 +649,12 @@ final class MediaItemHeroOverlayView: UIView {
         prefetchNextBackdrop()
         buttonRow.canAdvance = items.count > 1
         buttonRow.canRetreat = currentIndex > 0
+        syncVersionsButton()
+    }
+
+    /// With the metadata, not on the press: the row is faded out then, so Next's shift is unseen.
+    private func syncVersionsButton() {
+        buttonRow.offersVersions = displayedItem.map { playedItem($0).hasVersionChoice } == true
     }
 
     // MARK: - Focus
@@ -672,6 +695,8 @@ final class MediaItemHeroOverlayView: UIView {
         buttonRow.isOnWatchlist = isOnWatchlist
         self.canWatchlist = canWatchlist
         syncWatchlistCircle()
+        // Discover's library copies arrive after its slides.
+        if displayedIndex == currentIndex { syncVersionsButton() }
     }
 
     private var canWatchlist = true
@@ -735,6 +760,7 @@ final class MediaItemHeroOverlayView: UIView {
                   self.currentIndex == newIndex else { return }
             self.displayedSwapWorkItem = nil
             self.displayedIndex = newIndex
+            self.syncVersionsButton()
             self.buttonRow.setPagingVisible(true)
             // Hold the slide hidden and fade in only once the logo is
             // resolved (loaded or absent) — same beat as the PlexMetadata
@@ -775,6 +801,10 @@ final class MediaItemHeroOverlayView: UIView {
         buttonRow.onInfo = { [weak self] in
             guard let self, let item = self.currentItem else { return }
             self.onInfo?(item)
+        }
+        buttonRow.onVersions = { [weak self] frame in
+            guard let self, let item = self.currentItem else { return }
+            self.onVersions?(item, frame)
         }
         buttonRow.onNext = { [weak self] in self?.advance() }
         buttonRow.onPrevious = { [weak self] in

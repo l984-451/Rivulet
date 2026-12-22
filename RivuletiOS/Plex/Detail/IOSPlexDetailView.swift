@@ -439,7 +439,7 @@ private struct IOSPlexDetailHeader: View {
                         findVersionsButton(subject)
                     } else {
                         let options = VersionPicker.options(for: subject, copies: otherCopies)
-                        if !options.isEmpty { versionMenu(options, subject: subject.item) }
+                        if !options.isEmpty { IOSVersionMenu(options: options, subject: subject.item) }
                     }
                 }
                 if item.isPlayable, canDownload {
@@ -539,32 +539,6 @@ private struct IOSPlexDetailHeader: View {
                 }
             }
         }
-    }
-
-    /// Plays one of the title's files, or another copy's, instead of the best one.
-    private func versionMenu(_ options: [VersionPicker.Option], subject: MediaItem) -> some View {
-        Menu {
-            ForEach(Array(zip(options.indices, VersionPicker.rows(for: options))), id: \.0) { index, row in
-                Button {
-                    switch VersionPicker.pick(options[index], playTarget: nil, shown: subject) {
-                    case .version(let id): actions.playVersion(subject, id)
-                    case .item(let copy, let id):
-                        // The copy carries this page's resume point when that is further in.
-                        let offset = copy.userState.viewOffset
-                        actions.playCopy(copy, id, offset > 0 ? offset : nil)
-                    }
-                } label: {
-                    // A menu draws a second Text as the item's gray subtitle.
-                    Text(verbatim: row.title)
-                    if !row.details.isEmpty { Text(verbatim: row.details.joined(separator: "\n")) }
-                }
-            }
-        } label: {
-            Image(systemName: "square.stack.3d.up").frame(width: 22, height: 22)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .accessibilityLabel("Version")
     }
 
     /// Asks a server that holds a title's versions back; the menu takes this button's place.

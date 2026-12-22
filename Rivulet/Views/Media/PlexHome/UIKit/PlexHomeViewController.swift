@@ -3354,6 +3354,11 @@ final class PlexHomeViewController: UIViewController {
                     onInfo: { [weak self] item in
                         if isDiscover { self?.discoverHeroInfo(item) } else { self?.presentStandaloneExpandedDetail(item) }
                     },
+                    onVersions: { [weak self] item, frame in
+                        guard let self else { return }
+                        self.presentVersionPicker(for: self.discoverModel.copies[item.ref] ?? item, from: frame)
+                    },
+                    playedItem: { [weak self] item in self?.discoverModel.copies[item.ref] ?? item },
                     onToggleWatchlist: { [weak self, weak cell] item in
                         guard isDiscover || item.ref.providerID == TMDBMediaMapper.providerID else {
                             self?.toggleProviderWatchlist(for: item, on: cell)
@@ -3390,7 +3395,11 @@ final class PlexHomeViewController: UIViewController {
                     self.updateBackdrop(for: item, paging: direction)
                 },
                 onInfo: { [weak self] item in self?.presentDetailPage(for: item) },
-                onPlay: { [weak self] item in self?.playItemDirectly(item) }
+                onPlay: { [weak self] item in self?.playItemDirectly(item) },
+                onVersions: { [weak self] item, frame in
+                    guard let self, let item = self.mediaItem(for: item) else { return }
+                    self.presentVersionPicker(for: item, from: frame)
+                }
             ))
             cell.overlay.autoAdvanceGate = { [weak self] in self?.heroCanAutoAdvance ?? false }
             return cell
@@ -6104,11 +6113,15 @@ final class PlexHomeViewController: UIViewController {
 
     /// Hero Info: the full expanded detail, presented standalone (one item, Menu dismisses).
     private func presentDetailPage(for meta: PlexMetadata) {
+        if let item = mediaItem(for: meta) { presentStandaloneExpandedDetail(item) }
+    }
+
+    /// A hero slide of the selected Plex server as the item the shared surfaces take.
+    private func mediaItem(for meta: PlexMetadata) -> MediaItem? {
         guard let serverURL = authManager.selectedServerURL,
-              let token = authManager.selectedServerToken else { return }
+              let token = authManager.selectedServerToken else { return nil }
         let providerID = MediaProviderRegistry.shared.plexProvider?.id ?? "plex:\(serverURL)"
-        let item = PlexMediaMapper.item(meta, providerID: providerID, serverURL: serverURL, authToken: token)
-        presentStandaloneExpandedDetail(item)
+        return PlexMediaMapper.item(meta, providerID: providerID, serverURL: serverURL, authToken: token)
     }
 
     /// Search's People row: the person's page; a title on it opens that title's detail.
@@ -7758,7 +7771,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
 
     /// "Play Version" for a movie or episode with more than one file.
     static func playVersionAction(for item: MediaItem, handler: (() -> Void)?) -> TileMenuAction? {
-        guard let handler, (item.versionCount ?? 0) >= 2, item.kind == .movie || item.kind == .episode else {
+        guard let handler, item.hasVersionChoice else {
             return nil
         }
         return TileMenuAction(title: "Play Version", systemImage: "square.stack", handler: handler)

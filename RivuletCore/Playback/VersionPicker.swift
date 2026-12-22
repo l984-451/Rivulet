@@ -11,6 +11,17 @@
 
 import Foundation
 
+nonisolated extension MediaItem {
+    /// A movie or episode with more than one file.
+    var hasVersionChoice: Bool { (kind == .movie || kind == .episode) && (versionCount ?? 0) >= 2 }
+}
+
+nonisolated extension PlexMetadata {
+    /// Distinct files: a hub can list one file twice.
+    var versionCount: Int? { Media.map { Set($0.map(\.id)).count } }
+    var hasVersionChoice: Bool { (type == "movie" || type == "episode") && (versionCount ?? 0) >= 2 }
+}
+
 enum VersionPicker {
     /// Whether a page has a choice to offer: two or more files, or versions the server lists on request.
     @MainActor
@@ -85,6 +96,15 @@ enum VersionPicker {
         options(current: subject.mediaSources,
                 currentServer: MediaProviderRegistry.shared.provider(for: subject.item.ref.providerID)?.displayName,
                 currentLibrary: subject.library, copies: copies)
+    }
+
+    /// The files of a title shown without its detail (Home's hero); empty when there is no choice.
+    @MainActor
+    static func options(for item: MediaItem) async -> [Option] {
+        guard item.hasVersionChoice,
+              let provider = MediaProviderRegistry.shared.provider(for: item.ref.providerID),
+              let detail = try? await provider.fullDetail(for: item.ref) else { return [] }
+        return options(for: detail, copies: [])
     }
 
     /// What picking an option plays: a file of the item on screen, or a file of another item.

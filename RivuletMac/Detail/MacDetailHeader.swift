@@ -110,8 +110,8 @@ struct MacDetailHeader: View {
                 }
                 if let subject = versionSubject, subject.versionLoader != nil {
                     findVersionsButton(subject)
-                } else if !versionOptions.isEmpty {
-                    versionMenu
+                } else if let subject = versionSubject, !versionOptions.isEmpty {
+                    MacVersionMenu(options: versionOptions, subject: subject.item)
                 }
                 if item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
@@ -202,24 +202,6 @@ struct MacDetailHeader: View {
         .opacity(playTarget == nil && isLoading ? 0.6 : 1)
     }
 
-    /// Plays one of the title's files, or another copy's, instead of the best one.
-    private var versionMenu: some View {
-        let options = versionOptions
-        return Menu {
-            ForEach(Array(zip(options.indices, VersionPicker.rows(for: options))), id: \.0) { index, row in
-                Button { pick(options[index]) } label: {
-                    // A menu draws a second Text as the item's gray subtitle.
-                    Text(verbatim: row.title)
-                    if !row.details.isEmpty { Text(verbatim: row.details.joined(separator: "\n")) }
-                }
-            }
-        } label: {
-            Label("Version", systemImage: "square.stack.3d.up")
-        }
-        .fixedSize()
-        .help("Play a different version")
-    }
-
     /// Asks a server that holds a title's versions back; the menu takes this button's place.
     private func findVersionsButton(_ subject: MediaItemDetail) -> some View {
         Button {
@@ -238,17 +220,6 @@ struct MacDetailHeader: View {
         }
         .disabled(findingVersions)
         .help("Find Versions")
-    }
-
-    private func pick(_ option: VersionPicker.Option) {
-        guard let subject = versionSubject?.item else { return }
-        switch VersionPicker.pick(option, playTarget: nil, shown: subject) {
-        case .version(let id): playback.play(subject, sourceID: id)
-        case .item(let copy, let id):
-            // The copy carries this page's resume point when that is further in.
-            let offset = copy.userState.viewOffset
-            playback.play(copy, sourceID: id, startOffset: offset > 0 ? offset : nil)
-        }
     }
 
     /// Versions' files first, then the other libraries' and servers' copies.

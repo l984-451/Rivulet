@@ -292,7 +292,7 @@ enum PlexMediaMapper {
             artwork: artwork(meta, serverURL: serverURL, authToken: authToken),
             parentArtwork: parentArtwork,
             grandparentArtwork: grandparentArtwork,
-            versionCount: meta.Media.map { Set($0.map(\.id)).count },
+            versionCount: meta.versionCount,
             editionTitle: meta.editionTitle,
             genres: genres(meta),
             externalIDs: listExternalIDs(meta),

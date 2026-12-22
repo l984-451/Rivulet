@@ -448,6 +448,48 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         vm.stopPlayback()
     }
 
+    /// #768: Skip leaves the picture by itself, stays in the controls, and the next marker's comes up again.
+    func testFloatingSkipFadesAndStaysInTheControls() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["showSkipIntro", "autoSkipIntro", "showSkipRecap", "autoSkipRecap"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        MarkerSkipMode.set(.manual, for: "intro")
+        MarkerSkipMode.set(.manual, for: "recap")
+        let recap = PlexMarker(id: 1, type: "recap", startTimeOffset: 0, endTimeOffset: 20000)
+        let intro = PlexMarker(id: 2, type: "intro", startTimeOffset: 60000, endTimeOffset: 90000)
+        let vm = try await player(Requests(), markers: [recap, intro], type: "episode")
+        defer { vm.stopPlayback() }
+        XCTAssertEqual(vm.skipPillFadeDelay, .seconds(8))
+        vm.skipPillFadeDelay = .milliseconds(50)
+
+        // With the controls up nothing is timed.
+        vm.showControls = true
+        vm.checkMarkers(at: 10)
+        vm.updateSkipPillFade()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(vm.skipPillDismissed)
+
+        // An auto-skip countdown keeps its button.
+        vm.showControls = false
+        vm.skipCountdownSeconds = 3
+        vm.updateSkipPillFade()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(vm.skipPillOwnsFocus)
+
+        vm.skipCountdownSeconds = 0
+        vm.updateSkipPillFade()
+        XCTAssertTrue(vm.skipPillOwnsFocus)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(vm.skipPillOwnsFocus)
+        XCTAssertTrue(vm.showsSkipPill)
+
+        vm.checkMarkers(at: 30)
+        vm.checkMarkers(at: 61)
+        XCTAssertEqual(vm.activeMarker?.id, intro.id)
+        XCTAssertTrue(vm.skipPillOwnsFocus)
+    }
+
     func testMultipleCreditsSkipsKeepPostCreditsSceneOpenAndStopOnlyAtFinalCredits() async throws {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: CreditsBehavior.storageKey)

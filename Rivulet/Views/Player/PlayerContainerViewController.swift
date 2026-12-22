@@ -1725,8 +1725,8 @@ class PlayerContainerViewController: UIViewController {
             remoteInput.cancelPendingPress()
         }
 
-        // The skip pill: over the video while the controls are hidden (unless Menu
-        // dismissed it), in the rail's tool row while they are up (#556).
+        // The skip pill: over the video while the controls are hidden (until Menu
+        // or its fade hides it), in the rail's tool row while they are up (#556).
         let skipAvailable = vm.showsSkipPill && !isLoading && !ambient && vm.postVideoState == .hidden
         let pillInRail = skipAvailable && railVisible && !paneOpen
         let skipVisible = pillInRail || (skipAvailable && !chromeVisible && !vm.skipPillDismissed)
@@ -1736,6 +1736,7 @@ class PlayerContainerViewController: UIViewController {
         let ownsFocus = vm.skipPillOwnsFocus
         let ownershipChanged = ownsFocus != lastSkipPillOwnsFocus
         lastSkipPillOwnsFocus = ownsFocus
+        vm.updateSkipPillFade()
 
         // The panel anchors to the rail, so it goes when the rail does.
         if !railVisible {

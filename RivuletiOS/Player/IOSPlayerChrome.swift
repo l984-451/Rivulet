@@ -31,6 +31,8 @@ struct IOSPlayerContextualAction {
     let action: () -> Void
     /// Shows a cancel button beside the capsule (the Up Next countdown).
     var cancel: (() -> Void)?
+    /// A Skip leaves the picture after a while; the controls still offer it (#768).
+    var fades = false
 }
 
 struct IOSPlayerFailure: Equatable {
@@ -241,6 +243,19 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .onChange(of: contextualAction?.title) { _, title in
             if title == nil { hiddenAction = nil }
         }
+        .task(id: fadingAction) {
+            guard let fadingAction else { return }
+            try? await Task.sleep(for: MarkerSkipMode.buttonFadeDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { hiddenAction = fadingAction }
+        }
+    }
+
+    /// The Skip floating over the picture, which fades. VoiceOver keeps it.
+    private var fadingAction: String? {
+        guard let contextualAction, contextualAction.fades, !chromeVisible, !voiceOverEnabled,
+              hiddenAction != contextualAction.title else { return nil }
+        return contextualAction.title
     }
 
     // MARK: - Layout

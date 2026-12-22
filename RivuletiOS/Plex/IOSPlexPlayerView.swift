@@ -1127,7 +1127,8 @@ private struct IOSPlexPlayerScreen: View {
             return IOSPlayerContextualAction(
                 title: String(localized: "Skip \(marker.displayName)"),
                 systemImage: marker.isCommunity ? "person.3.fill" : nil,
-                action: { session.skip(marker) }
+                action: { session.skip(marker) },
+                fades: true
             )
         }
         return nil

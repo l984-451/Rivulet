@@ -14,6 +14,7 @@ struct MacPlayerView: View {
     @ObservedObject var player: AetherPlayer
     @ObservedObject var controller: MacPlaybackController
 
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var captionStyle = CaptionAppearance.current()
     @State private var chromeVisible = true
     @State private var overControls = false
@@ -94,6 +95,12 @@ struct MacPlayerView: View {
         .onChange(of: contextualAction?.title) { _, title in
             if title == nil { hiddenAction = nil }
         }
+        .task(id: fadingAction) {
+            guard let fadingAction else { return }
+            try? await Task.sleep(for: MarkerSkipMode.buttonFadeDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { hiddenAction = fadingAction }
+        }
         .onReceive(NotificationCenter.default.publisher(for: CaptionAppearance.changedNotification)) { _ in
             captionStyle = CaptionAppearance.current()
         }
@@ -158,12 +165,19 @@ struct MacPlayerView: View {
         return MacPlayerFailure(message: failed, canRetry: player.canRetry)
     }
 
+    /// The Skip floating over the picture, which fades. VoiceOver keeps it.
+    private var fadingAction: String? {
+        guard let contextualAction, contextualAction.fades, !chromeVisible, !voiceOverEnabled,
+              hiddenAction != contextualAction.title else { return nil }
+        return contextualAction.title
+    }
+
     private var contextualAction: MacPlayerContextualAction? {
         let isEpisode = session.queue == nil
         let next = isEpisode ? String(localized: "Next Episode") : String(localized: "Next")
         if session.isPlayingCinemaExtra {
             return MacPlayerContextualAction(title: String(localized: "Skip"), systemImage: "forward.end.fill",
-                                             action: session.advanceCinemaExtras)
+                                             action: session.advanceCinemaExtras, fades: true)
         }
         if let countdown = session.upNextCountdown {
             return MacPlayerContextualAction(
@@ -177,7 +191,7 @@ struct MacPlayerView: View {
             return MacPlayerContextualAction(
                 title: String(localized: "Skip \(marker.displayName)"),
                 systemImage: marker.isCommunity ? "person.3.fill" : nil,
-                action: { session.skip(marker) })
+                action: { session.skip(marker) }, fades: true)
         }
         return nil
     }
@@ -558,6 +572,8 @@ private struct MacPlayerContextualAction {
     let action: () -> Void
     /// Shows a cancel button beside the capsule (the Up Next countdown).
     var cancel: (() -> Void)?
+    /// A Skip leaves the picture after a while; the controls still offer it (#768).
+    var fades = false
 }
 
 struct MacPlayerFailure: Equatable {

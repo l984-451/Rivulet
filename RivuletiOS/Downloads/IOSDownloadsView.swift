@@ -3,13 +3,14 @@
 
 import SwiftUI
 
-/// Every download of the current profile: Movies, then each show's seasons.
+/// Every download of the current profile: the synced shows, Movies, then each other show's seasons.
+/// A synced show's episodes are on its own page (`IOSSyncedShowView`).
 /// Renders from local records only, so it works with no server at all.
 struct IOSDownloadsView: View {
     var showsAccount = false
     @EnvironmentObject private var downloads: DownloadCenter
-    @EnvironmentObject private var playback: IOSPlaybackController
-    @Environment(\.plexActions) private var actions
+    @ObservedObject private var showSync = ShowSyncCenter.shared
+    @State private var opened: ShowSync?
 
     private struct Shelf: Identifiable {
         let id: String
@@ -17,8 +18,9 @@ struct IOSDownloadsView: View {
         let records: [DownloadRecord]
     }
 
-    private var groups: [Shelf] {
-        let records = downloads.visibleRecords
+    private func groups(syncs: [ShowSync]) -> [Shelf] {
+        let synced = Set(syncs.flatMap { showSync.records(of: $0) }.map(\.id))
+        let records = downloads.visibleRecords.filter { !synced.contains($0.id) }
         let movies = records.filter { $0.item.kind != .episode }
             .sorted { $0.item.displayTitle.localizedStandardCompare($1.item.displayTitle) == .orderedAscending }
         let seasons = Dictionary(grouping: records.filter { $0.item.kind == .episode }) {
@@ -41,18 +43,24 @@ struct IOSDownloadsView: View {
     }
 
     var body: some View {
+        let syncs = showSync.visibleSyncs
         List {
-            ForEach(groups) { group in
-                Section(group.title) {
-                    ForEach(group.records) { record in
-                        row(record)
+            if !syncs.isEmpty {
+                Section("Synced Shows") {
+                    ForEach(syncs) { sync in
+                        IOSShowSyncRow(sync: sync) { opened = sync }
                     }
+                }
+            }
+            ForEach(groups(syncs: syncs)) { group in
+                Section(group.title) {
+                    ForEach(group.records) { IOSDownloadRecordButton(record: $0) }
                 }
             }
         }
         .listStyle(.insetGrouped)
         .overlay {
-            if downloads.visibleRecords.isEmpty {
+            if downloads.visibleRecords.isEmpty, syncs.isEmpty {
                 ContentUnavailableView(
                     "No Downloads",
                     systemImage: "arrow.down.circle",
@@ -60,15 +68,23 @@ struct IOSDownloadsView: View {
                 )
             }
         }
+        .navigationDestination(item: $opened) { IOSSyncedShowView(syncID: $0.id, title: $0.show.title).iosPlexActionHost() }
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             if showsAccount { IOSAccountToolbarItem() }
         }
     }
+}
 
-    @ViewBuilder
-    private func row(_ record: DownloadRecord) -> some View {
+/// One download in a list: plays, retries or resumes on tap, with Delete, Pause and Resume on swipe.
+struct IOSDownloadRecordButton: View {
+    let record: DownloadRecord
+    @EnvironmentObject private var downloads: DownloadCenter
+    @EnvironmentObject private var playback: IOSPlaybackController
+    @Environment(\.plexActions) private var actions
+
+    var body: some View {
         Button {
             switch record.state {
             // By record: its ratingKey may name another item on the current server.

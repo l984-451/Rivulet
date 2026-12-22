@@ -2515,6 +2515,114 @@
         }
       }
     },
+    "Sync Show" : {
+
+    },
+    "Sync This Show" : {
+
+    },
+    "Syncing: %@" : {
+
+    },
+    "Synced Shows" : {
+
+    },
+    "Keep Downloaded" : {
+
+    },
+    "Next %lld Unwatched" : {
+
+    },
+    "All Unwatched" : {
+
+    },
+    "Turning this off keeps the episodes already downloaded." : {
+
+    },
+    "When you finish an episode, the next unwatched one downloads automatically. Covers all seasons and new episodes." : {
+
+    },
+    "Original is the full-size file. Smaller sizes save space. Episodes already downloaded don't change." : {
+
+    },
+    "Start Sync" : {
+
+    },
+    "Stop syncing %@?" : {
+
+    },
+    "Stop and Delete Episodes" : {
+
+    },
+    "Stop and Keep Episodes" : {
+
+    },
+    "Done" : {
+
+    },
+    "Remove Watched Episodes" : {
+
+    },
+    "Deletes a synced episode about 24 hours after you finish it. If Rivulet isn't running then, it's deleted the next time you open the app." : {
+
+    },
+    "Keep All Unwatched" : {
+
+    },
+    "This can use a lot of storage." : {
+
+    },
+    "Couldn't Sync Show" : {
+
+    },
+    "%lld unwatched" : {
+
+    },
+    "Nothing unwatched. New episodes download when they arrive." : {
+
+    },
+    "Can't reach the server. Sync continues when it's back." : {
+
+    },
+    "Keep all %lld unwatched episodes downloaded?" : {
+
+    },
+    "Keep every unwatched episode downloaded?" : {
+
+    },
+    "%lld on the way" : {
+
+    },
+    "%lld failed" : {
+
+    },
+    "Sync Settings" : {
+
+    },
+    "%lld downloaded" : {
+
+    },
+    "%lld watched" : {
+
+    },
+    "That's every unwatched episode for now. New ones download when they arrive." : {
+
+    },
+    "Deleted about 24 hours after you finish them." : {
+
+    },
+    "Waiting for new episodes" : {
+
+    },
+    "No episodes downloaded" : {
+
+    },
+    "Shows its episodes" : {
+
+    },
+    "Loading…" : {
+
+    },
     "Leave a Tip" : {
       "localizations" : {
         "de" : {

@@ -233,11 +233,14 @@ struct IOSRootView: View {
         .onChange(of: selectedTab) { placeLibraryTab() }
         .onChange(of: sidebarTabs) { placeLibraryTab() }
         .onChange(of: browse.isLoadingContent) { placeLibraryTab() }
+        // An episode finished or marked, here or by streaming: synced shows move on.
+        .onChange(of: browse.watchStateRevision) { Task { await ShowSyncCenter.shared.refresh() } }
         .onChange(of: browse.sessionGeneration) {
             librarySelection = nil
             libraryColumn = .sidebar
             libraryPath = NavigationPath()
             sidebarPaths = [:]
+            Task { await ShowSyncCenter.shared.refresh() }
         }
         .onChange(of: browse.libraries) { _, libraries in
             if !libraries.isEmpty, !browse.isLoadingOtherServers { dropOrphanedLibraryTab() }

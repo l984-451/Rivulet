@@ -181,11 +181,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             // Inside the safe area, so it reads the insets around it.
             Color.clear
                 .allowsHitTesting(false)
-                .onGeometryChange(for: ScreenInsets.self) { proxy in
-                    let i = proxy.safeAreaInsets
-                    return ScreenInsets(size: CGSize(width: proxy.size.width + i.leading + i.trailing,
-                                                     height: proxy.size.height + i.top + i.bottom), insets: i)
-                } action: { keepControlInsets($0) }
+                .onGeometryChange(for: ScreenInsets.self) { ScreenInsets($0) } action: { keepControlInsets($0) }
             video(chromeVisible ? bottomBarTop : nil)
                 .ignoresSafeArea()
 
@@ -359,9 +355,20 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
 
     private static var bandClearance: CGFloat { 12 }
 
+    /// Rounded: after a rotation SwiftUI's sizes flicker by 1e-13, and taking that for a
+    /// new screen size lays the controls out forever (#984).
     private nonisolated struct ScreenInsets: Equatable, Sendable {
         let size: CGSize
         let insets: EdgeInsets
+
+        init(_ proxy: GeometryProxy) {
+            func round(_ value: CGFloat) -> CGFloat { (value * 100).rounded() / 100 }
+            let i = proxy.safeAreaInsets
+            size = CGSize(width: round(proxy.size.width + i.leading + i.trailing),
+                          height: round(proxy.size.height + i.top + i.bottom))
+            insets = EdgeInsets(top: round(i.top), leading: round(i.leading),
+                                bottom: round(i.bottom), trailing: round(i.trailing))
+        }
     }
 
     private func keepControlInsets(_ screen: ScreenInsets) {

@@ -7769,8 +7769,8 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         guard let provider = MediaProviderRegistry.shared.provider(for: item.ref.providerID) else { return }
         Task { @MainActor [weak self] in
             guard let self, let detail = try? await provider.fullDetail(for: item.ref) else { return }
-            VersionPicker.present(VersionPicker.versions(in: detail), from: self, sourceFrame: tileFrame) {
-                [weak self] sourceID in self?.playItem(item, sourceID: sourceID)
+            VersionPicker.present(for: detail, from: self, sourceFrame: tileFrame) { [weak self] option in
+                self?.playItem(item, sourceID: option.source.id)
             }
         }
     }

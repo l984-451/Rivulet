@@ -983,6 +983,12 @@ which never names a backend.
   When a decision point names Jellyfin, generalize it onto the seam.
 - Server floor is 10.10 (`JellyfinSession.minimumVersion`), tested on 12.1. No
   per-version code paths.
+- **AIOStreams signs in as a Jellyfin server** and puts an `aiostreams` object on each version.
+  Its order is the user's own, so `VersionRanking` follows it (`MediaSource.serverRank`) for the
+  list and for Play. A version's name is the user's formatter output, several lines long, drawn as
+  a title over gray lines (`VersionPicker.rows`). `Placeholder` sources are never files: when
+  it doesn't search on open, the one named "Load versions" is an item id whose detail lists the
+  versions (`MediaItemDetail.versionLoader`).
 - **Emby is a separate `Emby*` stack beside Jellyfin**, copied and diverged, never
   parameterized: the two share no client, mapper or session. Floor 4.8.11
   (`EmbySession.minimumVersion`), measured on 4.10.2. Sign-in is username and

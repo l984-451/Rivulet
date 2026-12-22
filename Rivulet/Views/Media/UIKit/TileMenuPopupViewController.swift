@@ -13,6 +13,8 @@ struct TileMenuAction {
     let title: String
     let systemImage: String
     var destructive: Bool = false
+    /// Smaller gray lines under the title, one label each.
+    var details: [String] = []
     let handler: () -> Void
     /// Set on a row that waits on the server: it shows a spinner until this answers with the real row.
     private(set) var resolve: (@MainActor @Sendable () async -> TileMenuAction)?
@@ -149,7 +151,7 @@ final class TileMenuPopupViewController: UIViewController {
     private let panelHolder = UIView()
     /// The dim the backdrop animates to.
     private let dimColor = UIColor.black.withAlphaComponent(0.30)
-    private var isDismissing = false
+    private(set) var isDismissing = false
 
     /// Present with `animated: false` — entrance/exit run in-controller so
     /// the panel can grow from / shrink to the tile's corner.
@@ -164,10 +166,12 @@ final class TileMenuPopupViewController: UIViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     // Layout constants, matched against a screenshot of the system menu
-    // (1920x1080), tvOS 27: 66pt row pitch, no group dividers, glass panel
-    // with 16pt content inset, panel corner 50.
-    private let rowHeight: CGFloat = 66
-    private let panelInset: CGFloat = 16
+    // (1920x1080), tvOS 27: 66pt row pitch (`MenuRowButton`), no group dividers,
+    // glass panel with 16pt content inset, panel corner 50.
+    private static let panelInset: CGFloat = 16
+    private static let maximumWidth: CGFloat = 680
+    /// For rows with details, whose titles are file names.
+    private static let maximumDetailWidth: CGFloat = 900
     /// Above the first row and below the last: Apple's first row centre sits 54 down.
     private let panelVerticalInset: CGFloat = 21
     private let dividerVerticalPad: CGFloat = 8
@@ -221,26 +225,27 @@ final class TileMenuPopupViewController: UIViewController {
             scroll.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: panelVerticalInset),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -panelVerticalInset),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: panelInset),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -panelInset),
-            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -panelInset * 2),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: Self.panelInset),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -Self.panelInset),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -Self.panelInset * 2),
         ])
 
         // Panel size: rows + dividers, wide enough for the longest title. A
         // header asks for a wider panel so its description reads as prose.
-        let actionCount = sections.reduce(0) { $0 + $1.count }
+        let actions = sections.joined()
         let dividerCount = headerView != nil && !sections.isEmpty ? 1 : 0
         let minimumWidth: CGFloat = headerView == nil ? 450 : 620
-        let panelWidth = min(max(Self.widestRowWidth(for: sections) + panelInset * 2, minimumWidth), 680)
+        let maximumWidth = actions.contains { !$0.details.isEmpty } ? Self.maximumDetailWidth : Self.maximumWidth
+        let panelWidth = min(max(Self.widestRowWidth(for: Array(actions)) + Self.panelInset * 2, minimumWidth), maximumWidth)
         var headerHeight: CGFloat = 0
         if let headerView {
             headerHeight = ceil(headerView.systemLayoutSizeFitting(
-                CGSize(width: panelWidth - panelInset * 2, height: UIView.layoutFittingCompressedSize.height),
+                CGSize(width: panelWidth - Self.panelInset * 2, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             ).height)
         }
-        let panelHeight = CGFloat(actionCount) * rowHeight
+        let panelHeight = actions.reduce(0) { $0 + MenuRowButton.height(detailLines: $1.details.count) }
             + CGFloat(dividerCount) * (1 + dividerVerticalPad * 2)
             + headerHeight
             + panelVerticalInset * 2
@@ -314,21 +319,30 @@ final class TileMenuPopupViewController: UIViewController {
         return container
     }
 
-    private static func widestRowWidth(for sections: [[TileMenuAction]]) -> CGFloat {
-        let font = MenuRowButton.titleFont
+    private static func widestRowWidth(for actions: [TileMenuAction]) -> CGFloat {
         var widest: CGFloat = 0
-        for title in sections.joined().flatMap({ [$0.title] + $0.sizingTitles }) {
-            let text = (title as NSString).size(withAttributes: [.font: font]).width
-            widest = max(widest, MenuRowButton.contentWidth(forTitleWidth: text))
+        func measure(_ text: String, _ font: UIFont) {
+            let width = (text as NSString).size(withAttributes: [.font: font]).width
+            widest = max(widest, MenuRowButton.contentWidth(forTitleWidth: width))
+        }
+        for action in actions {
+            ([action.title] + action.sizingTitles).forEach { measure($0, MenuRowButton.titleFont) }
+            action.details.forEach { measure($0, MenuRowButton.detailFont) }
         }
         return ceil(widest)
+    }
+
+    /// Whether every title shows in full in a menu of plain rows.
+    static func fitsPlainRows(_ titles: [String]) -> Bool {
+        let rows = titles.map { TileMenuAction(verbatim: $0, systemImage: "", handler: {}) }
+        return widestRowWidth(for: rows) + panelInset * 2 <= maximumWidth
     }
 
     @objc private func menuPressed() { animateOut() }
 
     /// Shrink back into the tile's corner, then tear down. `completion`
     /// runs after the dismissal (action handlers).
-    private func animateOut(completion: (() -> Void)? = nil) {
+    func animateOut(completion: (() -> Void)? = nil) {
         guard !isDismissing else { return }
         isDismissing = true
         let exit = UIViewPropertyAnimator(duration: 0.22, curve: .easeIn) {
@@ -390,10 +404,16 @@ private final class DividerView: UIView {
 /// A focusable action row matching the system context menu's: SF-symbol
 /// glyph leading, then the title. Focused = white capsule with dark
 /// content (red capsule for destructive); unfocused = transparent on the
-/// glass with white (red for destructive) content.
+/// glass with white (red for destructive) content. Details go under the
+/// title, gray, as the system menu's subtitle does.
 private final class MenuRowButton: UIView {
 
     static let titleFont = UIFont.systemFont(ofSize: 25, weight: .medium)
+    static let detailFont = UIFont.systemFont(ofSize: 21, weight: .regular)
+
+    static func height(detailLines: Int) -> CGFloat {
+        detailLines == 0 ? 66 : 64 + 28 * CGFloat(detailLines)
+    }
 
     private static let leadingPad: CGFloat = 16
     private static let iconWidth: CGFloat = 40
@@ -404,11 +424,13 @@ private final class MenuRowButton: UIView {
         leadingPad + iconWidth + iconTitleGap + titleWidth + trailingPad
     }
 
-    private static let highlightHeight: CGFloat = 74
+    /// The focus platter is taller than the row pitch: 74pt on a 66pt row.
+    private static let highlightOverhang: CGFloat = 8
     private let highlight = UIView()
     private let iconView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let labelView = UILabel()
+    private let detailLabels: [UILabel]
     private var destructive: Bool
     private let onPress: (@escaping () -> Void) -> Void
     private var handler: () -> Void
@@ -421,10 +443,17 @@ private final class MenuRowButton: UIView {
         self.onPress = onPress
         self.handler = action.handler
         self.isPending = action.resolve != nil
+        self.detailLabels = action.details.map { line in
+            let label = UILabel()
+            label.text = line
+            label.font = Self.detailFont
+            return label
+        }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // The focus capsule is 74pt tall, taller than the 66pt row pitch.
-        highlight.layer.cornerRadius = Self.highlightHeight / 2
+        let height = Self.height(detailLines: action.details.count)
+        // A capsule on a plain row; a taller one stops short of the panel's own corner.
+        highlight.layer.cornerRadius = min((height + Self.highlightOverhang) / 2, 40)
         highlight.layer.cornerCurve = .continuous
         highlight.translatesAutoresizingMaskIntoConstraints = false
         highlight.isUserInteractionEnabled = false
@@ -450,25 +479,30 @@ private final class MenuRowButton: UIView {
         labelView.font = Self.titleFont
         labelView.textAlignment = .left
         labelView.numberOfLines = 1
-        labelView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(labelView)
+        // A long file name keeps its end, where the release group is.
+        if !detailLabels.isEmpty { labelView.lineBreakMode = .byTruncatingMiddle }
+        let text = UIStackView(arrangedSubviews: [labelView] + detailLabels)
+        text.axis = .vertical
+        text.spacing = 2
+        text.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(text)
 
         applyUnfocusedAppearance()
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 66),
+            heightAnchor.constraint(equalToConstant: height),
             highlight.leadingAnchor.constraint(equalTo: leadingAnchor),
             highlight.trailingAnchor.constraint(equalTo: trailingAnchor),
             highlight.centerYAnchor.constraint(equalTo: centerYAnchor),
-            highlight.heightAnchor.constraint(equalToConstant: Self.highlightHeight),
+            highlight.heightAnchor.constraint(equalToConstant: height + Self.highlightOverhang),
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.leadingPad),
             iconView.widthAnchor.constraint(equalToConstant: Self.iconWidth),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             spinner.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
-            labelView.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: Self.iconTitleGap),
-            labelView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.trailingPad),
-            labelView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: Self.iconTitleGap),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Self.trailingPad),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(pressed))
@@ -498,6 +532,7 @@ private final class MenuRowButton: UIView {
         highlight.backgroundColor = .clear
         let content: UIColor = destructive ? .systemRed : .white
         labelView.textColor = content.withAlphaComponent(isPending ? 0.5 : 1)
+        detailLabels.forEach { $0.textColor = content.withAlphaComponent(0.6) }
         iconView.tintColor = content
         spinner.color = content
     }
@@ -506,6 +541,7 @@ private final class MenuRowButton: UIView {
         highlight.backgroundColor = destructive ? .systemRed : .white
         let content: UIColor = destructive ? .white : .black
         labelView.textColor = content.withAlphaComponent(isPending ? 0.5 : 1)
+        detailLabels.forEach { $0.textColor = content.withAlphaComponent(0.6) }
         iconView.tintColor = content
         spinner.color = content
     }

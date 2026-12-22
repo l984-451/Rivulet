@@ -693,12 +693,13 @@ final class MediaDetailChromeView: UIView {
     /// The ref `otherCopies` belong to; set only once a lookup answers completely, so a failed one is asked again.
     private var otherCopiesKey: String?
     private var copiesTask: Task<Void, Never>?
-    /// The menu's rows, computed once per change.
-    private var versionOptions: [VersionPicker.Option] = []
+    /// The Versions subject again, once a server that holds its files back has listed them.
+    private var loadedVersions: MediaItemDetail?
 
     private func clearVersionState() {
         playTargetDetail = nil
         playTargetRef = nil
+        loadedVersions = nil
         dropCopies()
     }
 
@@ -712,15 +713,15 @@ final class MediaDetailChromeView: UIView {
     /// What Versions plays: the movie or episode itself, or for a show or season the episode Play starts.
     private var versionSubject: (detail: MediaItemDetail, isPlayTarget: Bool)? {
         guard let item else { return nil }
-        if item.kind == .show || item.kind == .season { return playTargetDetail.map { ($0, true) } }
-        return detail.map { ($0, false) }
+        let isPlayTarget = item.kind == .show || item.kind == .season
+        guard let subject = isPlayTarget ? playTargetDetail : detail else { return nil }
+        return (loadedVersions?.item.ref == subject.item.ref ? loadedVersions ?? subject : subject, isPlayTarget)
     }
 
-    /// Versions button after Info while the files and the other copies add up to two or more;
+    /// Versions button after Info while there is a choice (`VersionPicker.isOffered`);
     /// removed when a change leaves fewer.
     private func refreshVersionsButton() {
-        versionOptions = versionSubject.map { VersionPicker.options(for: $0.detail, copies: otherCopies) } ?? []
-        if versionOptions.isEmpty {
+        guard let subject = versionSubject?.detail, VersionPicker.isOffered(for: subject, copies: otherCopies) else {
             versionsButton?.removeFromSuperview()
             versionsButton = nil
             return
@@ -734,8 +735,9 @@ final class MediaDetailChromeView: UIView {
             let target = subject.detail.item
             let title = subject.isPlayTarget
                 ? EpisodePicker.playTitle(for: target, on: shown.kind) : String(localized: "Play Version")
-            VersionPicker.present(self.versionOptions, title: title, from: host,
-                                  sourceFrame: button.convert(button.bounds, to: nil)) { [weak self] option in
+            VersionPicker.present(for: subject.detail, copies: self.otherCopies, title: title, from: host,
+                                  sourceFrame: button.convert(button.bounds, to: nil),
+                                  onLoaded: { [weak self] in self?.loadedVersions = $0 }) { [weak self] option in
                 switch VersionPicker.pick(option, playTarget: subject.isPlayTarget ? target : nil, shown: target) {
                 case .version(let id): self?.onPlayVersion?(id)
                 case .item(let item, let id): self?.onPlayCopy?(item, id)

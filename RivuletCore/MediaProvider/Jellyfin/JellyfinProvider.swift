@@ -699,10 +699,8 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
         let sources = response.mediaSources ?? []
         // No sources and an ErrorCode: the server said no (not allowed, stream limit).
         if sources.isEmpty, let refusal = ServerRefusal(playbackErrorCode: response.errorCode) { throw refusal }
-        let ranked = sources.map {
-            JellyfinMediaMapper.mediaSource($0, itemID: itemRef.itemID, playSessionID: response.playSessionId,
-                                            baseURL: baseURL, token: token)
-        }
+        let ranked = JellyfinMediaMapper.mediaSources(sources, itemID: itemRef.itemID, playSessionID: response.playSessionId,
+                                                      baseURL: baseURL, token: token)
         // The cap picks a version that fits before the server decides how to play it.
         let pickedID = VersionRanking.choose(sourceID.map(VersionChoice.source) ?? .best, from: ranked,
                                              capKbps: maxBitrate.map { $0 / 1000 })?.id

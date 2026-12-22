@@ -40,6 +40,14 @@ final class VersionRankingTests: XCTestCase {
         XCTAssertEqual(VersionRanking.choose(.source("3d"), from: [named3D, flat])?.id, "3d")
     }
 
+    func test_serverRank_beatsEveryRuleOfOurs() {
+        var first = source("first", height: 720, bitrate: 1), second = source("second", height: 2160, bitrate: 9)
+        first.serverRank = 0
+        second.serverRank = 1
+        XCTAssertEqual(VersionRanking.ordered([second, first]).map(\.id), ["first", "second"])
+        XCTAssertEqual(VersionRanking.choose(.best, from: [second, first])?.id, "first")
+    }
+
     func test_is3D_name() {
         for name in ["Avatar 3D (2009)", "Movie.3D.HSBS.mkv", "Movie (SBS)", "Movie - MVC", "movie.htab.mkv"] {
             XCTAssertTrue(VersionRanking.is3D(name: name), name)

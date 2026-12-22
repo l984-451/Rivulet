@@ -218,6 +218,9 @@ nonisolated struct JFPlaybackInfoResponse: Decodable, Sendable {
 nonisolated struct JFMediaSource: Decodable, Sendable {
     let id: String?
     let name: String?
+    let type: String?               // Default, Grouping, Placeholder (nothing to play)
+    /// Only AIOStreams sends this, on each version of a title.
+    let aiostreams: JFAIOStreamsVersion?
     /// Set when the server knows the file is 3D (HalfSideBySide, FullTopAndBottom, MVC, ...).
     let video3DFormat: String?
     let container: String?
@@ -231,6 +234,10 @@ nonisolated struct JFMediaSource: Decodable, Sendable {
     let mediaStreams: [JFMediaStream]?
     let defaultAudioStreamIndex: Int?
     let defaultSubtitleStreamIndex: Int?
+}
+
+nonisolated struct JFAIOStreamsVersion: Decodable, Sendable {
+    let id: String?
 }
 
 nonisolated struct JFMediaStream: Decodable, Sendable {

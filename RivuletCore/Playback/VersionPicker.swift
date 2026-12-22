@@ -6,21 +6,29 @@
 //  Rivulet
 //
 //  Which versions an item offers and how each is labelled. The tvOS popup and
-//  the iOS menu share this.
+//  the iOS and Mac menus share this.
 //
 
 import Foundation
 
 enum VersionPicker {
-    /// The item's versions, best first, or empty when it has only one.
-    static func versions(in detail: MediaItemDetail) -> [MediaSource] {
-        let ranked = VersionRanking.ordered(detail.mediaSources)
-        return ranked.count >= 2 ? ranked : []
+    /// Whether a page has a choice to offer: two or more files, or versions the server lists on request.
+    @MainActor
+    static func isOffered(for detail: MediaItemDetail, copies: [Copy]) -> Bool {
+        detail.versionLoader != nil || !options(for: detail, copies: copies).isEmpty
+    }
+
+    /// `detail` with its versions, asked of a server that holds them back until then.
+    /// Nil when the server doesn't answer.
+    @MainActor
+    static func loadVersions(of detail: MediaItemDetail) async -> MediaItemDetail? {
+        guard let loader = detail.versionLoader else { return detail }
+        return try? await MediaProviderRegistry.shared.provider(for: loader.providerID)?.fullDetail(for: loader)
     }
 
     /// One row label per version, same order. Identical labels get the file name.
     static func labels(for sources: [MediaSource]) -> [String] {
-        let base = sources.map(rowLabel)
+        let base = sources.map { rowLabel($0) }
         return zip(sources, base).map { source, label in
             guard base.filter({ $0 == label }).count > 1, let stem = fileStem(source.fileName) else { return label }
             return String(localized: "\(label) · \(stem)")
@@ -66,6 +74,8 @@ enum VersionPicker {
             }
         }
         guard all.count >= 2 else { return [] }
+        // The user's own order can't be interleaved with another server's files, so each copy stays together.
+        guard !all.contains(where: { $0.source.serverRank != nil }) else { return all }
         return VersionRanking.rankedIndices(all.map { VersionRanking.key($0.source) }).map { all[$0] }
     }
 
@@ -116,6 +126,51 @@ enum VersionPicker {
         }
     }
 
+    /// A row as a title over smaller lines of detail.
+    struct Row: Equatable {
+        var title: String
+        /// The rest of a name AIOStreams' formatter wrote over several lines, else the file's facts.
+        var details: [String]
+    }
+
+    /// One row per option, same order: its name over the file's facts, or without a name the
+    /// resolution and range over the rest. Rows that would read the same are titled by their file.
+    static func rows(for options: [Option]) -> [Row] {
+        let rows = options.map { row($0) }
+        return zip(options, rows).map { option, row in
+            guard rows.filter({ $0 == row }).count > 1, let stem = fileStem(option.source.fileName) else { return row }
+            return Row(title: stem, details: [joined(quality(option.source) + facts(option.source) + [option.server])])
+        }
+    }
+
+    private static func row(_ option: Option) -> Row {
+        let quality = quality(option.source), facts = facts(option.source)
+        let name = nameLines(option.source)
+        guard let title = name.first else {
+            let top = joined(quality), rest = joined(facts + [option.server])
+            return top.isEmpty ? Row(title: rest, details: []) : Row(title: top, details: rest.isEmpty ? [] : [rest])
+        }
+        let details = name.count > 1
+            ? name.dropFirst().prefix(3) + [option.server].compactMap { $0 }
+            : [joined(quality + facts + [option.server])]
+        return Row(title: title, details: details.filter { !$0.isEmpty })
+    }
+
+    /// The version's name by line, or none when it only repeats the resolution.
+    private static func nameLines(_ source: MediaSource) -> [String] {
+        let lines = (source.versionName ?? "").split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return lines.count == 1 && isResolutionName(lines[0]) ? [] : lines
+    }
+
+    private static func quality(_ source: MediaSource) -> [String?] { [source.resolutionBadge, source.rangeBadge] }
+
+    private static func facts(_ source: MediaSource) -> [String?] {
+        [source.videoTracks.first.flatMap { codecName($0.codec) }, source.audioBadge, source.fileSize.map { fileSize($0) }]
+    }
+
+    private static func joined(_ parts: [String?]) -> String { parts.compactMap { $0 }.joined(separator: " · ") }
+
     /// Jellyfin treats a name ending in p or i after digits as a resolution; "4K" too.
     static func isResolutionName(_ name: String) -> Bool {
         let lower = name.lowercased()
@@ -140,11 +195,7 @@ enum VersionPicker {
 
     private static func rowLabel(_ source: MediaSource) -> String {
         let name = source.versionName.flatMap { isResolutionName($0) ? nil : $0 }
-        return [name, source.resolutionBadge, source.rangeBadge,
-                source.videoTracks.first.flatMap { codecName($0.codec) },
-                source.audioBadge, source.fileSize.map(fileSize)]
-            .compactMap { $0 }
-            .joined(separator: " · ")
+        return joined([name] + quality(source) + facts(source))
     }
 
     private static func fileStem(_ path: String?) -> String? {

@@ -23,6 +23,7 @@ struct MacDetailHeader: View {
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    @State private var findingVersions = false
 
     private var height: CGFloat { min(max(width * 0.42, 380), 640) }
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
@@ -107,7 +108,11 @@ struct MacDetailHeader: View {
                         Label("From Beginning", systemImage: "arrow.counterclockwise")
                     }
                 }
-                if !versionOptions.isEmpty { versionMenu }
+                if let subject = versionSubject, subject.versionLoader != nil {
+                    findVersionsButton(subject)
+                } else if !versionOptions.isEmpty {
+                    versionMenu
+                }
                 if item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
                         if actions.preparingID == MacActions.shuffleID(providerID: item.ref.providerID, itemID: item.ref.itemID) {
@@ -201,14 +206,38 @@ struct MacDetailHeader: View {
     private var versionMenu: some View {
         let options = versionOptions
         return Menu {
-            ForEach(Array(zip(options.indices, VersionPicker.labels(for: options))), id: \.0) { index, label in
-                Button(label) { pick(options[index]) }
+            ForEach(Array(zip(options.indices, VersionPicker.rows(for: options))), id: \.0) { index, row in
+                Button { pick(options[index]) } label: {
+                    // A menu draws a second Text as the item's gray subtitle.
+                    Text(verbatim: row.title)
+                    if !row.details.isEmpty { Text(verbatim: row.details.joined(separator: "\n")) }
+                }
             }
         } label: {
             Label("Version", systemImage: "square.stack.3d.up")
         }
         .fixedSize()
         .help("Play a different version")
+    }
+
+    /// Asks a server that holds a title's versions back; the menu takes this button's place.
+    private func findVersionsButton(_ subject: MediaItemDetail) -> some View {
+        Button {
+            findingVersions = true
+            Task {
+                let loaded = await VersionPicker.loadVersions(of: subject)
+                findingVersions = false
+                if let loaded, versionSubject?.item.ref == subject.item.ref { versionSubject = loaded }
+            }
+        } label: {
+            if findingVersions {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Find Versions", systemImage: "square.stack.3d.up")
+            }
+        }
+        .disabled(findingVersions)
+        .help("Find Versions")
     }
 
     private func pick(_ option: VersionPicker.Option) {

@@ -204,7 +204,7 @@ struct HomeSectionData {
             id: .watchlist,
             kind: .watchlist,
             title: String(localized: "Watchlist"),
-            headerStyle: .swiftUIWatchlist,
+            headerStyle: .swiftUIInfiniteRow,
             totalSize: nil,
             items: [],
             watchlistItems: items,
@@ -220,7 +220,7 @@ struct HomeSectionData {
             id: .watchlist,
             kind: .watchlistGrid,
             title: nil,
-            headerStyle: .swiftUIWatchlist,
+            headerStyle: .pageTitle,
             totalSize: nil,
             items: [],
             watchlistItems: items,
@@ -399,14 +399,14 @@ struct HomeSectionData {
 
     /// Paginated poster grid. `items` carries the grid slots. Library mode
     /// passes no title (its sort header names the library); the collection
-    /// page passes the collection's title, drawn in the Watchlist page's
+    /// page passes the collection's title, drawn in the page
     /// title style.
     static func grid(items: [MediaItem], title: String? = nil) -> HomeSectionData {
         HomeSectionData(
             id: .grid,
             kind: .grid,
             title: title,
-            headerStyle: title == nil ? .swiftUIInfiniteRow : .swiftUIWatchlist,
+            headerStyle: title == nil ? .swiftUIInfiniteRow : .pageTitle,
             totalSize: nil,
             items: items,
             watchlistItems: [],

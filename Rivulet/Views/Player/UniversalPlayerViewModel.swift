@@ -2466,7 +2466,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// failed. Returns true when it took over, so the caller stops.
     ///
     /// At most once per session, and only while the enricher is the active asset.
-    private func retryWithoutEnrichment() -> Bool {
+    func retryWithoutEnrichment() -> Bool {
         guard let enricher = hlsManifestEnricher, !hasRetriedWithoutEnrichment else { return false }
         guard let url = streamURL else { return false }
         hasRetriedWithoutEnrichment = true
@@ -2475,8 +2475,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             "hls_enricher_retry_plain",
             detail: enricher.lastFailure ?? "item failed with enriched asset active"
         )
+        // A new item starts at 0 and the playlist covers the whole title, so seek back.
+        let resumeTime = playheadForReload
         do {
-            try loadAVPlayer(url: url, headers: streamHeaders, allowEnrichment: false)
+            try loadAVPlayer(url: url, headers: streamHeaders, allowEnrichment: false, initialTime: resumeTime)
+            if resumeTime > 0 { player?.seek(to: CMTime(seconds: resumeTime, preferredTimescale: 600)) }
             player?.play()
             return true
         } catch {

@@ -255,6 +255,11 @@ class PlexUserProfileManager: ObservableObject {
                 DiagLog.error(.profile, "Profile entry: no server access token")
                 return .unavailable
             }
+            // plex.tv can hand over a token the server refuses: never swap it in for a working one (#999).
+            guard await PlexAuthManager.shared.serverAcceptsToken(serverAccessToken, at: serverURL) else {
+                DiagLog.error(.profile, "Profile entry: the server refused the profile's token")
+                return .unavailable
+            }
 
             let wasWithheld = PlexAuthManager.shared.isContentWithheld
             let contentOwnerChanged = PlexAuthManager.shared.enterProfile(

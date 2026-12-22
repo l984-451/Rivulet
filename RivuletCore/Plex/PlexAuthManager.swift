@@ -627,7 +627,7 @@ class PlexAuthManager: ObservableObject {
     }
 
     /// False only on an explicit 401/403 from a server already proven to be the right one.
-    private func serverAcceptsToken(_ token: String?, at urlString: String) async -> Bool {
+    func serverAcceptsToken(_ token: String?, at urlString: String) async -> Bool {
         guard let token, let url = URL(string: "\(urlString)/") else { return true }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.setValue(token, forHTTPHeaderField: "X-Plex-Token")

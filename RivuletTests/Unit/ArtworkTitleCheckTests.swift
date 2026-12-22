@@ -40,6 +40,15 @@ final class ArtworkTitleCheckTests: XCTestCase {
 
     // MARK: Text
 
+    /// #1002: the set behind Jeopardy!'s host is covered in small signs with the show's name.
+    func testSignsInTheSceneAreNotThePrintedTitle() {
+        XCTAssertFalse(Check.textShowsTitle([Line(text: "JEDPAROYAT", height: 0.079, width: 0.115)], title: "Jeopardy!"))
+        XCTAssertFalse(Check.textShowsTitle([Line(text: "JEOPARDY!", height: 0.079, width: 0.115)], title: "Jeopardy!"))
+        XCTAssertTrue(Check.textShowsTitle([Line(text: "JEOPARDY!", height: 0.167, width: 0.329)], title: "Jeopardy!"))
+        // A small printed title still counts: it is wide.
+        XCTAssertTrue(Check.textShowsTitle([Line(text: "BLACK HAWK DOWN", height: 0.06, width: 0.344)], title: "Black Hawk Down"))
+    }
+
     func testStylisedMisreadsStillMatch() {
         XCTAssertTrue(Check.textShowsTitle([Line(text: "AMLY", height: 0.2), Line(text: "GUÝ", height: 0.14)],
                                                 title: "Family Guy"))

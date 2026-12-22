@@ -1940,7 +1940,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                         if case .hls = self.activeRoute { playsOriginal = self.canPlayOriginalAfterTranscodeFailure }
                         // Recorded even when the HLS fallback rescues it.
                         let itemError = item.error ?? PlayerError.loadFailed(message)
-                        if !playsOriginal {
+                        // The file already answered 404: PMS starts its transcode anyway, then 404s the segments.
+                        let missingFile = self.directPlayProbeStatus == 404 ? self.hlsStartFailure() : nil
+                        if !playsOriginal, missingFile == nil {
                             self.diagnostics.recordPrimaryFailure(
                                 itemError,
                                 kind: self.classifyDirectPlayFailure(PlayerError.loadFailed(message)),
@@ -1982,8 +1984,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                             }
                             break
                         }
-                        self.errorMessage = PlayerError.loadFailed(message).userFacingDescription
-                        self.updatePlaybackState(.failed(.loadFailed(message)))
+                        if let missingFile { self.diagnostics.capture(missingFile, event: "fallback_item_failed") }
+                        let failure = missingFile ?? .loadFailed(message)
+                        self.errorMessage = failure.userFacingDescription
+                        self.updatePlaybackState(.failed(failure))
                     case .unknown:
                         print("[Player] AVPlayerItem status: unknown")
                     @unknown default:

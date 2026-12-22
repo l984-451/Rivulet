@@ -302,11 +302,24 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     /// header, watchlist check and episode list; Play, then the player). They share one request.
     private let recentReads = RecentReads<PlexMediaContainerWrapper>(lifetime: 10)
 
-    private func recentRead(_ url: URL, authToken: String) async throws -> PlexMediaContainerWrapper {
+    /// `uncheckedURL` is the same read without `checkFiles`, which waits on the disk: a sleeping
+    /// drive would hold the whole answer (#1008), so past 10 s the read goes without it.
+    private func recentRead(_ url: URL, uncheckedURL: URL? = nil, authToken: String) async throws -> PlexMediaContainerWrapper {
         let headers = plexHeaders(authToken: authToken)
         return try await recentReads.value(for: "\(authToken)|\(url.absoluteString)") {
-            try await self.request(url, headers: headers)
+            guard let uncheckedURL else { return try await self.request(url, headers: headers) }
+            do {
+                return try await self.request(url, headers: headers, timeout: 10)
+            } catch let error where Self.fileCheckStalled(error) {
+                return try await self.request(uncheckedURL, headers: headers)
+            }
         }
+    }
+
+    /// The server gave no answer in time, or a server error, rather than a refusal.
+    private static func fileCheckStalled(_ error: Error) -> Bool {
+        if case PlexAPIError.httpError(let status, _) = error { return status >= 500 }
+        return (error as? URLError)?.code == .timedOut
     }
 
     /// Call after anything that changes what the server would answer (watch state, ratings,
@@ -695,15 +708,17 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             // and the Guid array is the only place a Plex-agent item carries one.
             URLQueryItem(name: "includeGuids", value: "1"),
             URLQueryItem(name: "includeReviews", value: "1"),
-            // Without it a version whose file was deleted looks playable (#645).
-            URLQueryItem(name: "checkFiles", value: "1")
         ]
-
+        guard let uncheckedURL = components.url else {
+            throw PlexAPIError.invalidURL
+        }
+        // Without it a version whose file was deleted looks playable (#645).
+        components.queryItems?.append(URLQueryItem(name: "checkFiles", value: "1"))
         guard let url = components.url else {
             throw PlexAPIError.invalidURL
         }
 
-        let container = try await recentRead(url, authToken: authToken)
+        let container = try await recentRead(url, uncheckedURL: uncheckedURL, authToken: authToken)
 
         guard var item = container.MediaContainer.Metadata?.first else {
             throw PlexAPIError.notFound

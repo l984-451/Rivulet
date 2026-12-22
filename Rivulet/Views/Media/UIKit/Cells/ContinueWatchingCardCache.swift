@@ -37,8 +37,9 @@ nonisolated extension ContinueWatchingCardCompositor {
     }
 
     /// The layer for a source URL: fetched and decoded by the image cache, built
-    /// off the main thread, then kept by URL and pixel size.
-    static func image(_ layer: Layer, for url: URL, geometry: Geometry, scale: CGFloat) async -> UIImage? {
+    /// off the main thread, then kept by URL and pixel size. `@concurrent`, or the
+    /// disk read and decode run on the main thread of the cell that asked.
+    @concurrent static func image(_ layer: Layer, for url: URL, geometry: Geometry, scale: CGFloat) async -> UIImage? {
         let key = cacheKey(layer, url, geometry, scale)
         if let cached = cache.object(forKey: key) { return cached }
         let diskKey = key as String

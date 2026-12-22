@@ -163,6 +163,8 @@ nonisolated final class EmbyClient: Sendable {
         }
     }
 
+    /// `@concurrent`: a page of titles must not decode on the main thread its caller is on.
+    @concurrent
     private func send<T: Decodable & Sendable>(
         _ method: String, _ path: String, query: [URLQueryItem], body: (any Encodable & Sendable)?
     ) async throws -> T {

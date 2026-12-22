@@ -78,7 +78,7 @@ struct IOSPlayerQuality {
 
 /// Touch chrome modelled on the iOS 26 system player: close and PiP top
 /// leading, AirPlay and mute top trailing, transport in the centre, title,
-/// scrubber and menus along the bottom. Always dark. A hardware keyboard gets
+/// scrubber and pickers along the bottom. Always dark. A hardware keyboard gets
 /// Space, Left, Right and Escape; a pointer brings the controls up by moving
 /// and is hidden over the picture while they are down.
 struct IOSPlayerChrome<Video: View, Trailing: View>: View {
@@ -119,13 +119,15 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @State private var controlInsets = EdgeInsets()
     @State private var controlInsetsSize: CGSize = .zero
     @State private var pointerLocation: CGPoint?
+    @State private var showsSpeedSheet = false
+    @State private var showsQualitySheet = false
     @State private var showsTracksSheet = false
     /// Search for Subtitles opens its own sheet, so it waits for this one to close.
     @State private var pendingSubtitleSearch: (() -> Void)?
 
     /// - Parameters:
-    ///   - rate: nil hides the speed menu (live).
-    ///   - quality: nil hides the quality menu (live).
+    ///   - rate: nil hides the speed button (live).
+    ///   - quality: nil hides the quality button (live).
     ///   - video: the picture and captions; receives the bottom bar's top edge
     ///     while the chrome is up, so captions can lift above it.
     ///   - trailing: host buttons for the bottom row (Live TV: Channels).
@@ -428,8 +430,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             scrubber
 
             HStack(spacing: 10) {
-                if let rate { speedMenu(rate) }
-                if let quality { qualityMenu(quality) }
+                if let rate { speedButton(rate) }
+                if let quality { qualityButton(quality) }
                 if !audioTracks.isEmpty || !subtitleTracks.isEmpty { tracksButton }
                 trailing()
                 Spacer(minLength: 0)
@@ -508,14 +510,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
     }
 
-    private func speedMenu(_ rate: Float) -> some View {
-        Menu {
-            Picker("Playback Speed", selection: Binding(get: { rate }, set: { value in interact { actions.setRate(value) } })) {
-                ForEach(Self.speeds, id: \.self) { speed in
-                    Text(Self.speedLabel(speed)).tag(speed)
-                }
-            }
-            .pickerStyle(.inline)
+    private func speedButton(_ rate: Float) -> some View {
+        Button {
+            hideTask?.cancel()
+            showsSpeedSheet = true
         } label: {
             Text(Self.speedLabel(rate))
                 .font(.subheadline.weight(.semibold).monospacedDigit())
@@ -524,19 +522,17 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Playback speed")
+        .accessibilityValue(Self.speedLabel(rate))
+        .sheet(isPresented: $showsSpeedSheet, onDismiss: scheduleHide) {
+            IOSPickSheet(title: "Playback Speed", choices: Self.speeds, selected: rate,
+                         name: Self.speedLabel, onSelect: actions.setRate)
+        }
     }
 
-    private func qualityMenu(_ quality: IOSPlayerQuality) -> some View {
-        Menu {
-            Picker("Quality", selection: Binding(
-                get: { quality.selected },
-                set: { value in interact { actions.selectQuality(value) } }
-            )) {
-                ForEach(quality.choices, id: \.self) { choice in
-                    Text(choice.label).tag(choice)
-                }
-            }
-            .pickerStyle(.inline)
+    private func qualityButton(_ quality: IOSPlayerQuality) -> some View {
+        Button {
+            hideTask?.cancel()
+            showsQualitySheet = true
         } label: {
             Text(quality.label)
                 .font(.subheadline.weight(.semibold))
@@ -547,6 +543,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Quality")
         .accessibilityValue(quality.label)
+        .sheet(isPresented: $showsQualitySheet, onDismiss: scheduleHide) {
+            IOSPickSheet(title: "Quality", choices: quality.choices, selected: quality.selected,
+                         name: \.label, onSelect: actions.selectQuality)
+        }
     }
 
     private var tracksButton: some View {
@@ -900,7 +900,39 @@ private struct IOSTracksSheet: View {
     }
 }
 
-/// A track row, or "Off": tapping commits the pick and closes the sheet.
+/// One list of choices, for speed and quality: a sheet for the reason above (#938).
+private struct IOSPickSheet<Choice: Hashable>: View {
+    let title: LocalizedStringKey
+    let choices: [Choice]
+    let selected: Choice
+    let name: (Choice) -> String
+    let onSelect: (Choice) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(choices, id: \.self) { choice in
+                IOSTrackRow(name: name(choice), detail: nil, isSelected: choice == selected) {
+                    onSelect(choice)
+                    dismiss()
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// A track row, "Off", a speed or a quality: tapping commits the pick and closes the sheet.
 private struct IOSTrackRow: View {
     let name: String
     let detail: String?

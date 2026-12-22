@@ -54,7 +54,7 @@ final class ServerRefusalTests: XCTestCase {
     }
 
     func test_serverConditions_areLoggedNotCaptured() {
-        let d = PlaybackDiagnostics.isServerCondition
+        let d = PlaybackDiagnostics.isServerCondition(error:engineKind:)
         let other = PlayerError.loadFailed("x")
         for kind in [EngineFailureKind.sourceRefused, EngineFailureKind.sourceRateLimited,
                      EngineFailureKind.sourceCertificateRejected] {
@@ -71,6 +71,15 @@ final class ServerRefusalTests: XCTestCase {
         }
         XCTAssertFalse(d(NSError(domain: NSURLErrorDomain, code: NSURLErrorBadURL), nil))
         XCTAssertFalse(d(NSError(domain: "CoreMediaErrorDomain", code: -12889), nil))
+    }
+
+    func test_anEngineOpenFailure_isJudgedByTheNetworkErrorUnderneath() {
+        let d = PlaybackDiagnostics.isServerCondition(underlying:)
+        XCTAssertTrue(d((NSURLErrorDomain, NSURLErrorTimedOut)))
+        XCTAssertTrue(d((NSURLErrorDomain, NSURLErrorCannotConnectToHost)))
+        XCTAssertFalse(d((NSURLErrorDomain, NSURLErrorBadURL)))
+        XCTAssertFalse(d(("NSPOSIXErrorDomain", nil)))
+        XCTAssertFalse(d(nil))
     }
 
     func test_serverRefusals_areNotCapturedAsErrors() {

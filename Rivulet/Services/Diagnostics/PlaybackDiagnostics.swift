@@ -209,7 +209,8 @@ final class PlaybackDiagnostics {
         step("primary_failed", detail: "\(route)/\(kind.rawValue): \(error.localizedDescription)")
 
         // The user's server or network said no: a log, not an error.
-        if Self.isServerCondition(error: error, engineKind: engineKind) {
+        if Self.isServerCondition(error: error, engineKind: engineKind)
+            || Self.isServerCondition(underlying: engineUnderlying) {
             SentryBridge.log(.warn, "Primary route refused by origin", attributes: [
                 "component": "playback",
                 "playback_event": "primary_route_failed",
@@ -342,6 +343,12 @@ final class PlaybackDiagnostics {
         return ns.domain == NSURLErrorDomain
             && [NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
                 NSURLErrorNotConnectedToInternet].contains(ns.code)
+    }
+
+    /// The engine reports a dead server as its own open failure and keeps the network error underneath.
+    nonisolated static func isServerCondition(underlying: (domain: String?, code: Int?)?) -> Bool {
+        guard let domain = underlying?.domain, let code = underlying?.code else { return false }
+        return isServerCondition(error: NSError(domain: domain, code: code), engineKind: nil)
     }
 
     /// Attach the accumulated chain to a scope.

@@ -20,10 +20,12 @@ nonisolated enum HouseholdDefaults {
     ]
     static let profileKeychainPrefixes = ["plexProfileSession", "plexPin_", "plexProfilePlexToken_"]
 
-    /// Always per Apple TV user: iCloud sync follows that user's Apple account.
+    /// Always per Apple TV user: iCloud sync follows that user's Apple account, and the system
+    /// drops the app icon on a reinstall, which the shared copy survives.
     static let thisUserKeys: Set<String> = [
         SyncCatalog.enabledKey, SyncCatalog.stateKey, SyncCatalog.accountStateKey,
-        SyncCatalog.accountPrintKey, SyncCatalog.heldKey, joinedKey
+        SyncCatalog.accountPrintKey, SyncCatalog.heldKey, joinedKey,
+        AppIcon.storageKey
     ]
     private static let systemPrefixes = ["Apple", "NS", "com.apple.", "SK"]
     /// Any of these means a sign-in or source was set up here. Persisted keys, so they never change.

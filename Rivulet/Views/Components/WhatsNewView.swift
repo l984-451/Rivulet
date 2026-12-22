@@ -155,6 +155,21 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.2 (147)", [
+            "Versions list each file's name and details, and Home's hero has them too",
+            "The Skip button fades after 8 seconds and stays in the player's controls",
+            "New Before Movies setting turns trailers and pre-rolls on separately. @askthedads",
+            "Generated subtitles load faster and hide the words your content filter mutes",
+            "Rivulet is available in Russian. @romartobashey",
+            "## Fixes",
+            "Play on AIOStreams picks the version with your addon subtitles",
+            "Up Next plays an episode stored on a sleeping hard drive",
+            "A bad sign-in from Plex no longer leaves Home empty until a restart",
+            "Titles on an actor's page open again when you came from Search",
+            "Skip Intro appears when the intro starts right after a recap. @baumerdev",
+            "Continue Watching no longer repeats a title the artwork already shows",
+            "Collections load from older Plex servers",
+        ]),
         ("1.4.1 (144)", [
             "New Theme Music setting in Appearance plays a show's theme song on its details",
             "## Fixes",

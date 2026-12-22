@@ -8,6 +8,22 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.2 (147)", [
+            "Search your music lists, and swipe a song to queue or download it",
+            "Versions list each file's name and details, and Home's hero has them too",
+            "The Skip button fades after 8 seconds and stays in the player's controls",
+            "Rivulet is available in Russian. @romartobashey",
+            "## Fixes",
+            "Rotating your iPhone during playback no longer freezes the app",
+            "On iPad in portrait, a library picked in the sidebar opens",
+            "Playback speed and quality choices open in a sheet that scrolls",
+            "Fixed a freeze in the Live TV guide",
+            "Play on AIOStreams picks the version with your addon subtitles",
+            "Up Next plays an episode stored on a sleeping hard drive",
+            "A bad sign-in from Plex no longer leaves Home empty until a restart",
+            "Continue Watching keeps a show's logo when signs in the art name it",
+            "Collections load from older Plex servers",
+        ]),
         ("1.4.1 (145)", [
             "Edit the Music page's rows in place, with checks to hide and grips to reorder",
             "Library has an Edit button to reorder your libraries or hide ones you don't use",

@@ -13,10 +13,10 @@ import Security
 
 enum KeychainHelper {
 
-    private static let plexService = "com.rivulet.plex"
+    nonisolated private static let plexService = "com.rivulet.plex"
 
     /// Where an item lives on an Apple TV with several users.
-    enum Scope {
+    nonisolated enum Scope {
         /// Shared by every Apple TV user.
         case household
         /// The current Apple TV user's own.
@@ -25,12 +25,12 @@ enum KeychainHelper {
 
     /// Set by the tvOS host to reach the store every Apple TV user shares. Empty
     /// elsewhere, where both scopes are the one keychain.
-    static var householdAttributes: [String: Any] = [:]
+    nonisolated(unsafe) static var householdAttributes: [String: Any] = [:]
 
-    private static var sharesHousehold: Bool { !householdAttributes.isEmpty }
+    nonisolated private static var sharesHousehold: Bool { !householdAttributes.isEmpty }
 
     /// Only the default service is the household's; App Attest's keys stay with each user.
-    private static func isShared(_ scope: Scope, _ service: String) -> Bool {
+    nonisolated private static func isShared(_ scope: Scope, _ service: String) -> Bool {
         scope == .household && service == plexService && sharesHousehold
     }
 
@@ -59,7 +59,7 @@ enum KeychainHelper {
 
     /// Store a string value in the Keychain
     @discardableResult
-    static func set(_ value: String, forKey key: String, service: String = plexService,
+    nonisolated static func set(_ value: String, forKey key: String, service: String = plexService,
                     scope: Scope = .household) -> Bool {
         guard let data = value.data(using: .utf8) else { return false }
         if isShared(scope, service) {
@@ -90,7 +90,7 @@ enum KeychainHelper {
     /// The data protection keychain, where an item belongs to the app. On the Mac the file keychain
     /// ties each item to the signature that saved it, so every differently signed build asks for each read.
     /// On iOS and tvOS both are the same keychain.
-    private static func query(_ key: String?, _ service: String, fileKeychain: Bool = false,
+    nonisolated private static func query(_ key: String?, _ service: String, fileKeychain: Bool = false,
                               shared: Bool = false) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -112,13 +112,13 @@ enum KeychainHelper {
     }
 
     /// Updates in place, so a refused write leaves the saved value where it was.
-    private static func upsert(_ data: Data, in query: [String: Any]) -> OSStatus {
+    nonisolated private static func upsert(_ data: Data, in query: [String: Any]) -> OSStatus {
         let status = add(data, to: query)
         guard status == errSecDuplicateItem else { return status }
         return SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
     }
 
-    private static func add(_ data: Data, to query: [String: Any]) -> OSStatus {
+    nonisolated private static func add(_ data: Data, to query: [String: Any]) -> OSStatus {
         var query = query
         query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock

@@ -130,8 +130,7 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
             URLQueryItem(name: "includeItemTypes", value: Self.shuffleItemTypes(for: library.kind)),
             URLQueryItem(name: "sortBy", value: "Random"),
             URLQueryItem(name: "limit", value: "\(limit)"),
-            // No unaired placeholder episodes.
-            URLQueryItem(name: "isMissing", value: "false"),
+            Self.noPlaceholders,
             Self.listFields
         ]
         if unwatchedOnly { query.append(URLQueryItem(name: "filters", value: "IsUnplayed")) }
@@ -186,7 +185,7 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
         case "Season":
             guard let seriesID = parent.seriesId else { return [] }
             result = try await client.get("Shows/\(seriesID)/Episodes", [
-                URLQueryItem(name: "seasonId", value: itemRef.itemID), Self.listFields
+                URLQueryItem(name: "seasonId", value: itemRef.itemID), Self.noPlaceholders, Self.listFields
             ])
         default:
             result = try await client.get("Items", [
@@ -236,8 +235,11 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
         return RelatedContent(items: map(result.items), collection: nil)
     }
 
+    /// Leaves out missing and unaired placeholder episodes, as Emby leaves out its Virtual ones.
+    private static let noPlaceholders = URLQueryItem(name: "isMissing", value: "false")
+
     func allEpisodes(of showRef: MediaItemRef) async throws -> [MediaItem] {
-        let result: JFQueryResult = try await client.get("Shows/\(showRef.itemID)/Episodes", [Self.listFields])
+        let result: JFQueryResult = try await client.get("Shows/\(showRef.itemID)/Episodes", [Self.noPlaceholders, Self.listFields])
         // The flat rail follows the pills: the Specials episodes come last (#534).
         return SeasonOrder.specialsLast(map(result.items), seasonNumber: \.seasonNumber)
     }

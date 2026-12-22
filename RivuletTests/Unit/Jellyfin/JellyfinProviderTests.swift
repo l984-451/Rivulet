@@ -202,6 +202,7 @@ final class JellyfinProviderTests: XCTestCase {
         let kids = try await provider().children(of: MediaItemRef(providerID: "jellyfin:srv", itemID: "season1"))
         XCTAssertEqual(kids.map(\.ref.itemID), ["ep1"])
         XCTAssertTrue(server.query(1).contains(URLQueryItem(name: "seasonId", value: "season1")))
+        XCTAssertTrue(server.query(1).contains(URLQueryItem(name: "isMissing", value: "false")))
     }
 
     func test_children_ofSeries_usesSeasonsRoute() async throws {
@@ -236,6 +237,7 @@ final class JellyfinProviderTests: XCTestCase {
             """#)
         let episodes = try await provider().allEpisodes(of: MediaItemRef(providerID: "jellyfin:srv", itemID: "show1"))
         XCTAssertEqual(episodes.map(\.ref.itemID), ["e1", "e2", "sp1"])
+        XCTAssertTrue(server.query(0).contains(URLQueryItem(name: "isMissing", value: "false")))
     }
 
     func test_items_pagesAndFiltersByLibraryKind() async throws {

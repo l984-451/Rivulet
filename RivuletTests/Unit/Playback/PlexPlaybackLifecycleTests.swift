@@ -289,6 +289,20 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         vm.stopPlayback()
     }
 
+    func testRetryWithoutEnrichmentKeepsThePlayhead() async throws {
+        let vm = try await player(Requests())
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:1/start.m3u8"))
+        vm.beginHLSSwitch(to: (url, ["X-Test": "1"], nil))
+        try vm.loadAVPlayer(url: url, headers: ["X-Test": "1"], initialTime: 42)
+        let enriched = try XCTUnwrap(vm.player?.currentItem)
+        XCTAssertTrue(vm.retryWithoutEnrichment())
+        let plain = try XCTUnwrap(vm.player?.currentItem)
+        XCTAssertFalse(enriched === plain)
+        XCTAssertEqual(vm.currentTime, 42)
+        XCTAssertEqual(plain.currentTime().seconds, 42, accuracy: 0.5)
+        vm.stopPlayback()
+    }
+
     func testReloadSuppressesTransientZeroReportsUntilPositionSettles() async throws {
         let requests = Requests()
         let vm = try await player(requests)

@@ -10,6 +10,34 @@ final class ArtworkTitleCheckTests: XCTestCase {
     private typealias Check = ArtworkTitleCheck
     private typealias Line = Check.RecognizedLine
 
+    @MainActor
+    func testEpisodeArtworkChecksSeriesNameEvenWhenLogoIsAvailable() {
+        let still = URL(string: "https://example.org/show.jpg")
+        let logo = URL(string: "https://example.org/logo.png")
+        func artwork(_ series: String?) -> ContinueWatchingCell.TitleArtwork {
+            let item = MediaItem(
+                ref: MediaItemRef(providerID: "plex:server", itemID: "episode"), kind: .episode,
+                title: "Leap Day", sortTitle: nil, overview: nil, year: nil, runtime: nil,
+                parentRef: nil, grandparentRef: nil, seriesTitle: series,
+                episodeNumber: 9, seasonNumber: 6, childProgress: nil,
+                userState: MediaUserState(isPlayed: false, viewOffset: 1, isFavorite: false, lastViewedAt: nil),
+                artwork: MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil),
+                parentArtwork: nil, grandparentArtwork: MediaArtwork(poster: nil, backdrop: still, thumbnail: nil, logo: logo))
+            return ContinueWatchingCell.TitleArtwork(item)
+        }
+
+        let show = artwork("30 Rock")
+        let fallback = artwork(nil)
+        XCTAssertEqual(show.still, still)
+        XCTAssertEqual(show.logo, logo)
+        XCTAssertEqual(show.title, "30 Rock")
+        XCTAssertEqual(fallback.title, "Leap Day")
+        XCTAssertNotEqual(show.key, fallback.key)
+        let lettering = [Line(text: "30ROCK", height: 0.16)]
+        XCTAssertTrue(Check.textShowsTitle(lettering, title: show.title))
+        XCTAssertFalse(Check.textShowsTitle(lettering, title: fallback.title))
+    }
+
     // MARK: Text
 
     func testStylisedMisreadsStillMatch() {

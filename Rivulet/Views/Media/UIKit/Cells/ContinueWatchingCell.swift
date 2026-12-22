@@ -193,28 +193,38 @@ final class ContinueWatchingCell: UICollectionViewCell {
 
     /// MediaItem path. All artwork URLs are already resolved — no serverURL/token needed.
     func configure(item: MediaItem) {
-        let (logoURL, url) = Self.urls(for: item)
-        // The show's name, as on the Plex path: the still and logo are the show's too.
-        titleLogoView.configure(logoURL: logoURL, fallbackTitle: item.seriesTitle ?? item.title, artworkURL: url)
+        let artwork = TitleArtwork(item)
+        titleLogoView.configure(artwork)
 
         infoBar.configure(item: item)
 
-        loadArtwork(from: url, failureKind: item.kind)
+        loadArtwork(from: artwork.still, failureKind: item.kind)
     }
 
-    /// Episodes and shows prefer the show's logo; the still is backdrop, then thumbnail.
-    private static func urls(for item: MediaItem) -> (logo: URL?, artwork: URL?) {
-        (item.grandparentArtwork?.logo ?? item.artwork.logo,
-         item.grandparentArtwork?.backdrop ?? item.artwork.backdrop ?? item.artwork.thumbnail)
+    /// Prewarming and display must check the same title against the same artwork (#995).
+    struct TitleArtwork {
+        let title: String
+        let logo: URL?
+        let still: URL?
+
+        init(_ item: MediaItem) {
+            title = item.seriesTitle ?? item.title
+            logo = item.grandparentArtwork?.logo ?? item.artwork.logo
+            still = item.grandparentArtwork?.backdrop ?? item.artwork.backdrop ?? item.artwork.thumbnail
+        }
+
+        // The text check depends on the title even when a clear logo is available.
+        var key: String { "\(logo?.absoluteString ?? "")|\(still?.absoluteString ?? "")|\(title)" }
     }
 
     /// Builds the card and title for items about to scroll in, so a card
     /// arriving at the screen edge is already finished.
     static func prewarm(_ items: some Sequence<MediaItem>, scale: CGFloat) {
         for item in items {
-            let (logoURL, url) = urls(for: item)
-            ContinueWatchingTitleLogoView.prewarm(logoURL: logoURL, title: item.title, artworkURL: url, scale: scale)
-            guard let url, ContinueWatchingCardCompositor.cached(.card, for: url, geometry: geometry, scale: scale) == nil
+            let artwork = TitleArtwork(item)
+            ContinueWatchingTitleLogoView.prewarm(artwork, scale: scale)
+            guard let url = artwork.still,
+                  ContinueWatchingCardCompositor.cached(.card, for: url, geometry: geometry, scale: scale) == nil
             else { continue }
             Task { _ = await ContinueWatchingCardCompositor.image(.card, for: url, geometry: geometry, scale: scale) }
         }
@@ -386,13 +396,8 @@ private final class ContinueWatchingTitleLogoView: UIView {
     }
 
     /// MediaItem path. The logo URL is already resolved.
-    func configure(logoURL: URL?, fallbackTitle: String, artworkURL: URL?) {
-        configure(key: Self.key(logoURL: logoURL, title: fallbackTitle, artworkURL: artworkURL),
-                  title: fallbackTitle, artworkURL: artworkURL) { logoURL }
-    }
-
-    private static func key(logoURL: URL?, title: String, artworkURL: URL?) -> String {
-        "\(logoURL?.absoluteString ?? title)|\(artworkURL?.absoluteString ?? "")"
+    func configure(_ artwork: ContinueWatchingCell.TitleArtwork) {
+        configure(key: artwork.key, title: artwork.title, artworkURL: artwork.still) { artwork.logo }
     }
 
     // MARK: Prepared titles
@@ -469,10 +474,10 @@ private final class ContinueWatchingTitleLogoView: UIView {
 
     static func purgeMemory() { prepared.removeAllObjects() }
 
-    static func prewarm(logoURL: URL?, title: String, artworkURL: URL?, scale: CGFloat) {
-        let key = key(logoURL: logoURL, title: title, artworkURL: artworkURL)
+    static func prewarm(_ artwork: ContinueWatchingCell.TitleArtwork, scale: CGFloat) {
+        let key = artwork.key
         guard prepared.object(forKey: "\(key)#\(scale)" as NSString) == nil else { return }
-        Task { _ = await prepare(key: key, title: title, artworkURL: artworkURL, scale: scale) { logoURL } }
+        Task { _ = await prepare(key: key, title: artwork.title, artworkURL: artwork.still, scale: scale) { artwork.logo } }
     }
 
     /// Loads the logo and the still's analysis side by side, then shows the

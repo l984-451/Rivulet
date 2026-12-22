@@ -312,9 +312,17 @@ enum SettingsDescriptorStore {
             icon: "backward.fill",
             description: "How far a single Left press skips back during playback."
         ),
+        "beforeMovies": SettingDescriptor(
+            icon: "film.stack",
+            description: "Choose whether trailers and custom pre-rolls play before Plex movies."
+        ),
         "cinemaTrailers": SettingDescriptor(
             icon: "film.stack",
-            description: "On Plex, plays trailers and your server's pre-roll video before a movie you start from the beginning. Your server's Cinema Trailers settings choose what plays."
+            description: "Plays cinema trailers chosen by your Plex Media Server before starting a movie."
+        ),
+        "playMoviePreRolls": SettingDescriptor(
+            icon: "film",
+            description: "Play custom movie pre-roll videos configured on your Plex Media Server before starting a movie."
         ),
         "atTheCredits": SettingDescriptor(
             icon: "rectangle.stack",
@@ -760,7 +768,7 @@ enum SettingsDescriptorStore {
         case .profilePickerPicker: return ("person.2.circle", .systemBlue)
         case .skipModePicker: return ("forward.end", .systemBlue)
         case .creditsPicker: return ("list.and.film", .systemPurple)
-        case .cinemaTrailersPicker: return ("film.stack", .systemPurple)
+        case .beforeMovies, .cinemaTrailersPicker: return ("film.stack", .systemPurple)
         case .skipIntervalPicker: return ("forward.fill", .systemBlue)
         case .skipBackIntervalPicker: return ("backward.fill", .systemBlue)
         case .heightSpeakersPicker: return ("hifispeaker.2", .systemCyan)

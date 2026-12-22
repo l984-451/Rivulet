@@ -488,6 +488,7 @@
 				de,
 				el,
 				fr,
+				ru,
 				"zh-Hans",
 				"zh-Hant",
 				Base,

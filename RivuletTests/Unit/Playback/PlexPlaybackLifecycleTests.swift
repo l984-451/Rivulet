@@ -87,7 +87,7 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         vm.plexPlaybackRefresh = {}
         vm.plexMetadataFetch = { _, _, _ in throw URLError(.resourceUnavailable) }
         vm.plexMetadataLookup = { _, _, _ in throw URLError(.resourceUnavailable) }
-        vm.plexCinemaExtras = { _, _, _, _ in [] }
+        vm.plexCinemaExtras = { _, _, _, _, _ in [] }
         vm.plexTranscodeStop = { _, _, _ in }
         vm.playbackRouteStart = { _, _, _ in throw URLError(.resourceUnavailable) }
     }
@@ -422,6 +422,30 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
             XCTAssertTrue(vm.shouldDismiss)
             vm.stopPlayback()
         }
+    }
+
+    func testIntroLeadInDuringRecapHandsPillToIntro() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["showSkipIntro", "autoSkipIntro", "showSkipRecap", "autoSkipRecap"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+        MarkerSkipMode.set(.manual, for: "intro")
+        MarkerSkipMode.set(.manual, for: "recap")
+        // The intro's 5 s lead-in (58 s) starts before the recap ends (60 s).
+        let recap = PlexMarker(id: 1, type: "recap", startTimeOffset: 0, endTimeOffset: 60000)
+        let intro = PlexMarker(id: 2, type: "intro", startTimeOffset: 63000, endTimeOffset: 90000)
+        let vm = try await player(Requests(), markers: [recap, intro], type: "episode")
+
+        vm.checkMarkers(at: 10)
+        XCTAssertEqual(vm.activeMarker?.id, recap.id)
+        vm.checkMarkers(at: 59)
+        XCTAssertEqual(vm.activeMarker?.id, recap.id)
+        vm.checkMarkers(at: 60.5)
+        XCTAssertEqual(vm.activeMarker?.id, intro.id)
+        XCTAssertTrue(vm.showSkipButton)
+        vm.checkMarkers(at: 70)
+        XCTAssertEqual(vm.activeMarker?.id, intro.id)
+        vm.stopPlayback()
     }
 
     func testMultipleCreditsSkipsKeepPostCreditsSceneOpenAndStopOnlyAtFinalCredits() async throws {
@@ -1321,7 +1345,7 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         clip.ratingKey = "22"
         clip.type = "clip"
         let movie = vm.metadata
-        vm.plexCinemaExtras = { _, _, _, _ in [clip] }
+        vm.plexCinemaExtras = { _, _, _, _, _ in [clip] }
         vm.plexMetadataFetch = { _, _, key in key == "22" ? clip : movie }
         await vm.startPlayback()
         XCTAssertEqual(vm.metadata.ratingKey, "100")
@@ -1330,5 +1354,41 @@ final class PlexPlaybackLifecycleTests: XCTestCase {
         await vm.reportFinalProgress(time: 20, duration: 100)
         XCTAssertEqual(requests.events, ["playing:100", "stopped:100"])
         vm.stopPlayback()
+    }
+
+    func testCancellingCinemaLookupDoesNotSendMovieTimeline() async throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: CinemaExtras.preRollsKey)
+        defer { defaults.set(previous, forKey: CinemaExtras.preRollsKey) }
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
+        let requests = Requests()
+        let vm = try await player(requests)
+        vm.plexCinemaExtras = { [weak vm] _, _, _, _, _ in
+            vm?.stopPlayback()
+            return []
+        }
+        await vm.startPlayback()
+        await vm.reportFinalProgress(time: 0, duration: 100)
+        XCTAssertTrue(requests.events.isEmpty)
+    }
+
+    func testClosingDuringACinemaClipDoesNotStartTheMovieOrReportProgress() async throws {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: CinemaExtras.preRollsKey)
+        defer { defaults.set(previous, forKey: CinemaExtras.preRollsKey) }
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
+        let requests = Requests()
+        let vm = try await player(requests)
+        let clip = PlexMetadata(ratingKey: "22", type: "clip")
+        vm.plexCinemaExtras = { _, _, _, _, _ in [clip] }
+        vm.plexMetadataFetch = { _, _, _ in clip }
+        vm.playbackRouteStart = { vm, _, _ in vm.updatePlaybackState(.playing) }
+        await vm.startPlayback()
+        XCTAssertTrue(vm.isPlayingCinemaExtra)
+        vm.stopPlayback()
+        await vm.finishPlayback()
+        await vm.reportFinalProgress(time: 95, duration: 100)
+        XCTAssertEqual(vm.metadata.ratingKey, "22")
+        XCTAssertTrue(requests.events.isEmpty)
     }
 }

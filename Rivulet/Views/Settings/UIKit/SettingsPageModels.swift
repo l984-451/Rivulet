@@ -227,6 +227,7 @@ enum SettingsContent {
         case .profilePickerPicker:    return profilePickerPicker
         case .skipModePicker:         return skipModePicker
         case .creditsPicker:          return creditsPicker
+        case .beforeMovies:           return beforeMovies
         case .cinemaTrailersPicker:   return cinemaTrailersPicker
         case .skipIntervalPicker:     return skipIntervalPicker
         case .skipBackIntervalPicker: return skipBackIntervalPicker
@@ -634,8 +635,7 @@ enum SettingsContent {
                             kind: .navigationValue(.autoplayLimitPicker, value: { AutoplayLimit.current.description })),
             SettingsRowItem(id: "atTheCredits", title: "Credits",
                             kind: .navigationValue(.creditsPicker, value: { CreditsBehavior.current().label })),
-            SettingsRowItem(id: "cinemaTrailers", title: "Trailers Before Movies",
-                            kind: .navigationValue(.cinemaTrailersPicker, value: { cinemaTrailersTitle(CinemaExtras.count) })),
+            SettingsRowItem(id: "beforeMovies", title: "Before Movies", kind: .navigation(.beforeMovies)),
             .header("Home Theater"),
         ] + dolbyVisionRows + [
             toggle("upscaleLowResolution", "Upscale SD and 720p", key: AetherPlayer.upscaleKey, default: false),
@@ -1844,6 +1844,15 @@ enum SettingsContent {
                 isSelected: { CreditsBehavior.current() == behavior },
                 select: { CreditsBehavior.set(behavior) }))
         }
+    }
+
+    private static var beforeMovies: [SettingsRowItem] {
+        [
+            SettingsRowItem(id: "cinemaTrailers", title: "Trailers",
+                            kind: .navigationValue(.cinemaTrailersPicker, value: { cinemaTrailersTitle(CinemaExtras.count) })),
+            toggle(CinemaExtras.preRollsKey, "Play Pre-Rolls", key: CinemaExtras.preRollsKey,
+                   default: CinemaExtras.defaultPlayPreRolls)
+        ]
     }
 
     private static var cinemaTrailersPicker: [SettingsRowItem] {

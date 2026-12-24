@@ -181,9 +181,7 @@ class PlexAuthManager: ObservableObject {
     private func upgradeConnectionIfBetterExists(from url: String) async {
         guard let token = authToken,
               let servers = try? await networkManager.getServers(authToken: token) else { return }
-        let server = servers.first(where: { Self.urlBelongs(url, to: $0) })
-            ?? savedServerName.flatMap { name in servers.first(where: { $0.name == name }) }
-        guard let server,
+        guard let server = selectedServer(in: servers, fallingBackToName: true),
               let best = await findBestConnection(for: server, reuseLastGood: false),
               Self.isPlayableDirectURL(best),
               best != url,
@@ -856,14 +854,27 @@ class PlexAuthManager: ObservableObject {
     }
 
     /// The selected server among `servers`: by machineIdentifier, else the one the
-    /// saved URL belongs to. Installs from before its id or name was saved learn them here.
-    func selectedServer(in servers: [PlexDevice]) -> PlexDevice? {
-        let server = selectedServerMachineID.map { id in servers.first { $0.machineIdentifier == id } }
-            ?? selectedServerURL.flatMap { url in servers.first { Self.urlBelongs(url, to: $0) } }
+    /// saved URL belongs to (then, with `fallingBackToName`, the saved name).
+    /// Installs from before its id or name was saved learn them here.
+    func selectedServer(in servers: [PlexDevice], fallingBackToName: Bool = false) -> PlexDevice? {
+        let server = Self.savedServer(
+            in: servers, machineID: selectedServerMachineID, url: selectedServerURL,
+            name: fallingBackToName ? savedServerName : nil)
         guard let server else { return nil }
         if selectedServerMachineID == nil { userDefaults.set(server.machineIdentifier, forKey: serverMachineIDKey) }
         if savedServerName == nil { userDefaults.set(server.name, forKey: serverNameKey) }
         return server
+    }
+
+    /// By the saved machineIdentifier, else the URL, then the name. Once an id was saved, only a
+    /// server of the account's own can stand in (a reinstall gets a new id): a friend's can carry
+    /// the same name or private address.
+    nonisolated static func savedServer(in servers: [PlexDevice], machineID: String?,
+                                        url: String?, name: String?) -> PlexDevice? {
+        if let machineID, let saved = servers.first(where: { $0.machineIdentifier == machineID }) { return saved }
+        let servers = machineID == nil ? servers : servers.filter { $0.owned == true }
+        return url.flatMap { url in servers.first { urlBelongs(url, to: $0) } }
+            ?? name.flatMap { name in servers.first { $0.name == name } }
     }
 
     /// The profile in use was entered with a PIN, so the next launch starts locked.
@@ -1032,7 +1043,7 @@ class PlexAuthManager: ObservableObject {
         // home a saved LAN address only times out while the search finds the remote one.
         let answer = await withTaskGroup(of: VerifyAnswer.self) { group -> VerifyAnswer in
             group.addTask { await self.probeSaved(currentURL, expecting: savedID) }
-            group.addTask { await self.searchConnection(replacing: currentURL, token: token) }
+            group.addTask { await self.searchConnection(token: token) }
             var failure = VerifyAnswer.unreachable
             for await answer in group {
                 switch answer {
@@ -1061,8 +1072,9 @@ class PlexAuthManager: ObservableObject {
             userDefaults.set(workingURL, forKey: serverURLKey)
             userDefaults.set(server.name, forKey: serverNameKey)
             userDefaults.set(server.machineIdentifier, forKey: serverMachineIDKey)
-            // Same server at a new address: a profile's own token still holds.
-            await adoptAccountServerToken(server.accessToken ?? authToken, serverChanged: false)
+            // Same server at a new address: a profile's own token still holds. A reinstalled one refuses it.
+            await adoptAccountServerToken(server.accessToken ?? authToken,
+                                          serverChanged: savedID.map { $0 != server.machineIdentifier } ?? false)
             DiagLog.notice(.connection, "Re-selected connection: \(DiagLog.describe(url: currentURL)) -> \(DiagLog.describe(url: workingURL))")
             isConnected = true
             connectionError = nil
@@ -1113,15 +1125,13 @@ class PlexAuthManager: ObservableObject {
         return .saved(identity: identity)
     }
 
-    /// Finds the saved server on plex.tv (by URL, then by name: Plex rotates URIs) and the
-    /// first of its addresses to answer.
-    private func searchConnection(replacing currentURL: String, token: String) async -> VerifyAnswer {
+    /// Finds the saved server on plex.tv and the first of its addresses to answer.
+    private func searchConnection(token: String) async -> VerifyAnswer {
         let servers: [PlexDevice]
         do { servers = try await networkManager.getServers(authToken: token) } catch { return .searchFailed(error) }
-        let savedName = savedServerName
-        guard let server = servers.first(where: { $0.connections?.contains { $0.uri == currentURL } == true })
-                ?? savedName.flatMap({ name in servers.first { $0.name == name } })
-        else { return .notListed(serverCount: servers.count) }
+        guard let server = selectedServer(in: servers, fallingBackToName: true) else {
+            return .notListed(serverCount: servers.count)
+        }
         guard let url = await findBestConnection(for: server, reuseLastGood: false, firstAnswer: true) else {
             return .unreachable
         }

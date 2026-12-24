@@ -63,7 +63,6 @@ struct IOSPlexHomeHero: View {
                     )
                     .allowsHitTesting(false)
                 }
-                .ignoresSafeArea(edges: .horizontal)
                 // Fades out at the bottom into the page's ambient wash.
                 .mask {
                     LinearGradient(
@@ -75,6 +74,8 @@ struct IOSPlexHomeHero: View {
                         endPoint: .bottom
                     )
                 }
+                // After the mask, which would otherwise cut the artwork to the safe area.
+                .ignoresSafeArea(edges: .horizontal)
                 IOSPlexHeroControls(item: current, isWide: isWide, holdsPage: $holdsPage)
                 if items.count > 1 {
                     pageDots

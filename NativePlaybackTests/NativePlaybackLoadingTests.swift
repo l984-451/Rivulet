@@ -119,7 +119,7 @@ struct NativePlaybackLoadingTests {
         func featurePlayback(for item: PlexMetadata, version: VersionChoice, previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest { replacement }
         func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?, at time: TimeInterval, streams: TrackPicks?) async throws -> PlexPlaybackRequest { replacement }
         func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>, at time: TimeInterval) async throws -> (request: PlexPlaybackRequest, trackID: Int)? { nil }
-        func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String? { nil }
+        func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? { nil }
         func markWatched(_ request: PlexPlaybackRequest) async {}
         func nextEpisode(after episode: PlexMetadata, in request: PlexPlaybackRequest) async -> PlexMetadata? { nil }
         func stopTranscode(_ request: PlexPlaybackRequest) async { if let id = request.transcodeSessionID { stoppedSessions.append(id) } }

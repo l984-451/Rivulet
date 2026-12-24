@@ -12,8 +12,11 @@ final class PosterCell: UICollectionViewCell {
     static let reuseID = "PosterCell"
 
     private let posterView = TVPosterView()
+    /// Scales the poster up past its clear border (`RoundedPoster.borderScale`).
+    private let borderScaler = RestingScaleView(RoundedPoster.borderScale())
 
-    private let overlayContainer = UIView()
+    /// Scaled back down by the border, so it covers the artwork and its content keeps its size.
+    private let overlayContainer = RestingScaleView(RoundedPoster.borderScale().inverted())
 
     /// A show's unwatched episodes.
     private let unwatchedBadge = SourceBadgeView(style: .onArtwork)
@@ -86,7 +89,7 @@ final class PosterCell: UICollectionViewCell {
     private var tileBlankArtwork: UIImage { tile.art == MediaRowMetrics.music.art ? Self.blankMusicArtwork : Self.blankArtwork }
 
     /// The poster and overlay corner.
-    private let cornerRadius = RoundedPoster.cornerRadius
+    private let cornerRadius = RoundedPoster.posterCornerRadius
     /// The tile the cell shows; the host view is TVUIKit's focused size (`hostSize`).
     private var tile = MediaRowMetrics.poster
 
@@ -114,14 +117,23 @@ final class PosterCell: UICollectionViewCell {
 
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = Self.blankArtwork
-        contentView.addSubview(posterView)
-        RoundedPoster.configureImageView(posterView.imageView)
+        // The border scale lives on a plain wrapper: TVPosterView resets its own transform on unfocus.
+        borderScaler.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(borderScaler)
+        borderScaler.addSubview(posterView)
+        NSLayoutConstraint.activate([
+            borderScaler.topAnchor.constraint(equalTo: posterView.topAnchor),
+            borderScaler.bottomAnchor.constraint(equalTo: posterView.bottomAnchor),
+            borderScaler.leadingAnchor.constraint(equalTo: posterView.leadingAnchor),
+            borderScaler.trailingAnchor.constraint(equalTo: posterView.trailingAnchor)
+        ])
+        posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
 
         // Overlay container clipped to the same rounded rect as the poster.
         overlayContainer.translatesAutoresizingMaskIntoConstraints = false
         overlayContainer.isUserInteractionEnabled = false
         overlayContainer.clipsToBounds = true
-        RoundedPoster.configureViewCorners(overlayContainer)
+        RoundedPoster.configureViewCorners(overlayContainer, radius: cornerRadius)
         let overlayHost = posterView.imageView.overlayContentView
         overlayHost.addSubview(overlayContainer)
 
@@ -292,7 +304,7 @@ final class PosterCell: UICollectionViewCell {
             v.subviews.forEach(clear)
         }
         clear(posterView)
-        overlayContainer.transform = .identity
+        overlayContainer.transform = overlayContainer.resting
     }
 
     // MARK: - Configure
@@ -347,6 +359,11 @@ final class PosterCell: UICollectionViewCell {
         if posterHeightConstraint.constant != host.height {
             posterWidthConstraint.constant = host.width
             posterHeightConstraint.constant = host.height
+            // TVPosterView sizes its image from the last layout's growth, so a square cover would
+            // rest 12 pt too large. A layout with no image clears that.
+            posterView.image = nil
+            hasArtwork = false
+            contentView.layoutIfNeeded()
         }
         if !hasArtwork { posterView.image = tileBlankArtwork }
     }
@@ -421,7 +438,7 @@ final class PosterCell: UICollectionViewCell {
         // exit has artwork to fly to.
         let shape = RoundedPoster.Shape(tile: tile, scale: traitCollection.displayScale)
         if let cached = RoundedPoster.cached(for: url, shape: shape) {
-            posterView.image = cached
+            posterView.setPosterArtwork(cached)
             hasArtwork = true
             hidePlaceholder()
             return
@@ -438,7 +455,7 @@ final class PosterCell: UICollectionViewCell {
             await MainActor.run {
                 guard let self, self.currentURL == url else { return }
                 if let image {
-                    self.posterView.image = image
+                    self.posterView.setPosterArtwork(image)
                     self.hasArtwork = true
                     self.hidePlaceholder()
                 } else {

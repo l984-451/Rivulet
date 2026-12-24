@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
-// Poster tile for the Watchlist hub row: view-level corners and native `TVPosterView` focus motion,
+// Poster tile for the Watchlist hub row: 20pt corner drawn into the artwork (`RoundedPoster`), `TVPosterView` focus motion,
 // and a film/tv symbol placeholder when there is no poster. Caption stays nil, as in `PosterCell`.
 
 import UIKit
@@ -12,6 +12,10 @@ final class WatchlistPosterCell: UICollectionViewCell {
     static let reuseID = "WatchlistPosterCell"
 
     private let posterView = TVPosterView()
+    /// Scales the poster up past its clear border (`RoundedPoster.borderScale`).
+    private let borderScaler = RestingScaleView(RoundedPoster.borderScale())
+    /// The artwork inside that border, for the opening morph.
+    private let artworkFrame = RestingScaleView(RoundedPoster.borderScale().inverted())
     /// Overlay clipped to the same rounded rect — shows the placeholder
     /// gradient + icon when there is no poster URL or the load fails.
     private let placeholderView = UIView()
@@ -24,7 +28,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
     /// True once real artwork is showing; `posterView.image` is never nil.
     private var hasArtwork = false
 
-    private let cornerRadius = RoundedPoster.cornerRadius
+    private let cornerRadius = RoundedPoster.posterCornerRadius
     private let tile = MediaRowMetrics.poster
 
     override init(frame: CGRect) {
@@ -42,8 +46,27 @@ final class WatchlistPosterCell: UICollectionViewCell {
 
         posterView.translatesAutoresizingMaskIntoConstraints = false
         posterView.image = PosterCell.blankArtwork
-        contentView.addSubview(posterView)
-        RoundedPoster.configureImageView(posterView.imageView)
+        // The border scale lives on a plain wrapper: TVPosterView resets its own transform on unfocus.
+        borderScaler.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(borderScaler)
+        borderScaler.addSubview(posterView)
+        NSLayoutConstraint.activate([
+            borderScaler.topAnchor.constraint(equalTo: posterView.topAnchor),
+            borderScaler.bottomAnchor.constraint(equalTo: posterView.bottomAnchor),
+            borderScaler.leadingAnchor.constraint(equalTo: posterView.leadingAnchor),
+            borderScaler.trailingAnchor.constraint(equalTo: posterView.trailingAnchor)
+        ])
+        posterView.imageView.masksFocusEffectToContents = RoundedPoster.masksFocusEffectToContents
+        let overlayHost = posterView.imageView.overlayContentView
+        artworkFrame.translatesAutoresizingMaskIntoConstraints = false
+        artworkFrame.isUserInteractionEnabled = false
+        overlayHost.addSubview(artworkFrame)
+        NSLayoutConstraint.activate([
+            artworkFrame.topAnchor.constraint(equalTo: overlayHost.topAnchor),
+            artworkFrame.bottomAnchor.constraint(equalTo: overlayHost.bottomAnchor),
+            artworkFrame.leadingAnchor.constraint(equalTo: overlayHost.leadingAnchor),
+            artworkFrame.trailingAnchor.constraint(equalTo: overlayHost.trailingAnchor)
+        ])
 
         // Placeholder underlay (dark gradient + centred SF symbol). Visible
         // when posterURL is nil or the load fails. Sits behind the poster
@@ -66,7 +89,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
         placeholderView.addSubview(placeholderIcon)
 
         // Insert placeholder below the poster view so the image covers it.
-        contentView.insertSubview(placeholderView, belowSubview: posterView)
+        contentView.insertSubview(placeholderView, belowSubview: borderScaler)
 
         let posterCenterY = posterView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
         caption = PosterCaption(in: contentView, under: posterView,
@@ -161,7 +184,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
         // exit has artwork to fly to.
         let shape = RoundedPoster.Shape(tile: tile, scale: traitCollection.displayScale)
         if let cached = RoundedPoster.cached(for: url, shape: shape) {
-            posterView.image = cached
+            posterView.setPosterArtwork(cached)
             hasArtwork = true
             placeholderView.isHidden = true
             return
@@ -175,7 +198,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
             await MainActor.run {
                 guard let self, self.currentURL == url else { return }
                 if let image {
-                    self.posterView.image = image
+                    self.posterView.setPosterArtwork(image)
                     self.hasArtwork = true
                     self.placeholderView.isHidden = true
                 } else {
@@ -208,7 +231,7 @@ final class WatchlistPosterCell: UICollectionViewCell {
 }
 
 extension WatchlistPosterCell: PreviewSourceTile {
-    var previewArtworkView: UIView { posterView.imageView }
+    var previewArtworkView: UIView { artworkFrame }
     var previewCornerRadius: CGFloat { cornerRadius }
     var previewArtworkLoaded: Bool { hasArtwork }
 }

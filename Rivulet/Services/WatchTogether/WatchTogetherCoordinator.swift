@@ -184,7 +184,7 @@ final class WatchTogetherCoordinator {
         viewModel = nil
         adapter = nil
         session.detach()
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             guard let detail = try? await provider.fullDetail(for: ref),
                   let root = Self.rootViewController else { return }
             let present = {

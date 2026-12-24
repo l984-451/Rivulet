@@ -55,6 +55,36 @@ final class PlexLiveURLTests: XCTestCase {
         XCTAssertEqual(extra, PlexLiveTVChannel.liveClientProfileExtras())
     }
 
+    // MARK: - universalLiveQueryItems
+
+    private func liveItems(directPlay: Bool) -> [String: String] {
+        let items = PlexLiveTVChannel.universalLiveQueryItems(
+            sessionPath: "/livetv/sessions/abc", sessionIdentifier: "SID",
+            transcodeSessionId: "TX", directPlay: directPlay, authToken: "t")
+        return Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+    }
+
+    /// PMS answers 400 to a direct-play request with `subtitles=auto` once the viewer has a
+    /// subtitle selected, so a Plex user with captions on lost direct play (#724).
+    func test_directPlayDecision_survivesASelectedSubtitle() {
+        XCTAssertEqual(liveItems(directPlay: true)["subtitles"], "none")
+        XCTAssertEqual(liveItems(directPlay: false)["subtitles"], "auto")
+    }
+
+    /// AVPlayer plays the `start.m3u8` leg. It never starts on a playlist that lists
+    /// half-written segments, and cannot decode MPEG-2 video or mp2 and DTS audio (#724).
+    func test_transcodeRequest_asksOnlyForWhatAVPlayerPlays() throws {
+        XCTAssertEqual(liveItems(directPlay: true)["X-Plex-Incomplete-Segments"], "1")
+        XCTAssertNil(liveItems(directPlay: false)["X-Plex-Incomplete-Segments"])
+
+        let target = try XCTUnwrap(PlexLiveTVChannel.liveClientProfileExtras()
+            .components(separatedBy: "+")
+            .first { $0.hasPrefix("add-transcode-target(type=videoProfile") })
+        for codec in ["mpeg2video", "mp2", "dts"] {
+            XCTAssertFalse(target.contains(codec), "\(codec) in \(target)")
+        }
+    }
+
     // MARK: - needsDeinterlacing
 
     @MainActor

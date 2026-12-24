@@ -43,6 +43,22 @@ final class JellyfinProviderTests: XCTestCase {
         XCTAssertEqual(stream.source.id, "uhd")
     }
 
+    /// AIOStreams adds its subtitle addons' files to its first version only, so Play must take that one.
+    func test_resolveStream_aiostreams_playsTheVersionWithItsSubtitles() async throws {
+        server.respond("/Items/m1/PlaybackInfo", body: """
+            {"PlaySessionId":"ps","MediaSources":[
+              {"Id":"m1","Name":"1080p","SupportsDirectPlay":true,"aiostreams":{"id":"a"},
+               "MediaStreams":[{"Index":0,"Type":"Video","Codec":"h264","Width":1920,"Height":1080},
+                               {"Index":1,"Type":"Subtitle","Codec":"subrip","IsExternal":true,"IsTextSubtitleStream":true,"Language":"eng"}]},
+              {"Id":"uhd","Name":"2160p","SupportsDirectPlay":true,"aiostreams":{"id":"b"},
+               "MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160}]}]}
+            """)
+        let stream = try await provider().resolveStream(
+            for: MediaItemRef(providerID: "jellyfin:srv", itemID: "m1"), sourceID: nil)
+        XCTAssertEqual(stream.source.id, "m1")
+        XCTAssertEqual(stream.source.subtitleTracks.count, 1)
+    }
+
     func test_resolveStream_firstSource_withSessionID() async throws {
         server.respond("/Items/ep1/PlaybackInfo", body: JellyfinFixtures.playbackInfo)
         let stream = try await provider().resolveStream(for: ref, sourceID: nil)

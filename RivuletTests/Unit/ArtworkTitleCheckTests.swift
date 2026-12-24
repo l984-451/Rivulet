@@ -10,7 +10,44 @@ final class ArtworkTitleCheckTests: XCTestCase {
     private typealias Check = ArtworkTitleCheck
     private typealias Line = Check.RecognizedLine
 
+    @MainActor
+    func testEpisodeArtworkChecksSeriesNameEvenWhenLogoIsAvailable() {
+        let still = URL(string: "https://example.org/show.jpg")
+        let logo = URL(string: "https://example.org/logo.png")
+        func artwork(_ series: String?) -> ContinueWatchingCell.TitleArtwork {
+            let item = MediaItem(
+                ref: MediaItemRef(providerID: "plex:server", itemID: "episode"), kind: .episode,
+                title: "Leap Day", sortTitle: nil, overview: nil, year: nil, runtime: nil,
+                parentRef: nil, grandparentRef: nil, seriesTitle: series,
+                episodeNumber: 9, seasonNumber: 6, childProgress: nil,
+                userState: MediaUserState(isPlayed: false, viewOffset: 1, isFavorite: false, lastViewedAt: nil),
+                artwork: MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil),
+                parentArtwork: nil, grandparentArtwork: MediaArtwork(poster: nil, backdrop: still, thumbnail: nil, logo: logo))
+            return ContinueWatchingCell.TitleArtwork(item)
+        }
+
+        let show = artwork("30 Rock")
+        let fallback = artwork(nil)
+        XCTAssertEqual(show.still, still)
+        XCTAssertEqual(show.logo, logo)
+        XCTAssertEqual(show.title, "30 Rock")
+        XCTAssertEqual(fallback.title, "Leap Day")
+        XCTAssertNotEqual(show.key, fallback.key)
+        let lettering = [Line(text: "30ROCK", height: 0.16)]
+        XCTAssertTrue(Check.textShowsTitle(lettering, title: show.title))
+        XCTAssertFalse(Check.textShowsTitle(lettering, title: fallback.title))
+    }
+
     // MARK: Text
+
+    /// #1002: the set behind Jeopardy!'s host is covered in small signs with the show's name.
+    func testSignsInTheSceneAreNotThePrintedTitle() {
+        XCTAssertFalse(Check.textShowsTitle([Line(text: "JEDPAROYAT", height: 0.079, width: 0.115)], title: "Jeopardy!"))
+        XCTAssertFalse(Check.textShowsTitle([Line(text: "JEOPARDY!", height: 0.079, width: 0.115)], title: "Jeopardy!"))
+        XCTAssertTrue(Check.textShowsTitle([Line(text: "JEOPARDY!", height: 0.167, width: 0.329)], title: "Jeopardy!"))
+        // A small printed title still counts: it is wide.
+        XCTAssertTrue(Check.textShowsTitle([Line(text: "BLACK HAWK DOWN", height: 0.06, width: 0.344)], title: "Black Hawk Down"))
+    }
 
     func testStylisedMisreadsStillMatch() {
         XCTAssertTrue(Check.textShowsTitle([Line(text: "AMLY", height: 0.2), Line(text: "GUÝ", height: 0.14)],

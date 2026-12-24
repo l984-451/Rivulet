@@ -35,6 +35,8 @@ protocol MusicProvider: Sendable, Identifiable {
                 page: Page) async throws -> PagedResult<MusicTrack>
     /// The genres the library's ALBUMS carry; `MusicFilter.genreID` takes their ids.
     func genres(in library: MediaLibrary) async throws -> [MusicGenre]
+    /// Items per first letter ("#" then A to Z) of the title-sorted, unfiltered list of `kind`, for the A to Z index.
+    func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter]
     func search(_ query: String) async throws -> [MusicItem]
 
     // MARK: - Hierarchy
@@ -68,4 +70,8 @@ protocol MusicProvider: Sendable, Identifiable {
     // MARK: - State
     func setRating(_ rating: Double?, for ref: MediaItemRef) async throws
     func setFavorite(_ favorite: Bool, for ref: MediaItemRef) async throws
+}
+
+extension MusicProvider {
+    func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter] { [] }
 }

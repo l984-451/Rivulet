@@ -171,6 +171,23 @@ final class JellyfinMediaMapperTests: XCTestCase {
         XCTAssertEqual(src.subtitleTracks[2].index, 3)
     }
 
+    /// AIOStreams speaks Jellyfin's API but numbers external files after the
+    /// embedded streams, so nothing is subtracted there (#831).
+    func test_externalsNumberedLast_leaveEmbeddedIndexesAlone() {
+        let raw: JFMediaSource = JellyfinFixtures.decode(#"""
+        {"Id":"s","MediaStreams":[
+         {"Index":0,"Type":"Video","Codec":"hevc"},
+         {"Index":1,"Type":"Audio","Codec":"eac3","IsExternal":false},
+         {"Index":2,"Type":"Subtitle","Codec":"subrip","Language":"tur","IsExternal":false,"IsTextSubtitleStream":true},
+         {"Index":3,"Type":"Subtitle","Codec":"subrip","Language":"vie","IsExternal":false,"IsTextSubtitleStream":true},
+         {"Index":4,"Type":"Subtitle","Codec":"srt","Language":"eng","IsExternal":true,"IsTextSubtitleStream":true}]}
+        """#)
+        let src = JellyfinMediaMapper.mediaSource(
+            raw, itemID: "i", playSessionID: nil, baseURL: URL(string: "http://aio.local")!, token: "tok")
+        XCTAssertEqual(src.audioTracks.map(\.index), [1])
+        XCTAssertEqual(src.subtitleTracks.map(\.index), [2, 3, 4])
+    }
+
     /// The server's own Index stays the track id: playback reports and
     /// track selection speak Jellyfin's numbering.
     func test_trackIDs_keepJellyfinIndex() {
@@ -285,5 +302,28 @@ final class JellyfinMediaMapperTests: XCTestCase {
 
     func test_detail_providerIds_becomeLowercaseExternalIDs() {
         XCTAssertEqual(detail().externalIDs, ["tmdb": "1396", "imdb": "tt0903747"])
+    }
+
+    // MARK: - AIOStreams
+
+    private func versions(_ sources: String) -> MediaItemDetail {
+        JellyfinMediaMapper.detail(
+            JellyfinFixtures.decode(#"{"Id":"m1","Name":"Heat","Type":"Movie","MediaSources":[\#(sources)]}"#),
+            nextEpisode: nil, providerID: pid, baseURL: base, token: "tok")
+    }
+
+    func test_aiostreamsVersions_keepTheirOrder_andOthersDoNot() {
+        let detail = versions(#"{"Id":"m1","Name":"A","aiostreams":{"id":"x"}},{"Id":"b","Name":"B","aiostreams":{"id":"b"}}"#)
+        XCTAssertEqual(detail.mediaSources.map(\.serverRank), [0, 1])
+        XCTAssertNil(detail.versionLoader)
+        XCTAssertEqual(versions(#"{"Id":"m1","Name":"A"}"#).mediaSources.map(\.serverRank), [nil])
+    }
+
+    /// What it sends when it doesn't search on open: neither entry is a file.
+    func test_aiostreamsPlaceholders_areALoaderNotVersions() {
+        let detail = versions(#"{"Id":"m1","Name":"Streams resolve on play","Type":"Placeholder"},"#
+            + #"{"Id":"marker","Name":"Load versions","Type":"Placeholder"}"#)
+        XCTAssertTrue(detail.mediaSources.isEmpty)
+        XCTAssertEqual(detail.versionLoader, MediaItemRef(providerID: pid, itemID: "marker"))
     }
 }

@@ -93,7 +93,7 @@ final class RootShellViewController: UIViewController {
     private var contentFocusGaveUp = false
     /// Remote gesture that closed the sidebar, so its tail cannot move focus sideways.
     private var sidebarExitGesture: Int?
-    /// Remote gesture that last moved focus within content, so an Up run stops short of the sidebar.
+    /// Remote gesture that last moved focus within content, so a run stops at the sidebar edge.
     private var contentMoveGesture: Int?
 
     // MARK: Lifecycle
@@ -208,14 +208,12 @@ final class RootShellViewController: UIViewController {
         sidebar.setSections(sections)
     }
 
-    /// Re-points every cached hosting controller at a freshly built root so
-    /// content tracks TVSidebarView's state. The type check runs before `build`
-    /// because this fires on every TVSidebarView update and a UIKit tab needs none.
-    func refreshContentRoots(_ build: (SidebarTab) -> UIViewController?) {
-        for tab in contentVCs.keys {
-            guard let host = contentVCs[tab] as? RootShellHostingController,
-                  let fresh = build(tab) else { continue }
-            host.adoptRoot(from: fresh)
+    /// Gives every cached hosting controller a fresh root so content tracks TVSidebarView's
+    /// state. Never builds a throwaway controller: this runs on every SwiftUI update (RIVULET-3L).
+    func refreshContentRoots(_ refresh: (SidebarTab, RootShellHostingController) -> Void) {
+        for (tab, vc) in contentVCs {
+            guard let host = vc as? RootShellHostingController else { continue }
+            refresh(tab, host)
         }
     }
 
@@ -281,6 +279,8 @@ final class RootShellViewController: UIViewController {
     private func expandSidebar(aimAt tab: SidebarTab? = nil) {
         guard !sidebar.isExpanded, !interactionBlocked else { return }
         sidebarExitGesture = nil
+        // A tab change may follow: have Home's Continue Watching current before it shows.
+        Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() }
         sidebar.setExpanded(true, animated: true, aimAt: tab)
         updateChromeVisibility()
         setNeedsFocusUpdate()
@@ -379,21 +379,26 @@ final class RootShellViewController: UIViewController {
     }
 
     override func shouldUpdateFocus(in context: UIFocusUpdateContext) -> Bool {
-        let gesture = MenuPressInterceptor.remoteGestures.count
+        allowsFocusMove(from: context.previouslyFocusedItem, to: context.nextFocusedItem,
+                        heading: context.focusHeading, gesture: MenuPressInterceptor.remoteGestures.count)
+            && super.shouldUpdateFocus(in: context)
+    }
+
+    func allowsFocusMove(from previous: UIFocusItem?, to next: UIFocusItem?,
+                         heading: UIFocusHeading, gesture: Int) -> Bool {
         // The closing swipe can keep moving focus after touch-up. Let it land in
         // content, but require a fresh gesture before moving horizontally again.
         if !sidebar.isExpanded, sidebarExitGesture == gesture,
-           context.focusHeading.contains(.left) || context.focusHeading.contains(.right),
-           isInsideContent(context.previouslyFocusedItem), isInsideContent(context.nextFocusedItem) {
+           heading.contains(.left) || heading.contains(.right),
+           isInsideContent(previous), isInsideContent(next) {
             return false
         }
-        // Opening upward takes a fresh press or swipe, so a held Up or a long
-        // swipe up a page (or the fast-scroll hand-off) never overshoots into it.
-        if (context.nextFocusedItem as? UIView) === edgeCatcher, context.focusHeading.contains(.up),
-           contentMoveGesture == gesture || ownsUp(context.previouslyFocusedItem) {
-            return false
-        }
-        return super.shouldUpdateFocus(in: context)
+        guard (next as? UIView) === edgeCatcher else { return true }
+        let gestureAlreadyMoved = contentMoveGesture == gesture
+        if heading.contains(.up), gestureAlreadyMoved || ownsUp(previous) { return false }
+        guard gestureAlreadyMoved, heading.contains(.left), let source = backingView(of: previous)
+        else { return true }
+        return !sequence(first: source, next: \.superview).contains { $0 is ShelfRowCell }
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext,
@@ -417,10 +422,13 @@ final class RootShellViewController: UIViewController {
             updateFocusIfNeeded()
             return
         }
-        if isInsideContent(context.previouslyFocusedItem), isInsideContent(next) {
-            contentMoveGesture = MenuPressInterceptor.remoteGestures.count
-        }
-        if !contentHasHadFocus, isInsideContent(next) {
+        recordContentFocus(from: context.previouslyFocusedItem, to: next, gesture: MenuPressInterceptor.remoteGestures.count)
+    }
+
+    func recordContentFocus(from previous: UIFocusItem?, to next: UIFocusItem, gesture: Int) {
+        guard isInsideContent(next) else { return }
+        if isInsideContent(previous) { contentMoveGesture = gesture }
+        if !contentHasHadFocus {
             contentHasHadFocus = true
             updateChromeVisibility()
         }

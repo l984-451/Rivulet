@@ -8,8 +8,43 @@ import UIKit
 
 @MainActor
 struct PosterViewCornerTests {
+    @Test func legacyAppleTVsMaskTheFocusEffect() {
+        #expect(RoundedPoster.needsFocusMask(model: "AppleTV5,3"))
+        #expect(RoundedPoster.needsFocusMask(model: "AppleTV6,2"))
+        #expect(!RoundedPoster.needsFocusMask(model: "AppleTV11,1"))
+        #expect(!RoundedPoster.needsFocusMask(model: "AppleTV14,1"))
+        #expect(!RoundedPoster.needsFocusMask(model: "AppleTV18,1"))
+    }
+
     @Test(arguments: [false, true])
-    func nativeOverlayAndCornersSurviveArtworkReplacementAndReuse(isMusic: Bool) throws {
+    func onlyMaskedPostersRefreshAfterArtworkArrives(masked: Bool) throws {
+        let poster = MaskTrackingPoster()
+        poster.image = PosterCell.blankArtwork
+        poster.imageView.masksFocusEffectToContents = masked
+        var maskSource: UIImage?
+        poster.tracker.onMaskEnabled = { [weak poster] in
+            maskSource = poster?.image
+        }
+        let artwork = try makeArtwork(for: MediaRowMetrics.poster)
+
+        poster.setPosterArtwork(artwork)
+
+        #expect(poster.image === artwork)
+        #expect(poster.imageView.masksFocusEffectToContents == masked)
+        #expect(maskSource === (masked ? artwork : nil))
+    }
+
+    @Test func watchlistKeepsTheFocusPolicyOnReuse() throws {
+        let cell = WatchlistPosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
+        cell.prepareForReuse()
+        let poster = try #require(posterView(in: cell.contentView))
+        #expect(poster.imageView.masksFocusEffectToContents == RoundedPoster.masksFocusEffectToContents)
+        cell.layoutIfNeeded()
+        expectArtworkSize(cell.previewArtworkView, tile: MediaRowMetrics.poster, in: cell)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func nativeOverlayAndCornersSurviveArtworkReplacementAndReuse(isMusic: Bool, masked: Bool) throws {
         let tile = isMusic ? MediaRowMetrics.music : MediaRowMetrics.poster
         let cell = PosterCell(frame: CGRect(origin: .zero, size: tile.frame))
         var item = PlexMetadata()
@@ -18,49 +53,59 @@ struct PosterViewCornerTests {
         item.duration = 7_200_000
         item.viewOffset = 1_800_000
         cell.configure(item: item)
-        let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
+        let poster = try #require(posterView(in: cell.contentView))
+        #expect(poster.imageView.masksFocusEffectToContents == RoundedPoster.masksFocusEffectToContents)
+        poster.imageView.masksFocusEffectToContents = masked
         let overlay = cell.previewArtworkView
         let originalClipping = poster.imageView.clipsToBounds
-        let source = try #require(UIGraphicsImageRenderer(
-            size: tile.art, format: .layeredArtwork(scale: 1)
-        ).image { context in
-            UIColor.red.setFill()
-            context.fill(CGRect(origin: .zero, size: tile.art))
-        }.cgImage)
-        let artwork = RoundedPoster.render(source, shape: .init(tile: tile, scale: 2))
+        let artwork = try makeArtwork(for: tile)
         for reuse in [false, true] {
             if reuse {
                 cell.prepareForReuse()
                 cell.configure(item: item)
             }
-            poster.image = artwork
+            poster.setPosterArtwork(artwork)
             cell.setNeedsLayout()
             cell.layoutIfNeeded()
             let host = poster.imageView.overlayContentView
             #expect(overlay.superview === host)
-            #expect(abs(overlay.frame.minX - host.bounds.minX) < 0.01)
-            #expect(abs(overlay.frame.minY - host.bounds.minY) < 0.01)
-            #expect(abs(overlay.frame.width - host.bounds.width) < 0.01)
-            #expect(abs(overlay.frame.height - host.bounds.height) < 0.01)
+            expectArtworkSize(overlay, tile: tile, in: cell)
             #expect(poster.imageView.clipsToBounds == originalClipping)
-            #expect(poster.imageView.masksFocusEffectToContents == false)
             if !isMusic {
                 let band = try #require(overlay.subviews.compactMap { $0 as? BottomInfoBlurView }.first)
                 #expect(band.isHidden == false)
                 #expect(abs(band.frame.width - overlay.bounds.width) < 0.01)
                 #expect(abs(band.frame.maxY - overlay.bounds.maxY) < 0.01)
             }
-            for view in [poster.imageView, overlay] {
-                for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
-                    #expect(abs(view.effectiveRadius(corner: corner) - RoundedPoster.cornerRadius) < 0.01)
-                }
+            #expect(poster.imageView.masksFocusEffectToContents == masked)
+            for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
+                #expect(abs(overlay.effectiveRadius(corner: corner) - RoundedPoster.posterCornerRadius) < 0.01)
             }
         }
     }
 
+    /// A cell starts as a 2:3 poster; TVPosterView must not keep that shape under a square cover.
+    @Test(arguments: [["album"], ["movie", "album"], ["album", "movie"], ["movie", "album", "movie"]], [false, true])
+    func changingShapeRestsTheArtworkAtItsTile(types: [String], laysOutBetween: Bool) throws {
+        let cell = PosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
+        for type in types {
+            if laysOutBetween { cell.layoutIfNeeded() }
+            var item = PlexMetadata()
+            item.type = type
+            cell.prepareForReuse()
+            cell.configure(item: item)
+        }
+        cell.layoutIfNeeded()
+        let art = types.last == "album" ? MediaRowMetrics.music.art : MediaRowMetrics.poster.art
+        let resting = cell.previewArtworkView.bounds.size
+        // Later models rest a poster a point short (259 for 260).
+        #expect(abs(resting.width - art.width) <= 1.01, "\(resting)")
+        #expect(abs(resting.height - art.height) <= 1.01, "\(resting)")
+    }
+
     @Test func unfocusCleanupResetsHostsWithoutWalkingOverlayEffects() throws {
         let cell = PosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
-        let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
+        let poster = try #require(posterView(in: cell.contentView))
         let host = poster.imageView.overlayContentView
         let content = UIView()
         cell.previewArtworkView.addSubview(content)
@@ -75,16 +120,53 @@ struct PosterViewCornerTests {
 
         #expect(poster.transform.isIdentity)
         #expect(host.transform.isIdentity)
-        #expect(cell.previewArtworkView.transform.isIdentity)
+        #expect(cell.previewArtworkView.transform == RoundedPoster.borderScale().inverted())
         #expect(content.transform == contentTransform)
     }
 
-    @Test func watchlistUsesTheSameViewCorners() throws {
-        let cell = WatchlistPosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
+    @Test func modalCleanupKeepsTheBorderScale() throws {
+        let cell = PosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
         cell.layoutIfNeeded()
-        let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
-        for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
-            #expect(abs(poster.imageView.effectiveRadius(corner: corner) - RoundedPoster.cornerRadius) < 0.01)
+        ShelfRowCell.clearFocusAppearance(in: cell)
+        expectArtworkSize(cell.previewArtworkView, tile: MediaRowMetrics.poster, in: cell)
+    }
+
+    /// At rest an overlay covers the artwork, centered, with its content neither grown nor shrunk.
+    private func expectArtworkSize(_ overlay: UIView, tile: MediaRowMetrics.Tile, in cell: UICollectionViewCell) {
+        let frame = overlay.convert(overlay.bounds, to: cell)
+        #expect(abs(frame.width - overlay.bounds.width) < 0.01)
+        #expect(abs(frame.height - overlay.bounds.height) < 0.01)
+        // Later models rest a poster a point short (259 for 260).
+        #expect(abs(frame.width - tile.art.width) <= (RoundedPoster.masksFocusEffectToContents ? 0.01 : 1.01))
+        #expect(abs(frame.midX - cell.bounds.midX) <= 0.51)
+    }
+
+    /// The cell's poster view, inside its border-scale wrapper.
+    private func posterView(in contentView: UIView) -> TVPosterView? {
+        contentView.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? TVPosterView }.first
+    }
+
+    private func makeArtwork(for tile: MediaRowMetrics.Tile) throws -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: tile.art, format: .layeredArtwork(scale: 1))
+        let source = renderer.image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(origin: .zero, size: tile.art))
+        }
+        return RoundedPoster.render(try #require(source.cgImage), shape: .init(tile: tile, scale: 2))
+    }
+}
+
+private final class MaskTrackingPoster: TVPosterView {
+    let tracker = MaskTrackingImageView()
+    override var imageView: UIImageView { tracker }
+}
+
+private final class MaskTrackingImageView: UIImageView {
+    var onMaskEnabled: (() -> Void)?
+
+    override var masksFocusEffectToContents: Bool {
+        didSet {
+            if !oldValue && masksFocusEffectToContents { onMaskEnabled?() }
         }
     }
 }

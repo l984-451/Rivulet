@@ -58,7 +58,7 @@ final class EmbySettingsTests: XCTestCase {
 
     func test_signedIn_showsServerUserRefreshSignOut() throws {
         try signInStub()
-        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyUserInfo", "embyRefresh", "embySignOut"])
+        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyUserInfo", "embyAddUser", "embyRefresh", "embySignOut"])
         let values = SettingsContent.rows(for: .emby).compactMap(\.valueText)
         XCTAssertEqual(Array(values.prefix(2)), ["Den Emby", "bain"])
     }
@@ -73,7 +73,7 @@ final class EmbySettingsTests: XCTestCase {
             id: "emby:settings-test", sourceType: .emby, displayName: "Den Emby Live TV",
             channelCount: 0, isConnected: false, lastSync: nil)
         defer { EmbyLiveTVProvider.hiddenSource = nil }
-        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyLiveTV", "embyUserInfo", "embyRefresh", "embySignOut"])
+        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyLiveTV", "embyUserInfo", "embyAddUser", "embyRefresh", "embySignOut"])
         XCTAssertNotNil(SettingsDescriptorStore.descriptor(for: "embyLiveTV"))
     }
 

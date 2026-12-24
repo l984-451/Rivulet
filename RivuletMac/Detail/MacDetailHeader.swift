@@ -23,6 +23,7 @@ struct MacDetailHeader: View {
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    @State private var findingVersions = false
 
     private var height: CGFloat { min(max(width * 0.42, 380), 640) }
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
@@ -34,7 +35,8 @@ struct MacDetailHeader: View {
         ZStack(alignment: .bottomLeading) {
             MacItemArtwork(item: item, kind: .backdrop, width: width, aspectRatio: 16 / 9)
                 .overlay {
-                    MacThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, isCovered: playback.isPresented)
+                    MacThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, isCovered: playback.isPresented,
+                                          playsThemeMusic: true)
                         .allowsHitTesting(false)
                 }
                 .overlay {
@@ -106,7 +108,11 @@ struct MacDetailHeader: View {
                         Label("From Beginning", systemImage: "arrow.counterclockwise")
                     }
                 }
-                if !versionOptions.isEmpty { versionMenu }
+                if let subject = versionSubject, subject.versionLoader != nil {
+                    findVersionsButton(subject)
+                } else if let subject = versionSubject, !versionOptions.isEmpty {
+                    MacVersionMenu(options: versionOptions, subject: subject.item)
+                }
                 if item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
                         if actions.preparingID == MacActions.shuffleID(providerID: item.ref.providerID, itemID: item.ref.itemID) {
@@ -133,6 +139,9 @@ struct MacDetailHeader: View {
                 iconButton(isFavorite ? "heart.fill" : "heart", help: isFavorite ? "Remove from Favorites" : "Add to Favorites") {
                     actions.setFavorite(item, !isFavorite)
                 }
+            }
+            if item.isPlayable, browse.canDownload(item) {
+                MacDownloadButton(item: item)
             }
             // Its actions (watched, refresh metadata) need the title on a server.
             if !item.isMetadataOnly {
@@ -193,29 +202,24 @@ struct MacDetailHeader: View {
         .opacity(playTarget == nil && isLoading ? 0.6 : 1)
     }
 
-    /// Plays one of the title's files, or another copy's, instead of the best one.
-    private var versionMenu: some View {
-        let options = versionOptions
-        return Menu {
-            ForEach(Array(zip(options.indices, VersionPicker.labels(for: options))), id: \.0) { index, label in
-                Button(label) { pick(options[index]) }
+    /// Asks a server that holds a title's versions back; the menu takes this button's place.
+    private func findVersionsButton(_ subject: MediaItemDetail) -> some View {
+        Button {
+            findingVersions = true
+            Task {
+                let loaded = await VersionPicker.loadVersions(of: subject)
+                findingVersions = false
+                if let loaded, versionSubject?.item.ref == subject.item.ref { versionSubject = loaded }
             }
         } label: {
-            Label("Version", systemImage: "square.stack.3d.up")
+            if findingVersions {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Find Versions", systemImage: "square.stack.3d.up")
+            }
         }
-        .fixedSize()
-        .help("Play a different version")
-    }
-
-    private func pick(_ option: VersionPicker.Option) {
-        guard let subject = versionSubject?.item else { return }
-        switch VersionPicker.pick(option, playTarget: nil, shown: subject) {
-        case .version(let id): playback.play(subject, sourceID: id)
-        case .item(let copy, let id):
-            // The copy carries this page's resume point when that is further in.
-            let offset = copy.userState.viewOffset
-            playback.play(copy, sourceID: id, startOffset: offset > 0 ? offset : nil)
-        }
+        .disabled(findingVersions)
+        .help("Find Versions")
     }
 
     /// Versions' files first, then the other libraries' and servers' copies.

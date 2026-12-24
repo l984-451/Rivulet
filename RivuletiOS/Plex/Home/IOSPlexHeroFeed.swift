@@ -74,6 +74,11 @@ struct IOSPlexHeroFeed<Below: View>: View {
             .iosPlexAmbient(hero ? heroItems.first { $0.ref == heroSelection } ?? heroItems.first : nil)
         }
         .loadsYearInReview(into: $yearInReviewOnHome, when: showsYearInReview)
+        // The pages' full-screen backdrops are slow the first time; load them before they open.
+        .task(id: yearInReviewOnHome?.id) {
+            guard let art = yearInReviewOnHome?.artwork else { return }
+            for url in art.backdrops + art.posters { _ = await IOSArtworkCache.shared.image(for: url) }
+        }
         .fullScreenCover(item: $openYearInReview) { session in
             YearInReviewPages(session: session) { IOSPlexImage(url: $0) }
         }

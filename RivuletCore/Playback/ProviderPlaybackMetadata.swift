@@ -205,7 +205,7 @@ enum ProviderPlaybackMetadata {
         channels: Int? = nil, samplingRate: Int? = nil, key: String? = nil
     ) -> PlexStream {
         PlexStream(
-            _id: Int(id) ?? -(10_000_000 + ordinal),
+            _id: PlexNumber(value: Double(Int(id) ?? -(10_000_000 + ordinal))),
             streamType: type,
             index: index,
             codec: codec,

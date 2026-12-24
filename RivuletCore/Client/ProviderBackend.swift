@@ -134,7 +134,7 @@ final class ProviderBackend: PlayerBackend {
     // MARK: - Reporting
 
     @discardableResult
-    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String? {
+    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? {
         // A downloaded file keeps its own resume point; the server hears at the end, or when it is back.
         if request.isLocal {
             ClientHost.offline.noteProgress(for: request, offsetMs: Int(time * 1000), watched: false, persist: state != "playing")

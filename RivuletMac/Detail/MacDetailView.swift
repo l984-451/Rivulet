@@ -8,6 +8,7 @@ import SwiftUI
 struct MacDetailView: View {
     let item: MediaItem
     @EnvironmentObject private var browse: BrowseStore
+    @Environment(\.macActions) private var actions
 
     @State private var detail: MediaItemDetail?
     @State private var seasons: [MediaItem] = []
@@ -103,7 +104,7 @@ struct MacDetailView: View {
                 Text(verbatim: tagline).font(.headline).foregroundStyle(.secondary)
             }
             if !summary.isEmpty {
-                (Text(verbatim: episode.map { $0.prefix + " " } ?? "").bold() + Text(verbatim: summary))
+                Text(AttributedString(boldPrefix: episode.map { $0.prefix + " " } ?? "", summary))
                     .font(.body)
                     .lineLimit(summaryExpanded ? nil : 4)
                     .textSelection(.enabled)
@@ -133,7 +134,16 @@ struct MacDetailView: View {
 
     private var episodesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            seasonPicker.padding(.horizontal, MacMetrics.pageMargin)
+            HStack(spacing: 12) {
+                seasonPicker
+                if let season = currentSeason, browse.canDownload(season) {
+                    Button { actions.download(season) } label: { Image(systemName: "arrow.down.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Download Season")
+                        .accessibilityLabel("Download Season")
+                }
+            }
+            .padding(.horizontal, MacMetrics.pageMargin)
             if episodesSeasonKey != seasonKey {
                 ProgressView().frame(maxWidth: .infinity).padding()
             } else if episodes.isEmpty {

@@ -10,6 +10,8 @@ import UIKit
 
 final class EpisodeCollectionCell: UICollectionViewCell {
     static let reuseID = "EpisodeCollectionCell"
+    /// Trailers are taller and get their own pool: a card that changes height keeps the wrong focus growth.
+    static let trailerReuseID = "EpisodeCollectionCell.trailer"
     private let episodeView = EpisodeCell()
     /// Fires when the thumb or description gains focus, including moves within the row,
     /// which the collection's didUpdateFocus misses. Drives season-pill tracking.

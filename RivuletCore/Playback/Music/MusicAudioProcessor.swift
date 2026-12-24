@@ -30,6 +30,12 @@ enum CrossfadeDuration: Int, CaseIterable, CustomStringConvertible, Sendable {
         }
     }
 
+    /// Leave room for both the entrance and the exit of a very short song.
+    func overlap(from current: TimeInterval, to next: TimeInterval) -> TimeInterval {
+        guard current.isFinite, current > 0, next.isFinite, next > 0 else { return 0 }
+        return min(seconds, current / 2, next / 2)
+    }
+
     var seconds: TimeInterval {
         TimeInterval(rawValue)
     }

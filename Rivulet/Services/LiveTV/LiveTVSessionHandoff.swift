@@ -17,15 +17,21 @@ final class LiveTVSessionHandoff {
     /// Whether AVPlayer is playing the origin's HLS itself, which decides who
     /// renders subtitles once the session lands.
     let isNativeHLSRoute: Bool
+    /// A Start from Beginning session's recording and how far it trails live (#444).
+    let recordingStart: LiveRecordingStart?
+    let liveLag: TimeInterval
 
     private(set) var isStopped = false
 
     init(channel: UnifiedChannel, player: AetherPlayer,
-         keepalive: PlexLiveTimelineKeepalive, isNativeHLSRoute: Bool) {
+         keepalive: PlexLiveTimelineKeepalive, isNativeHLSRoute: Bool,
+         recordingStart: LiveRecordingStart? = nil, liveLag: TimeInterval = 0) {
         self.channel = channel
         self.player = player
         self.keepalive = keepalive
         self.isNativeHLSRoute = isNativeHLSRoute
+        self.recordingStart = recordingStart
+        self.liveLag = liveLag
     }
 
     /// End the session: release the tuner and stop the engine.

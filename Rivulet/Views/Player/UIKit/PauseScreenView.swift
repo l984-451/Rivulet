@@ -384,14 +384,19 @@ final class PauseScreenView: UIView {
         text(string, size: 28, weight: .regular, color: UIColor(white: 1, alpha: 0.82), lineHeight: 40)
     }
 
+    /// How tall `Metrics.synopsisLines` lines of the synopsis font are. Constant,
+    /// so measured once; `fittedSynopsis` probes it on the main thread per layout.
+    private static let synopsisLimitHeight: CGFloat = {
+        let limit = synopsisText(Array(repeating: "M", count: Metrics.synopsisLines).joined(separator: "\n"))
+        return limit.boundingRect(with: CGSize(width: Metrics.infoWidth, height: .greatestFiniteMagnitude),
+                                  options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+    }()
+
     /// Whether `text` sets in `Metrics.synopsisLines` lines of the info column.
     private static func synopsisFits(_ text: NSAttributedString) -> Bool {
-        let limit = synopsisText(Array(repeating: "M", count: Metrics.synopsisLines).joined(separator: "\n"))
-        func height(_ string: NSAttributedString) -> CGFloat {
-            string.boundingRect(with: CGSize(width: Metrics.infoWidth, height: .greatestFiniteMagnitude),
-                                options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
-        }
-        return height(text) <= height(limit) + 1
+        text.boundingRect(with: CGSize(width: Metrics.infoWidth, height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height
+            <= synopsisLimitHeight + 1
     }
 
     private static func text(_ string: String, size: CGFloat, weight: UIFont.Weight, color: UIColor,

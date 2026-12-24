@@ -28,8 +28,10 @@ struct MacHomeView: View {
             }
         }
         .navigationTitle("Home")
+        // Home shown again: the row should already be the server's.
+        .task { await browse.refreshContinueWatchingIfStale() }
         .task(id: [String(showHero), String(browse.hasHomeContent)] + HeroSources.sources.map(\.rawValue)
-                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted()) {
+                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted() + ["\(browse.heroRefreshes)"]) {
             guard showHero else { return }
             // Trending is matched against Home's rows, so a fetch before they arrive settles nothing.
             let withRows = browse.hasHomeContent
@@ -50,7 +52,7 @@ struct MacHomeView: View {
         if browse.isLoadingContent {
             ProgressView()
         } else if let error = browse.contentError ?? browse.failedServers.first?.message {
-            MacErrorView(title: "Couldn't Load Home", message: error) { await browse.refresh() }
+            MacErrorView(title: "Couldn't Load Home", message: error, offersDownloads: true) { await browse.refresh() }
         } else {
             ContentUnavailableView("Nothing on Home Yet", systemImage: "rectangle.stack",
                                    description: Text("Pin a library to Home in Plex, then refresh."))
@@ -134,6 +136,11 @@ struct MacHeroFeed<Below: View>: View {
             onHeroShown()
         }
         .loadsYearInReview(into: $yearInReviewOnHome, when: showsYearInReview)
+        // The pages' full-screen backdrops are slow the first time; load them before they open.
+        .task(id: yearInReviewOnHome?.id) {
+            guard let art = yearInReviewOnHome?.artwork else { return }
+            for url in art.backdrops + art.posters { _ = await MacArtworkCache.shared.image(for: url) }
+        }
         .sheet(item: $openYearInReview) { session in
             YearInReviewPages(session: session) { MacImage(url: $0) }
                 .frame(minWidth: 960, idealWidth: 1120, minHeight: 600, idealHeight: 700)

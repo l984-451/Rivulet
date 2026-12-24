@@ -163,12 +163,21 @@ nonisolated final class EmbyClient: Sendable {
         }
     }
 
+    /// `@concurrent`: a page of titles must not decode on the main thread its caller is on.
+    @concurrent
     private func send<T: Decodable & Sendable>(
         _ method: String, _ path: String, query: [URLQueryItem], body: (any Encodable & Sendable)?
     ) async throws -> T {
         let (status, data) = try await exchange(method, path, query: query, body: body)
         try Self.check(status, path: path, data: data)
         return try decode(T.self, data, path: path)
+    }
+
+    /// The raw body of a 2xx GET (a theme song); nil on any failure.
+    func bytes(_ path: String, _ query: [URLQueryItem] = []) async -> Data? {
+        guard let (status, data) = try? await exchange("GET", path, query: query, body: nil),
+              (200...299).contains(status) else { return nil }
+        return data
     }
 
     /// A non-JSON body (a subtitle file), read as text.

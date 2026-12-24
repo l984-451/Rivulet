@@ -45,6 +45,7 @@ final class HeroOverlayCell: UICollectionViewCell {
         let onIndexChanged: (Int, PlexMetadata, HeroPageDirection) -> Void
         let onInfo: (PlexMetadata) -> Void
         let onPlay: (PlexMetadata) -> Void
+        let onVersions: (PlexMetadata, CGRect) -> Void
     }
 
     /// MediaItem configuration, used by MediaLibraryViewController when `config.showHero` is set.
@@ -54,6 +55,9 @@ final class HeroOverlayCell: UICollectionViewCell {
         let onIndexChanged: (Int, MediaItem, HeroPageDirection) -> Void
         let onPlay: (MediaItem) -> Void
         let onInfo: (MediaItem) -> Void
+        let onVersions: (MediaItem, CGRect) -> Void
+        /// What a slide plays: a Discover title's library copy, else the slide itself.
+        var playedItem: (MediaItem) -> MediaItem = { $0 }
         var onToggleWatchlist: ((MediaItem) -> Void)? = nil
         /// The server badge for a slide, nil for none.
         var badge: ((MediaItem) -> String?)? = nil
@@ -63,6 +67,7 @@ final class HeroOverlayCell: UICollectionViewCell {
         overlay.onIndexChanged = config.onIndexChanged
         overlay.onInfo = config.onInfo
         overlay.onPlay = config.onPlay
+        overlay.onVersions = config.onVersions
         overlay.configure(
             items: config.items,
             serverURL: config.serverURL,
@@ -78,6 +83,8 @@ final class HeroOverlayCell: UICollectionViewCell {
             onIndexChanged: config.onIndexChanged,
             onPlay: config.onPlay,
             onInfo: config.onInfo,
+            onVersions: config.onVersions,
+            playedItem: config.playedItem,
             onToggleWatchlist: config.onToggleWatchlist,
             badge: config.badge
         )

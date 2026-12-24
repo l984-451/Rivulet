@@ -30,7 +30,9 @@ enum GameMatcher {
         let hint = leagueHint(program, channel: channel)
         let guide = GuideText(program)
         let found = League.allCases.flatMap { league in
-            (boards[league]?.games ?? []).filter { guide.matches($0) }.map { (league: league, game: $0) }
+            (boards[league]?.games ?? [])
+                .filter { guide.matches($0, TeamNames(away: $0.away, home: $0.home)) }
+                .map { (league: league, game: $0) }
         }
         return found.min { a, b in
             if (a.league == hint) != (b.league == hint) { return a.league == hint }
@@ -54,14 +56,15 @@ enum GameMatcher {
         }
         var result: [String: UnifiedChannel] = [:]
         for game in games {
-            let airing = guides.filter { $0.2.matches(game) }
+            let names = TeamNames(away: game.away, home: game.home)
+            let airing = guides.filter { $0.2.matches(game, names) }
             if let pick = airing.first(where: { $0.1 }) ?? airing.first { result[game.id] = pick.0 }
         }
         return result
     }
 
     static func matches(_ program: UnifiedProgram, _ game: ScoreGame) -> Bool {
-        GuideText(program).matches(game)
+        GuideText(program).matches(game, TeamNames(away: game.away, home: game.home))
     }
 
     /// A programme's searchable lines (title, then the description's lead), built once.
@@ -78,11 +81,39 @@ enum GameMatcher {
             }
         }
 
-        func matches(_ game: ScoreGame) -> Bool {
+        func matches(_ game: ScoreGame, _ names: TeamNames) -> Bool {
             guard game.start >= start.addingTimeInterval(-slack),
                   game.start <= end.addingTimeInterval(slack) else { return false }
-            return lines.contains { names(game.away, in: $0.text, words: $0.words)
-                && names(game.home, in: $0.text, words: $0.words) }
+            return lines.contains { names.away.matches(in: $0) && names.home.matches(in: $0) }
+        }
+    }
+
+    /// A game's team names, normalized once per game instead of once per
+    /// guide line: `channels` checks every game against every channel.
+    private struct TeamNames {
+        let away: TeamAlias
+        let home: TeamAlias
+
+        init(away: ScoreTeam, home: ScoreTeam) {
+            self.away = TeamAlias(away)
+            self.home = TeamAlias(home)
+        }
+
+        struct TeamAlias {
+            let abbr: String
+            let variants: [String]
+
+            init(_ team: ScoreTeam) {
+                abbr = team.abbr
+                variants = [team.name, team.short, team.nickname, "\(team.location) \(team.nickname)"]
+                    .map(normalized)
+                    .filter { $0.count > 2 }
+            }
+
+            func matches(in line: (text: String, words: Set<String>)) -> Bool {
+                if abbr.count >= 2, line.words.contains(abbr) { return true }
+                return variants.contains { line.text.contains($0) }
+            }
         }
     }
 
@@ -92,13 +123,6 @@ enum GameMatcher {
     static func leadSentence(_ description: String) -> String {
         let text = description.replacing(/\b(No|St|Jr|Mt)\.\s/) { "\($0.1) " }
         return text.split(separator: /[.!?]\s/, maxSplits: 1).first.map(String.init) ?? text
-    }
-
-    private static func names(_ team: ScoreTeam, in text: String, words: Set<String>) -> Bool {
-        if team.abbr.count >= 2, words.contains(team.abbr) { return true }
-        return [team.name, team.short, team.nickname, "\(team.location) \(team.nickname)"]
-            .map(normalized)
-            .contains { $0.count > 2 && text.contains($0) }
     }
 
     /// Lowercased, punctuation to spaces, padded so `contains(" bears ")` is a word match.

@@ -73,6 +73,10 @@ protocol MediaProvider: Sendable, Identifiable {
     /// server has none or it cannot direct play on AVPlayer; never a transcode. Default: nil (Plex).
     func themeVideoURL(for itemRef: MediaItemRef) async throws -> URL?
 
+    /// The title's theme song (a season or episode takes its show's), fetched through the
+    /// provider's own session so a server AVPlayer can't trust still plays. Default: nil.
+    func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong?
+
     // MARK: - Home rails
     func continueWatching(limit: Int) async throws -> [MediaItem]
     func recentlyAdded(limit: Int) async throws -> [MediaItem]
@@ -239,10 +243,14 @@ protocol MediaProvider: Sendable, Identifiable {
 
     /// Server-made scrub stills for the version (Jellyfin trickplay), or nil. Default: nil.
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)?
+
+    /// The signed-in user's Year in Review on this server, or nil. Default: nil (Plex has its own path).
+    func yearInReview(_ year: Int) async -> YearInReview?
 }
 
 extension MediaProvider {
     func themeVideoURL(for itemRef: MediaItemRef) async throws -> URL? { nil }
+    func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong? { nil }
 
     func resolveStream(for itemRef: MediaItemRef, sourceID: String?, maxBitrate: Int?,
                        startTime: TimeInterval) async throws -> StreamInfo {
@@ -268,6 +276,7 @@ extension MediaProvider {
     }
     func playbackExtras(for itemRef: MediaItemRef, sourceID: String?) async -> PlaybackExtras { PlaybackExtras() }
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)? { nil }
+    func yearInReview(_ year: Int) async -> YearInReview? { nil }
     func showIdentityKeys(for showIDs: [String]) async -> [String: [String]] { [:] }
     func contentAdvisory(for ref: MediaItemRef) async throws -> ContentAdvisory? { nil }
     func search(_ query: String, inLibraries libraryIDs: [String]) async throws -> [MediaItem] {

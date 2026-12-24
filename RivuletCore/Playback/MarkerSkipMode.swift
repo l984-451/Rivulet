@@ -4,6 +4,9 @@ import Foundation
 /// no button, a Skip button, or an automatic skip. Stored as two keys so the
 /// older `autoSkip*` toggles keep their meaning.
 enum MarkerSkipMode: String, CaseIterable {
+    /// How long a Skip button floats over the picture before it fades; the controls still offer it (#768).
+    static let buttonFadeDelay: Duration = .seconds(8)
+
     case off, manual, automatic
 
     var label: String {

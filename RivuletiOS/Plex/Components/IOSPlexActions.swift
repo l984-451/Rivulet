@@ -22,6 +22,7 @@ struct IOSPlexActions {
     var addToPlaylist: (MediaItem, MediaPlaylist?) -> Void = { _, _ in }
     var open: (MediaItem) -> Void = { _ in }
     var setWatched: (MediaItem, Bool) -> Void = { _, _ in }
+    var removeFromContinueWatching: (MediaItem) -> Void = { _ in }
     var setWatchlisted: (MediaItem, Bool) -> Void = { _, _ in }
     /// Adds a movie or show to Favorites on its server, or removes it.
     var setFavorite: (MediaItem, Bool) -> Void = { _, _ in }
@@ -55,7 +56,7 @@ private struct IOSPlexActionHost: ViewModifier {
     @EnvironmentObject private var plex: PlexSession
     @EnvironmentObject private var browse: BrowseStore
     @EnvironmentObject private var playback: IOSPlaybackController
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @State private var preparingID: String?
     @State private var pushed: MediaItem?
     @State private var failure: (title: String, message: String)?
@@ -95,6 +96,9 @@ private struct IOSPlexActionHost: ViewModifier {
                 setWatched: { item, watched in
                     run(String(localized: "Couldn't Update")) { try await browse.setWatched(watched, for: item) }
                 },
+                removeFromContinueWatching: { item in
+                    run(String(localized: "Couldn't Update")) { try await browse.removeFromContinueWatching(item) }
+                },
                 setWatchlisted: { item, on in
                     run(String(localized: "Couldn't Update Watchlist")) { try await browse.setWatchlisted(on, item: item) }
                 },
@@ -123,7 +127,7 @@ private struct IOSPlexActionHost: ViewModifier {
                 }
             }
             .alert(
-                pendingDelete.map { String(localized: "Delete \u{201C}\($0.item.title)\u{201D}?") } ?? "",
+                pendingDelete.map { $0.item.deletePromptTitle } ?? "",
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                 presenting: pendingDelete,
                 actions: { pending in
@@ -315,7 +319,7 @@ struct IOSPlexItemMenu: View {
     var showsDelete = true
     @Environment(\.plexActions) private var actions
     @EnvironmentObject private var browse: BrowseStore
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @ObservedObject private var watchlist = PlexWatchlistService.shared
 
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
@@ -350,6 +354,9 @@ struct IOSPlexItemMenu: View {
                 item.countsAsWatched ? "Mark as Unwatched" : "Mark as Watched",
                 systemImage: item.countsAsWatched ? "circle" : "checkmark.circle"
             ) { actions.setWatched(item, !item.countsAsWatched) }
+            if browse.canRemoveFromContinueWatching(item) {
+                Button("Remove from Continue Watching", systemImage: "xmark.circle") { actions.removeFromContinueWatching(item) }
+            }
             watchlistButton
             if showsFavorite, FavoritesFeed.canFavorite(item) {
                 let isFavorite = browse.isFavorite(item)

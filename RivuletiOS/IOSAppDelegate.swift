@@ -14,9 +14,10 @@ final class IOSAppDelegate: NSObject, UIApplicationDelegate {
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        guard identifier == IOSDownloadTransfer.sessionIdentifier else { return completionHandler() }
+        guard identifier == DownloadTransfer.sessionIdentifier else { return completionHandler() }
+        DownloadHost.backgroundEventsFinished = { IOSAppDelegate.backgroundEventsFinished() }
         // `shared` recreates the session, which reattaches its tasks.
-        _ = IOSDownloadTransfer.shared
+        _ = DownloadTransfer.shared
         if Self.finishedEarly {
             Self.finishedEarly = false
             completionHandler()

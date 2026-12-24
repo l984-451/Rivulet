@@ -124,9 +124,19 @@ actor ImageCacheManager: NSObject {
     override private init() {
         super.init()
         memoryCache.countLimit = maxMemoryCacheCount
-        // By bytes too: 100 screen-sized bitmaps are several GB.
-        memoryCache.totalCostLimit = 400 * 1024 * 1024
+        // By bytes too: 100 screen-sized bitmaps are several GB. Scaled to RAM: 192 MB on a 3 GB Apple TV.
+        memoryCache.totalCostLimit = Int(min(400 << 20, max(96 << 20, ProcessInfo.processInfo.physicalMemory / 16)))
         keyCache.countLimit = maxKeyCacheCount
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [memoryCache] _ in
+            memoryCache.removeAllObjects()
+            MainActor.assumeIsolated {
+                ContinueWatchingCell.purgeMemory()
+                LiveCardCell.purgeMemory()
+            }
+            Task { await DepthLayerCache.shared.purgeMemory() }
+        }
         Task {
             await createCacheDirectoryIfNeeded()
             await loadMetadata()
@@ -164,7 +174,7 @@ actor ImageCacheManager: NSObject {
         "\(diskKey)#\(quality.keySuffix)" as NSString
     }
 
-    nonisolated private static func byteCost(_ image: UIImage) -> Int {
+    nonisolated static func byteCost(_ image: UIImage) -> Int {
         image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
     }
 

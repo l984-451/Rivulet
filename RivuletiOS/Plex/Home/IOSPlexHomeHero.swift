@@ -22,6 +22,8 @@ struct IOSPlexHomeHero: View {
     @State private var onScreen = false
     @State private var inView = true
     @State private var isPaging = false
+    /// Its version menu was opened: rotation stays off until the page changes or the hero leaves the screen.
+    @State private var holdsPage = false
 
     /// Share of the page travel the artwork lags behind, as in `PreviewCarouselLayout`.
     private static let parallax: CGFloat = 0.3
@@ -61,7 +63,6 @@ struct IOSPlexHomeHero: View {
                     )
                     .allowsHitTesting(false)
                 }
-                .ignoresSafeArea(edges: .horizontal)
                 // Fades out at the bottom into the page's ambient wash.
                 .mask {
                     LinearGradient(
@@ -73,22 +74,28 @@ struct IOSPlexHomeHero: View {
                         endPoint: .bottom
                     )
                 }
-                IOSPlexHeroControls(item: current, isWide: isWide)
+                // After the mask, which would otherwise cut the artwork to the safe area.
+                .ignoresSafeArea(edges: .horizontal)
+                IOSPlexHeroControls(item: current, isWide: isWide, holdsPage: $holdsPage)
                 if items.count > 1 {
                     pageDots
                 }
             }
             .frame(height: heroHeight)
             .onAppear { onScreen = true }
-            .onDisappear { onScreen = false }
+            .onDisappear {
+                onScreen = false
+                holdsPage = false
+            }
+            .onChange(of: selection) { holdsPage = false }
             .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
             .environment(\.colorScheme, .dark)
             // Keyed on the items too, so a refresh that drops the shown page restarts the rotation.
-            .task(id: items.map { "\($0.ref.providerID)|\($0.ref.itemID)" } + ["\(selection?.providerID ?? "")|\(selection?.itemID ?? "")", "\(onScreen && inView)"]) {
+            .task(id: items.map { "\($0.ref.providerID)|\($0.ref.itemID)" } + ["\(selection?.providerID ?? "")|\(selection?.itemID ?? "")", "\(onScreen && inView && !holdsPage)"]) {
                 if selection == nil || !items.contains(where: { $0.id == selection }) {
                     selection = items.first?.id
                 }
-                guard onScreen, inView else { return }
+                guard onScreen, inView, !holdsPage else { return }
                 try? await Task.sleep(for: .seconds(7))
                 guard !Task.isCancelled, items.count > 1,
                       let index = items.firstIndex(where: { $0.id == selection }) else { return }
@@ -127,6 +134,10 @@ struct IOSPlexHomeHero: View {
             .scrollIndicators(.hidden)
             .scrollPosition(id: $selection)
             .onScrollPhaseChange { _, phase in isPaging = phase != .idle }
+            // A title added or dropped ahead of the shown page keeps the old offset, under the wrong title; re-seat it.
+            .onChange(of: items.map(\.id)) {
+                if let selection { reader.scrollTo(selection, anchor: .leading) }
+            }
             // A resize (rotation, opening or closing iPhone Duo) keeps the old offset; re-seat the shown page.
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, _ in
                 if let selection { reader.scrollTo(selection, anchor: .leading) }
@@ -160,6 +171,7 @@ struct IOSPlexHomeHero: View {
 private struct IOSPlexHeroControls: View {
     let item: MediaItem
     let isWide: Bool
+    @Binding var holdsPage: Bool
     @Environment(\.plexActions) private var actions
     @Environment(\.heroCopies) private var copies
 
@@ -198,7 +210,13 @@ private struct IOSPlexHeroControls: View {
                     Label("Details", systemImage: "info.circle")
                 }
                 .buttonStyle(.glass)
+                if target.hasVersionChoice, IOSPlaybackGate.canPlay(target.ref) {
+                    IOSHeroVersionMenu(item: target) { holdsPage = true }
+                        .id(target.ref)
+                }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .controlSize(.large)
             .padding(.top, 4)
         }

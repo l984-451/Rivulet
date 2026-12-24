@@ -329,7 +329,7 @@ final class PlexSession: ObservableObject {
            let probeURL = Self.directPlayURL(serverURL: serverURL, token: token, partKey: key) {
             // Detached: the probe's read loop must not run on the main actor.
             let kbps = await ThroughputProbe.measure(
-                url: probeURL, bytes: { try await PlexNetworkManager.shared.openEndedBytes(for: $0) })
+                url: probeURL, data: { try await PlexNetworkManager.shared.openEndedData(for: $0, delegate: $1) })
             measurement = (kbps, Date())
         }
         let cap = forced.map { $0.step?.kbps } ?? QualityDecision.capKbps(
@@ -347,13 +347,14 @@ final class PlexSession: ObservableObject {
         let url: URL
         let headers: [String: String]
         var sessionID: String?
+        let directPlaySession = UUID().uuidString
         switch plan {
         case .original:
             guard let key = chosen?.Part?.first?.key,
                   let direct = Self.directPlayURL(serverURL: serverURL, token: token, partKey: key) else {
                 throw PlexSessionError.noPlayableURL
             }
-            url = direct
+            url = PlexPlaySessionURL.tag(direct, session: directPlaySession)
             headers = PlexProvider.directPlayHeaders(token: token)
         case .transcode(let step):
             guard let ratingKey = full.ratingKey,
@@ -390,13 +391,13 @@ final class PlexSession: ObservableObject {
             measuredKbps: measurement?.kbps,
             measuredAt: measurement?.at,
             startTime: startTime,
-            directPlaySessionID: sessionID == nil ? UUID().uuidString : nil
+            directPlaySessionID: sessionID == nil ? directPlaySession : nil
         )
     }
 
-    /// Returns the server's reason when it has ended this play session (#403).
+    /// Returns what the server's reply asks of the player (#403, #572).
     @discardableResult
-    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String? {
+    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? {
         guard let key = request.item.ratingKey else { return nil }
         let at = Date()
         let offsetMs = Int(time * 1000)
@@ -405,7 +406,7 @@ final class PlexSession: ObservableObject {
         }
         guard !request.serverURL.isEmpty else { return nil }
         do {
-            let terminated = try await network.reportProgress(
+            let change = try await network.reportProgress(
                 serverURL: request.serverURL,
                 authToken: request.token,
                 ratingKey: key,
@@ -416,7 +417,7 @@ final class PlexSession: ObservableObject {
                 reportingTimeout: PlaybackReportTimeout.duration
             )
             if let owner = plexProviderID(of: request) { ClientHost.offline.progressReached(owner, itemID: key, at: at) }
-            return terminated
+            return change
         } catch {
             if let owner = plexProviderID(of: request) {
                 ClientHost.offline.recordProgress(providerID: owner, itemID: key, offsetMs: offsetMs,

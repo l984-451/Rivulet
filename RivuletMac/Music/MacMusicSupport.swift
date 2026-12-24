@@ -14,6 +14,8 @@ extension MusicHost {
             guard let image = await MacArtworkCache.shared.image(for: url) else { return nil }
             return MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
         }
+        localFile = { DownloadCenter.shared.localMusicFile(for: $0) }
+        downloadedMusic = { DownloadCenter.shared.downloadedMusic }
         MusicActions.onFailure = { error in
             let alert = NSAlert()
             alert.messageText = String(localized: "Couldn't Play")
@@ -121,7 +123,7 @@ struct MacMusicTile: View {
     }
 }
 
-/// Play, Shuffle, Play Next and Play After over an entry's tracks, fetched when asked.
+/// Play, Shuffle, Play Next, Play Last and Download over an entry's tracks, fetched when asked.
 struct MacMusicPlayMenu: View {
     let entry: MusicLibraryEntry
 
@@ -131,18 +133,19 @@ struct MacMusicPlayMenu: View {
         Button("Shuffle", systemImage: "shuffle") { MusicActions.play({ try await entry.fetchTracks() }, shuffled: true) }
         Divider()
         Button("Play Next", systemImage: "text.insert") { MusicActions.playNext { try await entry.fetchTracks() } }
-        Button("Play After", systemImage: "text.append") { MusicActions.playAfter { try await entry.fetchTracks() } }
+        Button("Play Last", systemImage: "text.append") { MusicActions.playAfter { try await entry.fetchTracks() } }
+        Divider()
+        MacMusicDownloadMenuItem(entry: entry)
     }
 }
 
 extension MusicLibraryEntry {
-    /// The tracks Play on this entry plays.
+    /// The tracks Play on this entry plays; offline, an album's or artist's downloaded ones.
     func fetchTracks() async throws -> [MusicTrack] {
-        let provider = MusicProviderRegistry.shared.provider(for: ref)
         switch self {
         case .track(let track): return [track]
-        case .album: return try await provider?.tracks(for: ref) ?? []
-        case .artist: return try await provider?.allTracks(for: ref) ?? []
+        case .album: return try await MusicActions.tracks(under: ref)
+        case .artist: return try await MusicActions.tracks(under: ref, artist: true)
         case .playlist(let playlist): return try await MusicActions.playlistTracks(playlist)
         }
     }

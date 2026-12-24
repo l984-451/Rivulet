@@ -194,6 +194,8 @@ enum EngineFailureKind {
     static let sourceOpenFailed = "sourceOpenFailed"
     /// Dolby Vision with no base layer the software path can decode.
     static let dolbyVisionRequiresHardware = "dolbyVisionRequiresHardware"
+    /// The origin's TLS certificate was refused (self-signed or private CA).
+    static let sourceCertificateRejected = "sourceCertificateRejected"
     /// A live probe that burned its whole reconnect budget without opening.
     static let liveSourceUnavailable = "liveSourceUnavailable"
     /// `AVPlayerItem` reached `.failed`; domain/code classify it, not the text.

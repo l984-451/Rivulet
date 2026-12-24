@@ -301,4 +301,165 @@ final class HomeFeedTests: XCTestCase {
             XCTFail("expected a throw")
         } catch {}
     }
+
+    // MARK: - Continue Watching alone
+
+    /// A loader holding the selected server's Continue Watching [old] and one shelf.
+    @MainActor
+    private func loadedLoader(_ plex: StubMediaProvider) async throws -> HomeFeedLoader {
+        plex.libraryList = [library("1")]
+        plex.hubsByLibrary = ["1": [hub("a", promoted: true)]]
+        plex.continueWatchingItems = [item("old")]
+        let loader = HomeFeedLoader()
+        try await loader.load(selected: plex, secondary: [])
+        return loader
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_replacesOneServersRowAndKeepsItsShelves() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let loader = try await loadedLoader(plex)
+        var latest: HomeFeed.Assembled?
+        loader.onChange = { latest = $0 }
+
+        plex.continueWatchingItems = [item("new")]
+        await loader.refreshContinueWatching([plex])
+
+        XCTAssertEqual(latest?.continueWatching.map { $0.map(\.ref.itemID) }, [["new"]])
+        XCTAssertEqual(latest?.shelves.map(\.id), ["plex:a|a"])
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_aFailedFetchKeepsTheRow() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let loader = try await loadedLoader(plex)
+        var publishes = 0
+        loader.onChange = { _ in publishes += 1 }
+
+        plex.continueWatchingError = MediaProviderError.unreachable
+        await loader.refreshContinueWatching([plex])
+
+        XCTAssertEqual(publishes, 0)
+        XCTAssertEqual(loader.servers["plex:a"]?.continueWatching?.map(\.ref.itemID), ["old"])
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_skipsAServerNotLoadedYet() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let loader = try await loadedLoader(plex)
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        jf.continueWatchingItems = [item("j", provider: "jellyfin:s")]
+
+        await loader.refreshContinueWatching([plex, jf])
+
+        XCTAssertNil(loader.servers["jellyfin:s"], "a full load brings a server in, with its libraries")
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_aFullLoadBegunBeforeItKeepsTheNewerRow() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let loader = try await loadedLoader(plex)
+        var latest: HomeFeed.Assembled?
+        loader.onChange = { latest = $0 }
+        // The load reads [stale], then waits on the library's rows.
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        plex.continueWatchingItems = [item("stale")]
+        plex.hubsGate = { for await _ in held { break } }
+        let load = Task { try await loader.load(selected: plex, secondary: []) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        plex.continueWatchingItems = [item("new")]
+        await loader.refreshContinueWatching([plex])
+        release.yield()
+        try await load.value
+
+        XCTAssertEqual(latest?.continueWatching.map { $0.map(\.ref.itemID) }, [["new"]],
+                       "the load asked first: its older answer must not replace the row")
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_aSlowServerDoesNotHoldAnothersRow() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        jf.libraryList = [library("m", provider: "jellyfin:s")]
+        plex.libraryList = [library("1")]
+        plex.continueWatchingItems = [item("old")]
+        let loader = HomeFeedLoader()
+        try await loader.load(selected: plex, secondary: [jf])
+        await loader.finishSecondary()
+        var latest: HomeFeed.Assembled?
+        loader.onChange = { latest = $0 }
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        jf.continueWatchingGate = { for await _ in held { break } }
+        plex.continueWatchingItems = [item("new")]
+
+        let refresh = Task { await loader.refreshContinueWatching([plex, jf]) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(latest?.continueWatching.first?.map(\.ref.itemID), ["new"],
+                       "the selected server's answer shows while another's is still out")
+        release.yield()
+        await refresh.value
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_doesNotAskAServerWhoseLastLoadFailed() async throws {
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        jf.libraryList = [library("m", provider: "jellyfin:s")]
+        let loader = HomeFeedLoader()
+        try await loader.load(selected: nil, secondary: [jf])
+        jf.librariesError = MediaProviderError.unreachable
+        try await loader.load(selected: nil, secondary: [jf])
+        let asks = jf.continueWatchingAsks
+
+        await loader.refreshContinueWatching([jf])
+
+        XCTAssertEqual(jf.continueWatchingAsks, asks, "it is down: every poll would wait out its timeout")
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_isDroppedAfterAReset() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let loader = try await loadedLoader(plex)
+        var latest: HomeFeed.Assembled?
+        loader.onChange = { latest = $0 }
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        plex.continueWatchingItems = [item("last profile")]
+        plex.continueWatchingGate = { for await _ in held { break } }
+        let refresh = Task { await loader.refreshContinueWatching([plex]) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        // Another profile on the same server: same provider id, its own rows.
+        loader.reset()
+        plex.continueWatchingGate = nil
+        plex.continueWatchingItems = [item("this profile")]
+        try await loader.load(selected: plex, secondary: [])
+        release.yield()
+        await refresh.value
+
+        XCTAssertEqual(latest?.continueWatching.map { $0.map(\.ref.itemID) }, [["this profile"]])
+    }
+
+    @MainActor
+    func test_loader_refreshContinueWatching_isDroppedWhenAFullLoadStartsDuringIt() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let loader = try await loadedLoader(plex)
+        var latest: HomeFeed.Assembled?
+        loader.onChange = { latest = $0 }
+        // The refresh reads [stale], then waits.
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        plex.continueWatchingItems = [item("stale")]
+        plex.continueWatchingGate = { for await _ in held { break } }
+        let refresh = Task { await loader.refreshContinueWatching([plex]) }
+        try await Task.sleep(for: .milliseconds(50))
+
+        plex.continueWatchingGate = nil
+        plex.continueWatchingItems = [item("new")]
+        try await loader.load(selected: plex, secondary: [])
+        release.yield()
+        await refresh.value
+
+        XCTAssertEqual(latest?.continueWatching.map { $0.map(\.ref.itemID) }, [["new"]],
+                       "the refresh began before the load: its older answer must not come back")
+    }
 }

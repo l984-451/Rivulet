@@ -33,6 +33,7 @@ final class CloudSync: ObservableObject {
     private var started = false
     private var mirror: PreferenceMirror?
     private var debounce: Task<Void, Never>?
+    private var mirrorTask: Task<Void, Never>?
     private var accountDebounce: Task<Void, Never>?
     private var accountsRunning = false
     private var accountsAgain = false
@@ -64,7 +65,7 @@ final class CloudSync: ObservableObject {
         let center = NotificationCenter.default
         center.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] note in
             let reason = note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
-            Task { @MainActor [weak self] in self?.keyValueStoreChanged(reason: reason) }
+            Task { @MainActor [weak self] in await self?.keyValueStoreChanged(reason: reason) }
         }
         center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.scheduleReconcile() }
@@ -116,6 +117,7 @@ final class CloudSync: ObservableObject {
     private func deactivate() {
         identityKnown = false
         debounce?.cancel()
+        mirrorTask?.cancel()
         accountDebounce?.cancel()
         mirror = nil
         accountsReady = true
@@ -144,42 +146,54 @@ final class CloudSync: ObservableObject {
         let identity = await vault.accountIdentity()
         guard check == accountCheck else { return }
         guard let identity, isEnabled else { accountsReady = true; return }
-        noteAppleAccount(identity)
+        await noteAppleAccount(identity)
         identityKnown = true
         scheduleAccountSync(after: .zero)
     }
 
     /// A different Apple account since the last look: take its settings, and keep this device's
     /// preferences and sign-ins out of it until they are changed here.
-    private func noteAppleAccount(_ identity: String) {
+    private func noteAppleAccount(_ identity: String) async {
         defer { switchAnnounced = false }
         let print = SHA256.hash(data: Data(identity.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let previous = defaults.string(forKey: SyncCatalog.accountPrintKey)
         defaults.set(print, forKey: SyncCatalog.accountPrintKey)
         guard let previous, previous != print, !switchAnnounced else { return }
         DiagLog.notice(.sync, "Apple account changed")
-        accountSwitched()
+        await accountSwitched()
     }
 
-    private func accountSwitched() {
+    private func accountSwitched() async {
+        await mirrorTask?.value
         mirror?.holdLocalValues()
-        coordinator.accountChanged()
+        await coordinator.accountChanged()
         reconcile()
     }
 
+    /// The store reads are synchronous XPC to `cloudd`, so the pass runs off the main actor and the
+    /// follow-ups hop back. Passes run one after another: each reads and writes the agreed state.
     private func reconcile() {
         guard isEnabled, let mirror else { return }
-        let applied = mirror.reconcile()
-        guard !applied.isEmpty else { return }
-        LiveTVDataStore.shared.syncedPreferencesChanged(applied)
-        PlexExtraServers.shared.syncedPreferencesChanged(applied)
-        if applied.contains(JellyfinLiveTVProvider.hiddenKey) {
-            _ = JellyfinLiveTVProvider.setHidden(defaults.bool(forKey: JellyfinLiveTVProvider.hiddenKey))
+        let defaults = self.defaults
+        let previous = mirrorTask
+        mirrorTask = Task.detached(priority: .utility) {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            let applied = mirror.reconcile()
+            guard !applied.isEmpty else { return }
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                LiveTVDataStore.shared.syncedPreferencesChanged(applied)
+                PlexExtraServers.shared.syncedPreferencesChanged(applied)
+                if applied.contains(JellyfinLiveTVProvider.hiddenKey) {
+                    _ = JellyfinLiveTVProvider.setHidden(defaults.bool(forKey: JellyfinLiveTVProvider.hiddenKey))
+                }
+                if applied.contains(EmbyLiveTVProvider.hiddenKey) {
+                    _ = EmbyLiveTVProvider.setHidden(defaults.bool(forKey: EmbyLiveTVProvider.hiddenKey))
+                }
+                Self.onPreferencesApplied?(applied)
+            }
         }
-        if applied.contains(EmbyLiveTVProvider.hiddenKey) {
-            _ = EmbyLiveTVProvider.setHidden(defaults.bool(forKey: EmbyLiveTVProvider.hiddenKey))
-        }
-        Self.onPreferencesApplied?(applied)
     }
 
     private func scheduleReconcile() {
@@ -231,11 +245,11 @@ final class CloudSync: ObservableObject {
         }
     }
 
-    private func keyValueStoreChanged(reason: Int?) {
+    private func keyValueStoreChanged(reason: Int?) async {
         switch reason {
         case NSUbiquitousKeyValueStoreAccountChange:
             switchAnnounced = true
-            accountSwitched()
+            await accountSwitched()
             refreshAccountSoon()
         case NSUbiquitousKeyValueStoreQuotaViolationChange:
             DiagLog.error(.sync, "iCloud key-value quota exceeded")

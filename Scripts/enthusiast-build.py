@@ -9,8 +9,9 @@
                 DolbyVisionStillReshaping (Profile 5 scrub stills).
 --height-audio  TrueHDObjectAudio and DTSXObjectAudio: TrueHD Atmos and DTS:X keep their heights.
 
-The app reads the traits at runtime and shows Settings > Playback > Dolby Vision FEL and
-Height Speakers. App Store builds never carry them; CI refuses a commit that does.
+The app reads the traits at runtime and shows Dual Layer under Settings > Playback > Dolby
+Vision, and Height Speakers. App Store builds never carry them; CI refuses a commit that does.
+.github/workflows/build-your-own.yml runs this in a user's own fork.
 --tmdb-key      A self-build can't pass App Attest, so the TMDB proxy refuses it. Your own
                 API key or Read Access Token from themoviedb.org goes into the gitignored
                 RivuletCore/Config/TMDBKey.txt, and the app asks TMDB directly. It sits in

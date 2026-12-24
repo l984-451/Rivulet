@@ -65,7 +65,8 @@ enum EmbyMusicMapper {
             trackCount: dto.childCount,
             totalDuration: EmbyTicks.seconds(dto.runTimeTicks),
             genres: dto.genres ?? [],
-            userState: userState(dto)
+            userState: userState(dto),
+            addedAt: EmbyJSON.date(dto.dateCreated)
         )
     }
 
@@ -101,7 +102,9 @@ enum EmbyMusicMapper {
             artworkURL: primary(dto, baseURL),
             trackCount: dto.childCount ?? 0,
             duration: EmbyTicks.seconds(dto.runTimeTicks) ?? 0,
-            isSmart: false
+            isSmart: false,
+            addedAt: EmbyJSON.date(dto.dateCreated),
+            lastPlayedAt: EmbyJSON.date(dto.userData?.lastPlayedDate)
         )
     }
 

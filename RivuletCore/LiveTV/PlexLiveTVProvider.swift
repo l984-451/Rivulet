@@ -392,9 +392,8 @@ actor PlexLiveTVProvider: LiveTVProvider {
         return newURL
     }
 
-    /// Resolves a playable URL: tune the channel for a session uuid, then
-    /// `start.ts?protocol=http&container=mpegts&directPlay=1&directStream=1` on
-    /// that session (raw tuner TS, or a remux). Aether deinterlaces client-side.
+    /// Resolves a playable URL: tune the channel, then ask for the raw session
+    /// playlist (the engine plays it), else a `start.m3u8` transcode for AVPlayer.
     /// HDHomeRun direct URLs pass through untouched.
     func resolveStreamURL(for channel: UnifiedChannel) async throws -> URL? {
         guard let base = buildStreamURL(for: channel) else { return nil }
@@ -432,8 +431,11 @@ actor PlexLiveTVProvider: LiveTVProvider {
             }.value
         } catch {
             // A tune the server answered with its own message is a tuner or
-            // antenna fault (RIVULET-6N), not ours.
-            if error is PlexLiveTuneError {
+            // antenna fault (RIVULET-6N), not ours. Nor is a dropped or garbled
+            // reply (RIVULET-40), which can arrive in CFNetwork's own domain.
+            let domain = (error as NSError).domain
+            if !isCancellationError(error), error is PlexLiveTuneError || domain == NSURLErrorDomain
+                || domain == kCFErrorDomainCFNetwork as String {
                 logFailure(error, operation: "tune", ["channel_name": channel.name, "dvr_key": dvrKey])
             } else if !isCancellationError(error) {
                 SentryBridge.capture(error: error) { scope in
@@ -521,8 +523,7 @@ actor PlexLiveTVProvider: LiveTVProvider {
         return PlexLiveTVChannel.finalizedLiveURL(dp)
     }
 
-    /// Consensus leg: start.m3u8 on the tuned session path, same query
-    /// set as the decision so PMS links them to one session.
+    /// Fallback leg: a start.m3u8 transcode of the tuned session, for AVPlayer.
     private func startURL(tune: PlexLiveTVTuneResult, transcodeSessionId: String) -> URL? {
         guard var start = URLComponents(string: "\(serverURL)/video/:/transcode/universal/start.m3u8") else {
             return nil

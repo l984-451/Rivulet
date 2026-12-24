@@ -811,7 +811,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// identifiers whose content actually changed.
     private func applyRefreshedEpisodes(_ episodes: [MediaItem]) {
         var changed: [BelowFoldItem] = []
-        for episode in episodes {
+        for episode in Self.uniqueEpisodes(episodes) {
             let id = episode.ref.itemID
             guard let existing = episodesByID[id] else { continue }
             guard existing != episode else { continue }
@@ -855,6 +855,13 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             self.positionInitialEpisodeIfReady()
             self.retryEntryFocus(allowRowFallback: true)
         }
+    }
+
+    /// A server can list an episode twice (RIVULET-4O, RIVULET-EQ) and snapshot identifiers
+    /// must be unique. The first copy wins, so load and refresh agree.
+    static func uniqueEpisodes(_ episodes: [MediaItem]) -> [MediaItem] {
+        var ids: Set<String> = []
+        return episodes.filter { ids.insert($0.ref.itemID).inserted }
     }
 
     /// The rail without the given episodes; a season divider left with no episode after it goes too.
@@ -942,9 +949,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// boundary. A single-season rail gets none — the divider marks a
     /// transition, and with one season there is nothing to transition from.
     private func buildRailItems(from allEpisodes: [MediaItem]) -> [BelowFoldItem] {
-        // Snapshot identifiers must be unique; a server can list an episode twice.
-        var ids: Set<String> = []
-        let episodes = allEpisodes.filter { ids.insert($0.ref.itemID).inserted }
+        let episodes = Self.uniqueEpisodes(allEpisodes)
         let seasonIDs = Set(episodes.compactMap { $0.parentRef?.itemID })
         guard seasonIDs.count > 1 else {
             railDividerLabels = [:]

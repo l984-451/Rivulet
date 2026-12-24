@@ -21,6 +21,11 @@ final class BelowFoldPrunedRailTests: XCTestCase {
         XCTAssertEqual(BelowFoldCollectionView.prunedRail(rail, removing: ["a", "b"]), [.episode("c")])
     }
 
+    func test_uniqueEpisodes_keepsOneOfAnEpisodeListedTwice() {
+        let listed = ["a", "b", "a"].map { DownloadFixtures.item($0, kind: .episode) }
+        XCTAssertEqual(BelowFoldCollectionView.uniqueEpisodes(listed).map(\.ref.itemID), ["a", "b"])
+    }
+
     func test_neighbourPrefersNextThenPrevious() {
         let ids = ["a", "b", "c"]
         XCTAssertEqual(SeasonDetailViewController.neighbourID(of: "b", in: ids, surviving: ["a", "c"]), "c")

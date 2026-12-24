@@ -125,6 +125,16 @@ final class EpisodeCell: UIView {
     private static let cornerRadius: CGFloat = 16
     /// The Apple TV app's episode artwork radius on tvOS 27 (VideosUI `EpisodeLockupLayout.borderRadii`).
     private static let artworkRadius: CGFloat = 20
+    /// Apple TV HD and the first Apple TV 4K clip the focused image to an almost square corner
+    /// (tvOS 26), so there the corner is drawn into the artwork, inside a clear border that keeps
+    /// it clear of that clip when the card tilts, as on posters (`RoundedPoster`).
+    private static let drawsCorner = RoundedPoster.masksFocusEffectToContents
+    /// The visible corner of artwork and overlays: the poster corner where it is drawn in.
+    private static let visibleRadius: CGFloat = drawsCorner ? RoundedPoster.posterCornerRadius : artworkRadius
+    /// The overlays' corner inside the scaled-up border.
+    static let overlayRadius: CGFloat = visibleRadius * (1 - 2 * RoundedPoster.artworkInset)
+    /// Brings artwork drawn inside its clear border back up to the card's size (identity elsewhere).
+    private static let borderScale: CGAffineTransform = RoundedPoster.borderScale()
     /// The focus effect grows the art 40 wide; Apple's episode lockup sets 50 (VideosUI `mainImageFocusSizeIncrease`).
     private static let focusGrowthTrim: CGAffineTransform = {
         let scale = (cardWidth + 50) / (cardWidth + 40)
@@ -142,6 +152,10 @@ final class EpisodeCell: UIView {
     /// the fade and badges ride it in `overlayContentView`.
     private let thumbnailCard = EpisodeThumbCardView()
     private let thumbnailImageView = UIImageView()
+    /// Pinned to the image view's overlay view; holds `artworkBox` at the artwork inside the border.
+    private let overlayFrame = UIView()
+    /// The artwork's area inside the overlay view, where the fade and badges sit.
+    private let artworkBox = UIView()
 
     private var thumbHeightConstraint: NSLayoutConstraint!
     private let trailerScrim = TrailerScrimView()
@@ -180,6 +194,9 @@ final class EpisodeCell: UIView {
     private let ratingBadge = PaddingLabel()
 
     private var imageToken: UInt64 = 0
+    /// The drawn artwork before the fade or scrim is drawn over it (`drawsCorner` only).
+    private var baseThumbnail: UIImage?
+    private var thumbnailShape: RoundedPoster.Shape?
 
     // MARK: - Init
 
@@ -201,7 +218,7 @@ final class EpisodeCell: UIView {
         thumbnailCard.translatesAutoresizingMaskIntoConstraints = false
         // The placeholder until the artwork loads; the image view itself doesn't clip.
         thumbnailCard.contentView.backgroundColor = UIColor(white: 0.15, alpha: 1)
-        thumbnailCard.contentView.layer.cornerRadius = Self.artworkRadius
+        thumbnailCard.contentView.layer.cornerRadius = Self.visibleRadius
         thumbnailCard.contentView.layer.cornerCurve = .continuous
         let hold = TileLongPress.makeRecognizer(target: self, action: #selector(handleHold(_:)))
         addGestureRecognizer(hold)
@@ -216,7 +233,8 @@ final class EpisodeCell: UIView {
             self.animate(coordinator, on: clock) {
                 self.playbackStatus.showsFocused = focused
                 let grows = focused && self.splitFocus
-                self.thumbnailImageView.transform = grows ? Self.focusGrowthTrim : .identity
+                self.thumbnailImageView.transform = grows ? Self.borderScale.concatenating(Self.focusGrowthTrim)
+                                                          : Self.borderScale
             }
             self.updateTextDrop(coordinator, on: clock)
             self.notifyFocusKind()
@@ -227,8 +245,16 @@ final class EpisodeCell: UIView {
         thumbnailImageView.contentMode = .scaleAspectFill
         // The system's layered focus effect, as Apple's lockup: tilt, shine, shadow, a 20 radius.
         thumbnailImageView.adjustsImageWhenAncestorFocused = true
+        thumbnailImageView.masksFocusEffectToContents = Self.drawsCorner
+        thumbnailImageView.transform = Self.borderScale
         thumbnailCard.contentView.addSubview(thumbnailImageView)
-        let overlay = thumbnailImageView.overlayContentView
+        thumbnailImageView.overlayContentView.addSubview(overlayFrame)
+        artworkBox.translatesAutoresizingMaskIntoConstraints = false
+        artworkBox.isUserInteractionEnabled = false
+        overlayFrame.addSubview(artworkBox)
+        NSLayoutConstraint.activate(RoundedPoster.pinToArtwork(
+            artworkBox, in: thumbnailImageView.overlayContentView, frameView: overlayFrame))
+        let overlay = artworkBox
         artworkFade.translatesAutoresizingMaskIntoConstraints = false
         overlay.addSubview(artworkFade)
 
@@ -506,16 +532,21 @@ final class EpisodeCell: UIView {
         imageToken &+= 1
         let token = imageToken
         // A memory hit paints in this pass (no pop after the rail's fade).
-        thumbnailImageView.image = url.flatMap { ImageCacheManager.shared.cachedImage(for: $0) }
+        let shape = artworkShape(trailer: false)
+        thumbnailShape = shape
+        setThumbnail(url.flatMap { cachedThumbnail(for: $0, shape: shape) })
         artworkFade.setTint(url.flatMap(ArtworkTint.cached(for:)), animated: false)
+        refreshThumbnail()
         if let url, thumbnailImageView.image == nil || artworkFade.tint == nil {
             Task { [weak self] in
-                let image = await ImageCacheManager.shared.image(for: url)
-                guard let self, self.imageToken == token, let image else { return }
-                self.thumbnailImageView.image = image
+                guard let image = await ImageCacheManager.shared.image(for: url) else { return }
+                let shown = await Self.thumbnail(for: url, shape: shape) ?? image
+                guard let self, self.imageToken == token else { return }
+                self.setThumbnail(shown)
                 let tint = await ArtworkTint.color(for: url, image: image)
                 guard self.imageToken == token else { return }
                 self.artworkFade.setTint(tint, animated: true)
+                self.refreshThumbnail()
             }
         }
     }
@@ -545,15 +576,82 @@ final class EpisodeCell: UIView {
         imageToken &+= 1
         let token = imageToken
         let url = trailer.artworkURL
-        thumbnailImageView.image = url.flatMap { ImageCacheManager.shared.cachedImage(for: $0) }
+        let shape = artworkShape(trailer: true)
+        thumbnailShape = shape
+        setThumbnail(url.flatMap { cachedThumbnail(for: $0, shape: shape) })
         if let url, thumbnailImageView.image == nil {
             Task { [weak self] in
-                let image = await ImageCacheManager.shared.image(for: url)
+                let image = await Self.thumbnail(for: url, shape: shape)
                 await MainActor.run {
                     guard let self, self.imageToken == token else { return }
-                    self.thumbnailImageView.image = image
+                    self.setThumbnail(image)
                 }
             }
+        }
+    }
+
+    // MARK: - Artwork corner
+
+    /// The drawn artwork for this card, or nil where the system rounds the image itself: the resting
+    /// image view's size in whole points, at a whole scale that covers the focused size.
+    private func artworkShape(trailer: Bool) -> RoundedPoster.Shape? {
+        guard Self.drawsCorner else { return nil }
+        let height = (trailer ? Self.trailerThumbHeight : Self.thumbHeight) - MediaRowMetrics.focusGrowth
+        let size = CGSize(width: Self.cardWidth, height: height)
+        let scale = (traitCollection.displayScale * (Self.cardWidth + 50) / Self.cardWidth
+                     / (1 - 2 * RoundedPoster.artworkInset)).rounded(.up)
+        return RoundedPoster.Shape(size: size, radius: Self.visibleRadius, scale: scale)
+    }
+
+    private func cachedThumbnail(for url: URL, shape: RoundedPoster.Shape?) -> UIImage? {
+        guard let shape else { return ImageCacheManager.shared.cachedImage(for: url) }
+        return RoundedPoster.cached(for: url, shape: shape)
+    }
+
+    private static func thumbnail(for url: URL, shape: RoundedPoster.Shape?) async -> UIImage? {
+        guard let shape else { return await ImageCacheManager.shared.image(for: url) }
+        return await RoundedPoster.image(for: url, shape: shape)
+    }
+
+    /// The focus mask keeps the previous image's alpha; turning it off and on rebuilds it.
+    private func setThumbnail(_ image: UIImage?) {
+        baseThumbnail = image
+        refreshThumbnail()
+    }
+
+    /// Where the corner is drawn in, the fade (or a trailer's scrim) is drawn into the artwork too:
+    /// the overlay view rides in front of the image, so on focus it grows past the artwork's corner,
+    /// which the system's clip no longer hides inside the clear border.
+    private func refreshThumbnail() {
+        guard Self.drawsCorner else {
+            thumbnailImageView.image = baseThumbnail
+            return
+        }
+        thumbnailImageView.image = baseThumbnail.flatMap { base in
+            thumbnailShape.map { composed(base, shape: $0, trailer: !trailerScrim.isHidden) }
+        } ?? baseThumbnail
+        thumbnailImageView.masksFocusEffectToContents = false
+        thumbnailImageView.masksFocusEffectToContents = true
+    }
+
+    private func composed(_ base: UIImage, shape: RoundedPoster.Shape, trailer: Bool) -> UIImage {
+        let box = shape.box
+        let layers = UIView(frame: CGRect(origin: .zero, size: box.size))
+        if trailer {
+            let scrim = TrailerScrimView(frame: CGRect(x: 0, y: box.height - 120, width: box.width, height: 120))
+            layers.addSubview(scrim)
+        } else {
+            let fade = EpisodeArtworkFadeView(frame: layers.bounds)
+            fade.setTint(artworkFade.tint, animated: false)
+            layers.addSubview(fade)
+        }
+        layers.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: shape.scale)
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: shape.size, format: format).image { context in
+            base.draw(at: .zero)
+            context.cgContext.translateBy(x: box.minX, y: box.minY)
+            layers.layer.render(in: context.cgContext)
         }
     }
 
@@ -561,10 +659,13 @@ final class EpisodeCell: UIView {
     private func setTrailerLayout(_ trailer: Bool) {
         let height = trailer ? Self.trailerThumbHeight : Self.thumbHeight
         thumbHeightConstraint.constant = height
+        // Where the corner is drawn in, the fade and scrim are drawn into the artwork (refreshThumbnail).
         trailerScrim.isHidden = !trailer
+        trailerScrim.alpha = Self.drawsCorner ? 0 : 1
         trailerTitleLabel.isHidden = !trailer
         descriptionBlock.isHidden = trailer
         artworkFade.isHidden = trailer
+        artworkFade.alpha = Self.drawsCorner ? 0 : 1
     }
 
     // MARK: - Focus visuals
@@ -659,7 +760,7 @@ final class EpisodeCell: UIView {
         playbackStatus.showsFocused = false
         textTop?.constant = Self.textRestOffset
         descriptionBlock.transform = .identity
-        thumbnailImageView.transform = .identity
+        thumbnailImageView.transform = Self.borderScale
         thumbnailImageView.isHighlighted = false
         let secondary = Self.secondaryText
         [episodeLabel, summaryLabel, dateLabel, ratingBadge].forEach { $0.textColor = secondary }
@@ -733,7 +834,7 @@ private final class TrailerScrimView: UIView {
         isUserInteractionEnabled = false
         let layer = self.layer as! CAGradientLayer
         layer.colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.6).cgColor]
-        layer.cornerRadius = 20
+        layer.cornerRadius = EpisodeCell.overlayRadius
         layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         layer.cornerCurve = .continuous
     }
@@ -848,7 +949,7 @@ private final class EpisodeArtworkFadeView: UIView {
             .map { UIColor(white: 40 / 255, alpha: $0).cgColor }
         darkening.locations = [0.53, 0.59, 0.65, 0.7, 0.74, 0.79, 0.83, 0.87, 0.91, 1]
         for gradient in [darkening, tinted] {
-            gradient.cornerRadius = 20
+            gradient.cornerRadius = EpisodeCell.overlayRadius
             gradient.cornerCurve = .continuous
         }
         tinted.locations = [0.66, 0.71, 0.77, 0.81, 0.85, 0.9, 0.94, 1]

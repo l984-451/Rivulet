@@ -42,6 +42,48 @@ final class RoundedPosterTests: XCTestCase {
         XCTAssertEqual(pixel(image, x: 40 * 2, y: 40 * 2), [255, 0, 0, 255])
     }
 
+    /// Apple TV HD / first Apple TV 4K: a tilted poster slides inside the system's ~6 pt clip,
+    /// so the artwork sits inside a clear border the tilt can eat into.
+    func test_render_withInset_drawsArtworkInsideClearBorder() {
+        let tile = MediaRowMetrics.poster
+        let shape = RoundedPoster.Shape(tile: tile, scale: 2, fitsImageView: true, inset: 0.03)
+        let imageView = RoundedPoster.restingContentSize(host: tile.hostSize)
+        XCTAssertEqual(shape.size, imageView)
+        XCTAssertEqual(shape.scale, 3, "whole pixels for the focused size")
+        XCTAssertEqual(shape.box.width, imageView.width * 0.94, accuracy: 0.01)
+
+        let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: 1)
+        format.opaque = true
+        let source = UIGraphicsImageRenderer(size: tile.art, format: format).image { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(origin: .zero, size: tile.art))
+        }.cgImage!
+        let image = RoundedPoster.render(source, shape: shape)
+        XCTAssertEqual(image.size, imageView)
+
+        let w = image.cgImage!.width, h = image.cgImage!.height
+        let borderX = Int(shape.box.minX * shape.scale)
+        let borderY = Int(shape.box.minY * shape.scale)
+        XCTAssertEqual(pixel(image, x: w / 2, y: borderY / 2)[3], 0, "top border is clear")
+        XCTAssertEqual(pixel(image, x: borderX / 2, y: h / 2)[3], 0, "side border is clear")
+        XCTAssertEqual(pixel(image, x: w / 2, y: borderY + 2), [255, 0, 0, 255], "artwork starts past the border")
+        XCTAssertEqual(pixel(image, x: borderX + Int(4 * shape.scale), y: borderY + Int(4 * shape.scale))[3], 0, "artwork keeps its corner")
+    }
+
+    /// TVPosterView rests its image at the artwork size, a whole and even number of points:
+    /// an odd or fractional width sets the focus shine off the artwork.
+    func test_posterHost_restsImageAtArtworkSize() {
+        for tile in [MediaRowMetrics.poster, MediaRowMetrics.music] {
+            XCTAssertEqual(RoundedPoster.restingContentSize(host: tile.hostSize(restingAtArt: true)), tile.art)
+        }
+        XCTAssertEqual(RoundedPoster.restingContentSize(host: CGSize(width: 287, height: 430)),
+                       CGSize(width: 259, height: 390))
+    }
+
+    func test_borderScale_bringsArtworkBackToHostSize() {
+        XCTAssertTrue(RoundedPoster.borderScale(inset: 0).isIdentity)
+        XCTAssertEqual(RoundedPoster.borderScale(inset: 0.03).a * 0.94, 1, accuracy: 0.0001)
+    }
+
     func test_render_preservesSourceTransparency() {
         let tile = MediaRowMetrics.poster
         let source = UIGraphicsImageRenderer(size: tile.art, format: .layeredArtwork(scale: 1)).image { context in

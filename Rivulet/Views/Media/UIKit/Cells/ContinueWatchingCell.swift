@@ -280,7 +280,8 @@ final class ContinueWatchingCell: UICollectionViewCell {
                 await ContinueWatchingCardCompositor.image(.card, for: url, geometry: geometry, scale: scale)
             }
             await MainActor.run {
-                guard let self, self.currentArtworkURL == url else { return }
+                // Cancelled means replaced: its nil must not cover the newer load.
+                guard let self, !Task.isCancelled, self.currentArtworkURL == url else { return }
                 if let image {
                     self.artworkImageView.image = image
                     self.placeholderView.isHidden = true

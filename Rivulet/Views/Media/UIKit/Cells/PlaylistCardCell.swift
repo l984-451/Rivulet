@@ -106,7 +106,8 @@ final class PlaylistCardCell: UICollectionViewCell {
         }
         loadTask = Task { [weak self] in
             let image = await ImageCacheManager.shared.image(for: url)
-            guard let self, self.currentURL == url else { return }
+            // Cancelled means replaced: its nil must not cover the newer load.
+            guard let self, !Task.isCancelled, self.currentURL == url else { return }
             self.artworkView.image = image
         }
     }

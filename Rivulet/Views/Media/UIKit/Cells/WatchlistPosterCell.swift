@@ -196,7 +196,8 @@ final class WatchlistPosterCell: UICollectionViewCell {
                 await RoundedPoster.image(for: url, shape: shape)
             }
             await MainActor.run {
-                guard let self, self.currentURL == url else { return }
+                // Cancelled means replaced: its nil must not cover the newer load.
+                guard let self, !Task.isCancelled, self.currentURL == url else { return }
                 if let image {
                     self.posterView.setPosterArtwork(image)
                     self.hasArtwork = true

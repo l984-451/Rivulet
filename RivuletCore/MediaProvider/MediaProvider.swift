@@ -112,6 +112,11 @@ protocol MediaProvider: Sendable, Identifiable {
     /// One page of a row's See All grid, through `hub.pagingKey`. Default (and a row with no key):
     /// the row's own items as the only page.
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem>
+    /// The same page for the row itself, without what the server keeps out of the row (Jellyfin and Emby
+    /// can hide watched titles from Recently Added). Default: `hubPage`.
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem>
+    /// The rows `rowPage` continues group episodes, so an episode's card stands for its show. Default: false.
+    var rowsGroupByShow: Bool { get }
     /// The server's items for these titles, in title order, each once, at most `limit`, each carrying the
     /// matched ids in `externalIDs`. Home's heroes and Discover. Default: none.
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem]
@@ -325,6 +330,8 @@ extension MediaProvider {
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
         PagedResult(items: page.offset == 0 ? hub.items : [], total: hub.items.count, nextPage: nil)
     }
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> { try await hubPage(hub, page: page) }
+    var rowsGroupByShow: Bool { false }
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem] { [] }
     func imageURL(_ url: URL, width: Int, height: Int) -> URL { url }
     func logoURL(for item: MediaItem) async -> URL? {

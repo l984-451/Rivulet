@@ -189,6 +189,9 @@ struct IOSRootView: View {
             switch phase {
             case .background:
                 backgroundedAt = .now
+                // The app switcher snapshots at other widths, and a popover that lost its
+                // tab bar item to one crashes when it is presented again.
+                showingLibraryMenu = false
             case .active:
                 // The one foreground trigger: re-test a connection left for a while, then refetch stale content.
                 let longAway = backgroundedAt.map { Date.now.timeIntervalSince($0) > 5 * 60 } ?? false
@@ -224,6 +227,7 @@ struct IOSRootView: View {
         // library tabs vanish, and the one in use folds into the Library tab. Back at
         // regular width it returns to its own tab.
         .onChange(of: showsSidebarLibraries) { _, sidebar in
+            showingLibraryMenu = false
             if sidebar { placeLibraryTab() } else { foldSidebarTab() }
         }
         // Without Plex there is no Discover tab, at launch or after signing out: Home takes its place.

@@ -187,6 +187,15 @@ nonisolated enum RoundedPoster {
             box = CGRect(origin: .zero, size: size).insetBy(dx: size.width * inset, dy: size.height * inset)
         }
 
+        /// Artwork of a fixed size, such as an episode thumbnail: `radius` is the corner the artwork
+        /// shows once `borderScale` has brought it back up to `size`.
+        init(size: CGSize, radius: CGFloat, scale: CGFloat, inset: CGFloat = RoundedPoster.artworkInset) {
+            self.size = size
+            self.scale = scale
+            self.radius = radius * (1 - 2 * inset)
+            box = CGRect(origin: .zero, size: size).insetBy(dx: size.width * inset, dy: size.height * inset)
+        }
+
         fileprivate func key(_ url: URL) -> NSString {
             "\(Int(size.width * scale))x\(Int(size.height * scale))#\(url.absoluteString)" as NSString
         }

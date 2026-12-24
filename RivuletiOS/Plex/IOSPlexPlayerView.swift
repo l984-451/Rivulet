@@ -10,7 +10,11 @@ import UIKit
 /// Owned by `IOSPlaybackController`, so it keeps reporting while in PiP.
 @MainActor
 final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
+    /// Shared with the tvOS Startup Controls setting through iCloud.
+    static let hidePlaybackControlsOnStartKey = "hidePlaybackControlsOnStart"
+
     let player = AetherPlayer()
+    let startsWithControlsHidden = SettingsStore.bool(hidePlaybackControlsOnStartKey, default: false)
     @Published private(set) var request: PlexPlaybackRequest
     @Published private(set) var nextEpisode: PlexMetadata?
     @Published private(set) var upNextCountdown: Int?
@@ -966,6 +970,9 @@ private struct IOSPlexPlayerScreen: View {
                 position: player.pendingSeekTarget ?? player.currentTime,
                 duration: player.duration > 0 ? player.duration : item.durationSeconds
             ),
+            startupItemID: item.id,
+            startsWithControlsHidden: session.startsWithControlsHidden,
+            showsControlsWhileStopped: player.state == .paused,
             // The room owns the speed: every copy has to run at the same one.
             rate: room.isActive ? nil : player.rate,
             // A downloaded file has one quality: the one on disk.

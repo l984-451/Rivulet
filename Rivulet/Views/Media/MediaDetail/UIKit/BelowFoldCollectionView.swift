@@ -152,6 +152,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         // Off: it beats the preferred index path, so Down from a pill would land on season 1.
         collectionView.remembersLastFocusedIndexPath = false
         collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.reuseID)
+        collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.trailerReuseID)
         collectionView.register(SeasonDividerCell.self, forCellWithReuseIdentifier: SeasonDividerCell.reuseID)
         collectionView.register(TrailerCollectionCell.self, forCellWithReuseIdentifier: TrailerCollectionCell.reuseID)
         collectionView.register(ShelfRowCell.self, forCellWithReuseIdentifier: ShelfRowCell.reuseID)
@@ -489,7 +490,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             case .trailer(let id):
                 // Trailers reuse the EpisodeCollectionCell so they match episodes
                 // exactly (TVCardView thumbnail + sheen + frosted focus panel).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil   // trailers don't drive season-pill tracking
                 if let trailer = self.trailersByID[id] {
                     cell.configure(trailer: trailer)
@@ -498,7 +499,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 return cell
             case .extra(let id):
                 // Extras render exactly like trailers (same cell + playback path).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil
                 if let extra = self.extrasByID[id] {
                     cell.configure(trailer: extra)

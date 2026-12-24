@@ -94,6 +94,27 @@ final class RoundedPosterTests: XCTestCase {
                        CGSize(width: 259, height: 390))
     }
 
+    /// An episode card's fade is drawn inside the corner and leaves the border clear.
+    func test_overlay_staysInsideTheArtworksCorner() {
+        let shape = RoundedPoster.Shape(size: CGSize(width: 410, height: 231), radius: 24, scale: 2, growth: 460 / 410, inset: 0.02)
+        XCTAssertEqual(shape.scale, 2.4, accuracy: 0.001)
+        let source = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90), format: .layeredArtwork(scale: 1)).image {
+            UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+        }.cgImage!
+        let overlay = RoundedPoster.Overlay(name: "test") { context, box in
+            context.setFillColor(UIColor.blue.cgColor)
+            context.fill(CGRect(x: box.minX, y: box.midY, width: box.width, height: box.height))
+        }
+        let image = RoundedPoster.render(source, shape: shape, overlay: overlay)
+        let w = image.cgImage!.width, h = image.cgImage!.height
+        XCTAssertEqual(image.size.width, 410, accuracy: 0.01)
+        XCTAssertEqual(pixel(image, x: w / 2, y: h / 4), [255, 0, 0, 255])
+        XCTAssertEqual(pixel(image, x: w / 2, y: h * 3 / 4), [0, 0, 255, 255])
+        XCTAssertEqual(pixel(image, x: w / 2, y: h - 3)[3], 0, "the border stays clear")
+        let corner = Int((shape.box.minX + 3) * shape.scale)
+        XCTAssertEqual(pixel(image, x: corner, y: h - corner)[3], 0, "the overlay is cut by the corner")
+    }
+
     func test_borderScale_bringsArtworkBackToHostSize() {
         XCTAssertTrue(RoundedPoster.borderScale(inset: 0).isIdentity)
         XCTAssertEqual(RoundedPoster.borderScale(inset: 0.03).a * 0.94, 1, accuracy: 0.0001)

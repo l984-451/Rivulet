@@ -13,13 +13,17 @@ import UIKit
 extension TVPosterView {
     func setPosterArtwork(_ artwork: UIImage) {
         image = artwork
-        let imageView = self.imageView
-        guard imageView.masksFocusEffectToContents else { return }
+        imageView.rebuildFocusMask()
+    }
+}
 
-        // The mask keeps the transparent placeholder's alpha, which hides the shine;
-        // turning it off and on again rebuilds it from the artwork.
-        imageView.masksFocusEffectToContents = false
-        imageView.masksFocusEffectToContents = true
+extension UIImageView {
+    /// The focus mask keeps the previous image's alpha, and a transparent placeholder's hides the
+    /// shine; turning it off and on again rebuilds it. Call after setting artwork.
+    func rebuildFocusMask() {
+        guard masksFocusEffectToContents else { return }
+        masksFocusEffectToContents = false
+        masksFocusEffectToContents = true
     }
 }
 
@@ -107,22 +111,29 @@ nonisolated enum RoundedPoster {
 
     /// Prepared artwork, without waiting: from this cache, or drawn here from the image
     /// cache's decoded copy. Nil when the source isn't decoded yet.
-    static func cached(for url: URL, shape: Shape) -> UIImage? {
-        let key = shape.key(url)
+    static func cached(for url: URL, shape: Shape, overlay: Overlay? = nil) -> UIImage? {
+        let key = shape.key(url, overlay)
         if let hit = cache.object(forKey: key) { return hit }
         guard let source = ImageCacheManager.shared.cachedImage(for: url)?.cgImage else { return nil }
-        return store(render(source, shape: shape), key)
+        return store(render(source, shape: shape, overlay: overlay), key)
     }
 
     /// Prepared artwork, loading the source through the image cache and drawing off the main thread.
-    static func image(for url: URL, shape: Shape) async -> UIImage? {
-        let key = shape.key(url)
+    static func image(for url: URL, shape: Shape, overlay: Overlay? = nil) async -> UIImage? {
+        let key = shape.key(url, overlay)
         if let hit = cache.object(forKey: key) { return hit }
         guard let source = await ImageCacheManager.shared.image(for: url)?.cgImage else { return nil }
         let rendered = await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: render(source, shape: shape)) }
+            queue.async { continuation.resume(returning: render(source, shape: shape, overlay: overlay)) }
         }
         return store(rendered, key)
+    }
+
+    /// Drawn over the artwork, inside its corner.
+    struct Overlay: Sendable {
+        /// Tells apart two overlays on the same artwork in the cache.
+        let name: String
+        let draw: @Sendable (CGContext, CGRect) -> Void
     }
 
     /// Image size, corner and scale for one tile.
@@ -150,7 +161,7 @@ nonisolated enum RoundedPoster {
             if fitsImageView {
                 size = RoundedPoster.restingContentSize(host: host)
                 let focused = host.height / size.height / (1 - 2 * inset)
-                self.scale = (scale * focused * 5).rounded(.up) / 5
+                self.scale = Self.stepped(scale * focused)
                 radius = RoundedPoster.posterCornerRadius * size.width / tile.art.width * (1 - 2 * inset)
             } else {
                 size = host
@@ -160,16 +171,26 @@ nonisolated enum RoundedPoster {
             box = CGRect(origin: .zero, size: size).insetBy(dx: size.width * inset, dy: size.height * inset)
         }
 
-        fileprivate func key(_ url: URL) -> NSString {
-            "\(Int(size.width * scale))x\(Int(size.height * scale))#\(url.absoluteString)" as NSString
+        /// Artwork that rests at `size` inside its border and grows by `growth` on focus.
+        init(size: CGSize, radius: CGFloat, scale: CGFloat, growth: CGFloat, inset: CGFloat = RoundedPoster.artworkInset) {
+            self.size = size
+            self.scale = Self.stepped(scale * growth / (1 - 2 * inset))
+            self.radius = radius * (1 - 2 * inset)
+            box = CGRect(origin: .zero, size: size).insetBy(dx: size.width * inset, dy: size.height * inset)
+        }
+
+        private static func stepped(_ scale: CGFloat) -> CGFloat { (scale * 5).rounded(.up) / 5 }
+
+        fileprivate func key(_ url: URL, _ overlay: Overlay?) -> NSString {
+            "\(Int(size.width * scale))x\(Int(size.height * scale))\(overlay?.name ?? "")#\(url.absoluteString)" as NSString
         }
     }
 
-    static func render(_ source: CGImage, shape: Shape) -> UIImage {
+    static func render(_ source: CGImage, shape: Shape, overlay: Overlay? = nil) -> UIImage {
         let size = shape.size, radius = shape.radius
         let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: shape.scale)
         format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
             let box = shape.box
             UIBezierPath(roundedRect: box, cornerRadius: radius).addClip()
             let srcW = CGFloat(source.width), srcH = CGFloat(source.height)
@@ -178,6 +199,7 @@ nonisolated enum RoundedPoster {
             UIImage(cgImage: source).draw(in: CGRect(x: box.midX - drawSize.width / 2,
                                                      y: box.midY - drawSize.height / 2,
                                                      width: drawSize.width, height: drawSize.height))
+            overlay?.draw(context.cgContext, box)
         }
     }
 

@@ -16,6 +16,8 @@ enum EpisodeFocusKind { case none, thumb, description }
 /// out the hold that opens the episode menu.
 final class EpisodeThumbCardView: UIView {
     let contentView = UIView()
+    /// Pressed with the card.
+    weak var artwork: UIImageView?
     override var canBecomeFocused: Bool { true }
 
     override init(frame: CGRect) {
@@ -59,7 +61,7 @@ final class EpisodeThumbCardView: UIView {
     }
 
     private func setArtworkPressed(_ pressed: Bool) {
-        contentView.subviews.compactMap { $0 as? UIImageView }.forEach { $0.isHighlighted = pressed }
+        artwork?.isHighlighted = pressed
     }
 }
 
@@ -124,7 +126,16 @@ final class EpisodeCell: UIView {
     static let trailerThumbHeight: CGFloat = 278 + MediaRowMetrics.focusGrowth
     private static let cornerRadius: CGFloat = 16
     /// The Apple TV app's episode artwork radius on tvOS 27 (VideosUI `EpisodeLockupLayout.borderRadii`).
-    private static let artworkRadius: CGFloat = 20
+    private static let artworkRadius: CGFloat = drawsCorner ? RoundedPoster.posterCornerRadius : 20
+    /// Apple TV HD and the first Apple TV 4K clip the focused image to an almost square corner, so
+    /// there the corner is drawn into the artwork, as on posters (`RoundedPoster`).
+    private static let drawsCorner = RoundedPoster.masksFocusEffectToContents
+    /// Stands in for missing artwork there: with the focus mask on, an image view laid out empty grows
+    /// twice as far on focus once its image arrives.
+    private static let blankArtwork: UIImage? = drawsCorner
+        ? UIGraphicsImageRenderer(size: CGSize(width: cardWidth, height: thumbHeight - MediaRowMetrics.focusGrowth),
+                                  format: .layeredArtwork(scale: 1)).image { _ in }
+        : nil
     /// The focus effect grows the art 40 wide; Apple's episode lockup sets 50 (VideosUI `mainImageFocusSizeIncrease`).
     private static let focusGrowthTrim: CGAffineTransform = {
         let scale = (cardWidth + 50) / (cardWidth + 40)
@@ -142,6 +153,10 @@ final class EpisodeCell: UIView {
     /// the fade and badges ride it in `overlayContentView`.
     private let thumbnailCard = EpisodeThumbCardView()
     private let thumbnailImageView = UIImageView()
+    /// Scales the artwork up past its clear border (`RoundedPoster.borderScale`).
+    private let borderScaler = RestingScaleView(RoundedPoster.borderScale())
+    /// Holds the badges over the artwork, scaled back down by the border.
+    private let artworkOverlay = RestingScaleView(RoundedPoster.borderScale().inverted())
 
     private var thumbHeightConstraint: NSLayoutConstraint!
     private let trailerScrim = TrailerScrimView()
@@ -227,8 +242,17 @@ final class EpisodeCell: UIView {
         thumbnailImageView.contentMode = .scaleAspectFill
         // The system's layered focus effect, as Apple's lockup: tilt, shine, shadow, a 20 radius.
         thumbnailImageView.adjustsImageWhenAncestorFocused = true
-        thumbnailCard.contentView.addSubview(thumbnailImageView)
-        let overlay = thumbnailImageView.overlayContentView
+        if Self.drawsCorner { thumbnailImageView.masksFocusEffectToContents = true }
+        thumbnailImageView.image = Self.blankArtwork
+        thumbnailCard.artwork = thumbnailImageView
+        borderScaler.translatesAutoresizingMaskIntoConstraints = false
+        thumbnailCard.contentView.addSubview(borderScaler)
+        borderScaler.addSubview(thumbnailImageView)
+        let overlay = artworkOverlay
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.isUserInteractionEnabled = false
+        let overlayHost = thumbnailImageView.overlayContentView
+        overlayHost.addSubview(overlay)
         artworkFade.translatesAutoresizingMaskIntoConstraints = false
         overlay.addSubview(artworkFade)
 
@@ -386,15 +410,23 @@ final class EpisodeCell: UIView {
             trailerScrim.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
             trailerScrim.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
             trailerScrim.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
-            trailerScrim.heightAnchor.constraint(equalToConstant: 120),
+            trailerScrim.heightAnchor.constraint(equalToConstant: TrailerScrimView.height),
             trailerTitleLabel.leadingAnchor.constraint(equalTo: playbackStatus.leadingAnchor),
             trailerTitleLabel.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -16),
             trailerTitleLabel.bottomAnchor.constraint(equalTo: playbackStatus.topAnchor, constant: -2),
 
-            thumbnailImageView.topAnchor.constraint(equalTo: thumbnailCard.contentView.topAnchor),
-            thumbnailImageView.leadingAnchor.constraint(equalTo: thumbnailCard.contentView.leadingAnchor),
-            thumbnailImageView.trailingAnchor.constraint(equalTo: thumbnailCard.contentView.trailingAnchor),
-            thumbnailImageView.bottomAnchor.constraint(equalTo: thumbnailCard.contentView.bottomAnchor),
+            borderScaler.topAnchor.constraint(equalTo: thumbnailCard.contentView.topAnchor),
+            borderScaler.leadingAnchor.constraint(equalTo: thumbnailCard.contentView.leadingAnchor),
+            borderScaler.trailingAnchor.constraint(equalTo: thumbnailCard.contentView.trailingAnchor),
+            borderScaler.bottomAnchor.constraint(equalTo: thumbnailCard.contentView.bottomAnchor),
+            thumbnailImageView.topAnchor.constraint(equalTo: borderScaler.topAnchor),
+            thumbnailImageView.leadingAnchor.constraint(equalTo: borderScaler.leadingAnchor),
+            thumbnailImageView.trailingAnchor.constraint(equalTo: borderScaler.trailingAnchor),
+            thumbnailImageView.bottomAnchor.constraint(equalTo: borderScaler.bottomAnchor),
+            overlay.topAnchor.constraint(equalTo: overlayHost.topAnchor),
+            overlay.leadingAnchor.constraint(equalTo: overlayHost.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: overlayHost.trailingAnchor),
+            overlay.bottomAnchor.constraint(equalTo: overlayHost.bottomAnchor),
             artworkFade.topAnchor.constraint(equalTo: overlay.topAnchor),
             artworkFade.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
             artworkFade.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
@@ -500,9 +532,10 @@ final class EpisodeCell: UIView {
 
     /// The thumbnail's artwork and its focus-free corner radius, for the carousel's entry morph.
     var artworkView: UIView { thumbnailCard.contentView }
-    var artworkLoaded: Bool { thumbnailImageView.image != nil }
+    var artworkLoaded: Bool { thumbnailImageView.image != nil && thumbnailImageView.image !== Self.blankArtwork }
 
     private func loadThumbnail(_ url: URL?) {
+        if Self.drawsCorner { return loadDrawnThumbnail(url, trailer: false) }
         imageToken &+= 1
         let token = imageToken
         // A memory hit paints in this pass (no pop after the rail's fade).
@@ -542,6 +575,7 @@ final class EpisodeCell: UIView {
         subtypeIcon.image = UIImage(systemName: trailer.subtype.glyphName, withConfiguration: config)
         subtypeIcon.isHidden = false
 
+        if Self.drawsCorner { return loadDrawnThumbnail(trailer.artworkURL, trailer: true) }
         imageToken &+= 1
         let token = imageToken
         let url = trailer.artworkURL
@@ -557,14 +591,43 @@ final class EpisodeCell: UIView {
         }
     }
 
+    /// Artwork with its corner drawn in, and with it the fade or a trailer's scrim: an overlay view rides
+    /// in front of the image and would grow past that corner on focus.
+    private func loadDrawnThumbnail(_ url: URL?, trailer: Bool) {
+        imageToken &+= 1
+        let token = imageToken
+        let height = (trailer ? Self.trailerThumbHeight : Self.thumbHeight) - MediaRowMetrics.focusGrowth
+        let shape = RoundedPoster.Shape(size: CGSize(width: Self.cardWidth, height: height), radius: Self.artworkRadius,
+                                        scale: traitCollection.displayScale, growth: (Self.cardWidth + 50) / Self.cardWidth)
+        let ready = url.flatMap { url -> UIImage? in
+            let overlay = trailer ? TrailerScrimView.drawn : ArtworkTint.cached(for: url).map(EpisodeArtworkFadeView.drawn)
+            return overlay.flatMap { RoundedPoster.cached(for: url, shape: shape, overlay: $0) }
+        }
+        thumbnailImageView.image = ready ?? Self.blankArtwork
+        thumbnailImageView.rebuildFocusMask()
+        guard let url, ready == nil else { return }
+        Task { [weak self] in
+            var overlay = TrailerScrimView.drawn
+            if !trailer {
+                guard let source = await ImageCacheManager.shared.image(for: url) else { return }
+                overlay = EpisodeArtworkFadeView.drawn(tint: await ArtworkTint.color(for: url, image: source) ?? .black)
+            }
+            let image = await RoundedPoster.image(for: url, shape: shape, overlay: overlay)
+            guard let self, self.imageToken == token, let image else { return }
+            self.thumbnailImageView.image = image
+            self.thumbnailImageView.rebuildFocusMask()
+        }
+    }
+
     /// A trailer is a taller thumb with its title inside and no description block below.
     private func setTrailerLayout(_ trailer: Bool) {
         let height = trailer ? Self.trailerThumbHeight : Self.thumbHeight
         thumbHeightConstraint.constant = height
-        trailerScrim.isHidden = !trailer
+        // Drawn into the artwork where the corner is (`loadDrawnThumbnail`).
+        trailerScrim.isHidden = !trailer || Self.drawsCorner
         trailerTitleLabel.isHidden = !trailer
         descriptionBlock.isHidden = trailer
-        artworkFade.isHidden = trailer
+        artworkFade.isHidden = trailer || Self.drawsCorner
     }
 
     // MARK: - Focus visuals
@@ -727,6 +790,13 @@ final class EpisodeCell: UIView {
 
 /// Bottom darkening behind a trailer's in-card title.
 private final class TrailerScrimView: UIView {
+    nonisolated static let height: CGFloat = 120
+    /// The same scrim, for artwork that carries it.
+    static let drawn = RoundedPoster.Overlay(name: "scrim") { context, box in
+        let scrim = CGRect(x: box.minX, y: box.maxY - height, width: box.width, height: height)
+        context.drawFade([(UIColor.black, [(0, 0), (0.6, 1)])], in: scrim)
+    }
+
     override class var layerClass: AnyClass { CAGradientLayer.self }
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -835,7 +905,22 @@ private final class EpisodePlaybackStatusView: UIStackView {
 private final class EpisodeArtworkFadeView: UIView {
     private let darkening = CAGradientLayer()
     private let tinted = CAGradientLayer()
-    private static let tintAlphas: [CGFloat] = [0, 0.05, 0.18, 0.35, 0.55, 0.72, 0.86, 0.9]
+    private nonisolated static let darkeningColor = UIColor(white: 40 / 255, alpha: 1)
+    /// (alpha, location) from the top.
+    private nonisolated static let darkeningStops: [(CGFloat, CGFloat)] = [
+        (0, 0.53), (0.0256, 0.59), (0.0832, 0.65), (0.1664, 0.7), (0.2688, 0.74),
+        (0.3712, 0.79), (0.4736, 0.83), (0.5568, 0.87), (0.6144, 0.91), (0.64, 1)
+    ]
+    private nonisolated static let tintStops: [(CGFloat, CGFloat)] = [
+        (0, 0.66), (0.05, 0.71), (0.18, 0.77), (0.35, 0.81), (0.55, 0.85), (0.72, 0.9), (0.86, 0.94), (0.9, 1)
+    ]
+
+    /// The same fade, for artwork that carries it.
+    nonisolated static func drawn(tint: UIColor) -> RoundedPoster.Overlay {
+        .init(name: "fade") { context, box in
+            context.drawFade([(tint, tintStops), (darkeningColor, darkeningStops)], in: box)
+        }
+    }
 
     var tint: UIColor? {
         didSet { applyTint() }
@@ -844,14 +929,13 @@ private final class EpisodeArtworkFadeView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        darkening.colors = [0, 0.0256, 0.0832, 0.1664, 0.2688, 0.3712, 0.4736, 0.5568, 0.6144, 0.64]
-            .map { UIColor(white: 40 / 255, alpha: $0).cgColor }
-        darkening.locations = [0.53, 0.59, 0.65, 0.7, 0.74, 0.79, 0.83, 0.87, 0.91, 1]
+        darkening.colors = Self.darkeningStops.map { Self.darkeningColor.withAlphaComponent($0.0).cgColor }
+        darkening.locations = Self.darkeningStops.map { NSNumber(value: $0.1) }
         for gradient in [darkening, tinted] {
             gradient.cornerRadius = 20
             gradient.cornerCurve = .continuous
         }
-        tinted.locations = [0.66, 0.71, 0.77, 0.81, 0.85, 0.9, 0.94, 1]
+        tinted.locations = Self.tintStops.map { NSNumber(value: $0.1) }
         layer.addSublayer(tinted)
         layer.addSublayer(darkening)
         applyTint()
@@ -870,7 +954,7 @@ private final class EpisodeArtworkFadeView: UIView {
 
     private func applyTint() {
         let color = tint ?? .black
-        tinted.colors = Self.tintAlphas.map { color.withAlphaComponent($0).cgColor }
+        tinted.colors = Self.tintStops.map { color.withAlphaComponent($0.0).cgColor }
     }
 
     override func layoutSubviews() {
@@ -880,6 +964,19 @@ private final class EpisodeArtworkFadeView: UIView {
         darkening.frame = bounds
         tinted.frame = bounds
         CATransaction.commit()
+    }
+}
+
+private extension CGContext {
+    /// Vertical fades down `rect`, bottom layer first; stops are (alpha, location).
+    nonisolated func drawFade(_ fades: [(UIColor, [(CGFloat, CGFloat)])], in rect: CGRect) {
+        for (color, stops) in fades {
+            let colors = stops.map { color.withAlphaComponent($0.0).cgColor } as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors,
+                                            locations: stops.map(\.1)) else { continue }
+            drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY),
+                               end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+        }
     }
 }
 

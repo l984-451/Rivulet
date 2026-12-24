@@ -316,6 +316,7 @@ final class ShelfRowCell: UICollectionViewCell {
         headerAlpha = 1
         liftedHeader?.transform = .identity
         liftedHeader = nil
+        liftFocus = (nil, 0)
         // Belongs to the row this cell WAS showing; carrying it into a
         // different row would restore focus to an unrelated tile index.
         lastFocusedItemIndex = nil
@@ -744,7 +745,7 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
         if let old = liftedHeader, old !== header {
             animate { old.transform = .identity }
         }
-        liftedHeader = header
+        liftedHeader = nil
         guard let header else { return }
         var overlaps = false
         if let item = focusedItem,
@@ -755,6 +756,8 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
             let text = header.convert(header.bounds, to: self)
             overlaps = tile.minX < text.maxX && tile.maxX > text.minX
         }
+        // Held only while lifted: the header may be recycled to another row before this one is.
+        if overlaps { liftedHeader = header }
         let transform = overlaps ? CGAffineTransform(translationX: 0, y: -tileKind.focusRise) : .identity
         guard header.transform != transform else { return }
         animate { header.transform = transform }

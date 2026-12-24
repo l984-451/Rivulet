@@ -66,13 +66,51 @@ final class EmbySeamTests: XCTestCase {
         XCTAssertNil(q["GroupItemsIntoCollections"])
     }
 
-    func test_showsPageAsSeries() async throws {
+    /// Measured on 4.8.11 and 4.9.5: `Latest` orders shows by their newest episode, not by their own date.
+    func test_showsPageAsSeriesByNewestEpisode() async throws {
         server.respond("\(items)/Latest", body: #"[{"Id":"9","Name":"X","Type":"Series"}]"#)
         let added = try await provider().recentlyAddedHub(in: shows)
         let hub = try XCTUnwrap(added)
         server.respond(items, body: #"{"Items":[],"TotalRecordCount":0}"#)
         _ = try await provider().hubPage(hub, page: Page(offset: 0, limit: 24))
-        XCTAssertEqual(query(try XCTUnwrap(server.requests.last))["IncludeItemTypes"], "Series")
+        let q = query(try XCTUnwrap(server.requests.last))
+        XCTAssertEqual(q["IncludeItemTypes"], "Series")
+        XCTAssertEqual(q["SortBy"], "DateLastContentAdded,SortName")
+        XCTAssertEqual(q["SortOrder"], "Descending,Ascending")
+        XCTAssertNil(q["Filters"], "See All lists watched titles too")
+    }
+
+    /// The query of the row's own page, for a user whose settings answer `configuration`.
+    private func rowPageQuery(configuration: String) async throws -> [String: String] {
+        server.reset()
+        server.respond("\(items)/Latest", body: #"[{"Id":"9","Name":"X","Type":"Series"}]"#)
+        let added = try await provider().recentlyAddedHub(in: shows)
+        server.respond("/Users/\(uid)", body: #"{"Id":"\#(uid)","Configuration":\#(configuration)}"#)
+        server.respond(items, body: #"{"Items":[{"Id":"10","Name":"Y","Type":"Series"}],"TotalRecordCount":1}"#)
+        let page = try await provider().rowPage(try XCTUnwrap(added), page: Page(offset: 0, limit: 48))
+        XCTAssertEqual(page.items.map(\.ref.itemID), ["10"])
+        return query(try XCTUnwrap(server.requests.last))
+    }
+
+    func test_rowPage_leavesOutWatchedTitlesAsLatestDoes() async throws {
+        let hidden = try await rowPageQuery(configuration: #"{"HidePlayedInLatest":true}"#)
+        XCTAssertEqual(hidden["Filters"], "IsUnplayed")
+        XCTAssertEqual(hidden["IncludeItemTypes"], "Series")
+        let shown = try await rowPageQuery(configuration: #"{"HidePlayedInLatest":false}"#)
+        XCTAssertNil(shown["Filters"])
+    }
+
+    /// Measured on 4.9.5: `Latest` keeps played albums.
+    func test_rowPage_keepsPlayedAlbums() async throws {
+        let music = MediaLibrary(id: "7", providerID: "emby:srv", title: "Music", kind: .music)
+        server.respond("\(items)/Latest", body: #"[{"Id":"9","Name":"X","Type":"MusicAlbum"}]"#)
+        let added = try await provider().recentlyAddedHub(in: music)
+        server.respond(items, body: #"{"Items":[],"TotalRecordCount":0}"#)
+        _ = try await provider().rowPage(try XCTUnwrap(added), page: Page(offset: 0, limit: 48))
+        XCTAssertEqual(server.requests.count, 2, "the user's setting is not asked for")
+        let q = query(try XCTUnwrap(server.requests.last))
+        XCTAssertEqual(q["IncludeItemTypes"], "MusicAlbum")
+        XCTAssertNil(q["Filters"])
     }
 
     func test_hubPage_aRowWithoutAKeyIsOnePage() async throws {

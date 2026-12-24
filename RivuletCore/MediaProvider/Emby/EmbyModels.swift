@@ -62,6 +62,7 @@ nonisolated struct EmbyUser: Decodable, Sendable {
 
     nonisolated struct Configuration: Decodable, Sendable {
         let latestItemsExcludes: [EmbyID]?
+        let hidePlayedInLatest: Bool?
     }
 
     nonisolated struct Policy: Decodable, Sendable {

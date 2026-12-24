@@ -68,16 +68,61 @@ final class JellyfinSeamTests: XCTestCase {
         XCTAssertFalse(key.contains("startIndex"), "the key is the row's definition, not a page")
     }
 
-    /// Measured on 12.1: a TV library's `Items/Latest` row holds episodes, so its See All pages episodes.
-    func test_recentlyAddedHub_tvLibraryPagesEpisodesNewestFirst() async throws {
+    /// Measured on 12.1: `Items/Latest` groups a TV library's episodes by show, newest episode first.
+    func test_recentlyAddedHub_tvLibraryPagesShowsByNewestEpisode() async throws {
         server.respond("/Items/Latest", body: #"[{"Id":"s1","Name":"X","Type":"Series"}]"#)
         let added = try await provider().recentlyAddedHub(in: shows)
         let hub = try XCTUnwrap(added)
         server.respond("/Items", body: #"{"Items":[],"TotalRecordCount":0}"#)
         _ = try await provider().hubPage(hub, page: Page(offset: 0, limit: 24))
-        XCTAssertEqual(dict(1)["includeItemTypes"], "Episode")
-        XCTAssertEqual(dict(1)["sortBy"], "DateCreated,SortName")
+        XCTAssertEqual(dict(1)["includeItemTypes"], "Series")
+        XCTAssertEqual(dict(1)["sortBy"], "DateLastContentAdded,SortName")
         XCTAssertEqual(dict(1)["sortOrder"], "Descending")
+        XCTAssertNil(dict(1)["filters"], "See All lists watched titles too")
+    }
+
+    /// The query of the row's own page, for a user whose settings answer `configuration`.
+    private func rowPageQuery(configuration: String) async throws -> [String: String] {
+        server.reset()
+        server.respond("/Items/Latest", body: #"[{"Id":"s1","Name":"X","Type":"Series"}]"#)
+        let added = try await provider().recentlyAddedHub(in: shows)
+        server.respond("/Users/Me", body: #"{"Id":"user-1","Configuration":\#(configuration)}"#)
+        server.respond("/Items", body: #"{"Items":[{"Id":"s2","Name":"Y","Type":"Series"}],"TotalRecordCount":1}"#)
+        let page = try await provider().rowPage(try XCTUnwrap(added), page: Page(offset: 0, limit: 48))
+        XCTAssertEqual(page.items.map(\.ref.itemID), ["s2"])
+        return dict(2)
+    }
+
+    func test_rowPage_leavesOutWatchedTitlesAsLatestDoes() async throws {
+        let hidden = try await rowPageQuery(configuration: #"{"HidePlayedInLatest":true}"#)
+        XCTAssertEqual(hidden["filters"], "IsUnplayed")
+        XCTAssertEqual(hidden["includeItemTypes"], "Series")
+        let shown = try await rowPageQuery(configuration: #"{"HidePlayedInLatest":false}"#)
+        XCTAssertNil(shown["filters"])
+    }
+
+    /// Measured on 12.1: `Latest` keeps played albums.
+    func test_rowPage_keepsPlayedAlbums() async throws {
+        let music = MediaLibrary(id: "lib-mu", providerID: "jellyfin:srv", title: "Music", kind: .music)
+        server.respond("/Items/Latest", body: #"[{"Id":"a1","Name":"X","Type":"MusicAlbum"}]"#)
+        let added = try await provider().recentlyAddedHub(in: music)
+        server.respond("/Items", body: #"{"Items":[],"TotalRecordCount":0}"#)
+        _ = try await provider().rowPage(try XCTUnwrap(added), page: Page(offset: 0, limit: 48))
+        XCTAssertEqual(server.requests.count, 2, "the user's setting is not asked for")
+        XCTAssertEqual(dict(1)["includeItemTypes"], "MusicAlbum")
+        XCTAssertNil(dict(1)["filters"])
+    }
+
+    /// Without the user's setting the page could put back what the row hides, so it fails and is asked again.
+    func test_rowPage_failsWhenTheUsersSettingCannotBeRead() async throws {
+        server.respond("/Items/Latest", body: #"[{"Id":"s1","Name":"X","Type":"Series"}]"#)
+        let added = try await provider().recentlyAddedHub(in: shows)
+        let hub = try XCTUnwrap(added)
+        server.respond("/Users/Me", status: 500)
+        do {
+            _ = try await provider().rowPage(hub, page: Page(offset: 0, limit: 48))
+            XCTFail("expected an error")
+        } catch {}
     }
 
     func test_hubsInLibrary_continueWatchingDoesNotPage_recentlyAddedDoes() async throws {

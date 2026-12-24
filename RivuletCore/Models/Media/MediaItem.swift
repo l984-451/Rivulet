@@ -160,7 +160,7 @@ extension MediaItem {
     }
 
     /// An episode's or season's show as `ContinueWatchingRow` keys it, "<providerID>|<show id>".
-    var showKey: String? {
+    nonisolated var showKey: String? {
         let show: MediaItemRef? = switch kind {
         case .episode: grandparentRef
         case .season: parentRef

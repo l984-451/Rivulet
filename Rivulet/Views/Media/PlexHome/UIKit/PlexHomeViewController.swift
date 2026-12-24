@@ -161,7 +161,7 @@ struct HomeSectionData {
     var people: [MediaPerson] = []
     /// The Favorite Channels row.
     var liveCards: [LiveCardItem] = []
-    /// Non-Plex rows: what `MediaProvider.hubPage` needs to page the row. Nil when it cannot.
+    /// Non-Plex rows: what `MediaProvider.rowPage` pages it by. Nil when it cannot.
     var pagingKey: String? = nil
 
     /// True when this section holds music (artist/album/track). Sections are
@@ -623,17 +623,7 @@ final class PlexHomeViewController: UIViewController {
     private var pendingPreviewRestore: PreviewSourceTarget?
     private var shouldRestoreCollectionFocusMemoryAfterPreview = false
 
-    /// Per-section pagination state, keyed by HomeSectionID.
-    private struct PaginationState {
-        var loadedItems: [MediaItem]       // initial items + everything paginated in
-        /// itemIDs that arrived via loadMoreIfNeeded, the only items allowed to survive a head refresh
-        /// as tail extras. Without it, items that fell out of the hub head were re-appended forever.
-        var paginatedKeys: Set<String> = []
-        var totalSize: Int?
-        var isLoadingMore: Bool
-        var hasReachedEnd: Bool
-    }
-    private var paginationStates: [HomeSectionID: PaginationState] = [:]
+    private var paginationStates: [HomeSectionID: HomeRowPaging] = [:]
 
     /// Continue Watching cards hidden ahead of the server: Remove, and Mark as
     /// Watched on a title with no successor (`hideFromContinueWatching`). Each
@@ -4192,7 +4182,7 @@ final class PlexHomeViewController: UIViewController {
                 : section.kind == .searchPeople ? .person
                 : section.isEpisodeRow ? .episode : (section.isMusic ? .music : .poster),
             realCount: shelfRealCount(section),
-            hasSkeleton: paginationStates[section.id]?.isLoadingMore == true,
+            hasSkeleton: paginationStates[section.id]?.isLoading == true,
             contentToken: shelfContentToken(section),
             initialOffset: shelfOffsets[sectionID] ?? 0,
             captionHeight: Self.shelfCaptionHeight(section),
@@ -4263,7 +4253,7 @@ final class PlexHomeViewController: UIViewController {
                 bindShelfCellProvider(cell, section: section)
                 cell.animateRemoval(at: pending.index,
                                     newRealCount: shelfRealCount(section),
-                                    newSkeleton: paginationStates[section.id]?.isLoadingMore == true,
+                                    newSkeleton: paginationStates[section.id]?.isLoading == true,
                                     contentToken: shelfContentToken(section),
                                     identities: (0..<shelfRealCount(section)).compactMap { Self.shelfIdentity(section, at: $0) })
             } else {
@@ -5347,33 +5337,28 @@ final class PlexHomeViewController: UIViewController {
         return (hub.title ?? "").lowercased().contains("continue")
     }
 
-    /// Merged items (initial plus paginated-in) and total size for a section, seeding its state on
-    /// first use. Dedupes by `ref.itemID`.
+    /// A row's items (its first ones plus the pages scrolled in) and total size, seeding its state on first use.
     private func mergedItems(forSection id: HomeSectionID, initial: [MediaItem])
     -> (items: [MediaItem], totalSize: Int?) {
-        if var state = paginationStates[id] {
-            // The fresh projection is always the head; only paginated-in extras survive. A refresh can reorder
-            // or advance progress without changing the item set.
-            let initialKeys = Set(initial.map { $0.ref.itemID })
-            // An extra survives only if it was actually paginated in AND the
-            // head doesn't cover it now. Items the head has since absorbed
-            // are head-owned from here on — drop them from paginatedKeys so
-            // they can't resurrect at the tail after later falling out.
-            state.paginatedKeys.subtract(initialKeys)
-            let paginatedExtras = state.loadedItems.filter { item in
-                state.paginatedKeys.contains(item.ref.itemID)
-            }
-            state.loadedItems = initial + paginatedExtras
-            paginationStates[id] = state
-            return (state.loadedItems, state.totalSize)
-        } else {
-            paginationStates[id] = PaginationState(
-                loadedItems: initial,
-                totalSize: nil,
-                isLoadingMore: false,
-                hasReachedEnd: false
-            )
-            return (initial, nil)
+        let owner = pagingOwner(of: id)
+        var paging = paginationStates[id] ?? HomeRowPaging(owner: owner, head: initial)
+        paging.refreshHead(initial, owner: owner)
+        paginationStates[id] = paging
+        return (paging.items, paging.totalSize)
+    }
+
+    /// The server a provider row's id names ("<providerID>|<hub id>"); nil for the selected Plex server's rows.
+    private func rowProvider(of id: HomeSectionID) -> (any MediaProvider)? {
+        MediaProviderRegistry.shared.provider(for: String(id.raw.prefix { $0 != "|" }))
+    }
+
+    /// Whose items a row shows. Home outlives a profile, user or server switch and the row ids stay the
+    /// same, so one person's pages must not stay in the next one's row.
+    private func pagingOwner(of id: HomeSectionID) -> String {
+        switch rowProvider(of: id) {
+        case let plex as PlexProvider: plex.authToken
+        case let provider?: provider.sessionKey
+        case nil: authManager.selectedServerToken ?? ""
         }
     }
 
@@ -7913,12 +7898,12 @@ extension PlexHomeViewController: UICollectionViewDelegate {
     @MainActor
     private func loadMoreIfNeeded(sectionID: HomeSectionID, hubKey: String?, hubIdentifier: String?) async {
         guard var state = paginationStates[sectionID],
-              !state.isLoadingMore,
+              !state.isLoading,
               !state.hasReachedEnd,
               let hubKey, !hubKey.isEmpty
         else { return }
 
-        if let total = state.totalSize, state.loadedItems.count >= total {
+        if let total = state.totalSize, state.items.count >= total {
             state.hasReachedEnd = true
             paginationStates[sectionID] = state
             return
@@ -7927,90 +7912,73 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         guard let serverURL = authManager.selectedServerURL,
               let token = authManager.selectedServerToken else { return }
 
-        state.isLoadingMore = true
+        state.isLoading = true
         paginationStates[sectionID] = state
         applySnapshot(animated: false)  // show skeleton
 
-        do {
-            let result = try await PlexNetworkManager.shared.getHubItems(
-                serverURL: serverURL,
-                authToken: token,
-                hubKey: hubKey,
-                hubIdentifier: hubIdentifier,
-                start: state.loadedItems.count,
-                count: paginationPageSize
-            )
-
-            // Refetch state in case anything else (refresh, etc.) mutated
-            // it while we awaited the network call.
-            var freshState = paginationStates[sectionID] ?? state
-            freshState.isLoadingMore = false
-            if let size = result.totalSize {
-                freshState.totalSize = size
-            }
-            if result.items.isEmpty {
-                freshState.hasReachedEnd = true
-            } else {
-                // Map the page to MediaItem, then dedupe by ref.itemID (the ratingKey).
-                let mapped = mapToMediaItems(result.items)
-                let existingKeys = Set(freshState.loadedItems.map { $0.ref.itemID })
-                let newItems = mapped.filter { item in
-                    !item.ref.itemID.isEmpty && !existingKeys.contains(item.ref.itemID)
-                }
-                if newItems.isEmpty {
-                    freshState.hasReachedEnd = true
-                } else {
-                    freshState.loadedItems.append(contentsOf: newItems)
-                    // Register as genuine paginated extras — only these may
-                    // outlive a head refresh in mergedItems.
-                    freshState.paginatedKeys.formUnion(newItems.map { $0.ref.itemID })
-                    if let total = freshState.totalSize,
-                       freshState.loadedItems.count >= total {
-                        freshState.hasReachedEnd = true
-                    }
-                }
-            }
-            paginationStates[sectionID] = freshState
-            applySnapshot(animated: false)
-        } catch {
-            // No hasReachedEnd on error, so scrolling on retries.
-            var freshState = paginationStates[sectionID] ?? state
-            freshState.isLoadingMore = false
-            paginationStates[sectionID] = freshState
-            applySnapshot(animated: false)
+        let result = try? await PlexNetworkManager.shared.getHubItems(
+            serverURL: serverURL,
+            authToken: token,
+            hubKey: hubKey,
+            hubIdentifier: hubIdentifier,
+            start: state.items.count,
+            count: paginationPageSize
+        )
+        guard var fresh = pagingState(sectionID, after: state) else { return }
+        fresh.isLoading = false
+        // No hasReachedEnd on error, so scrolling on retries.
+        if let result {
+            fresh.totalSize = result.totalSize ?? fresh.totalSize
+            let added = fresh.append(mapToMediaItems(result.items))
+            fresh.hasReachedEnd = added == 0 || fresh.totalSize.map { fresh.items.count >= $0 } ?? false
         }
+        paginationStates[sectionID] = fresh
+        applySnapshot(animated: false)
     }
 
-    /// The same for a Jellyfin or Emby row: its next page through the provider, one request at a
-    /// time per row, the rest as `HomeRowPaging` says. A failure keeps the row as it is.
+    /// The row's state after a request made for `state`: a refresh may have changed it meanwhile.
+    /// Nil when the row belongs to someone else by now, which makes the answer theirs no longer.
+    private func pagingState(_ sectionID: HomeSectionID, after state: HomeRowPaging) -> HomeRowPaging? {
+        let current = paginationStates[sectionID] ?? state
+        guard current.owner == state.owner else { return nil }
+        guard pagingOwner(of: sectionID) == state.owner else {
+            paginationStates[sectionID] = nil
+            return nil
+        }
+        return current
+    }
+
+    /// The same for another server's row, through its provider. A failure keeps the row as it is, and
+    /// scrolling on retries.
     @MainActor
     private func loadMoreFromProvider(sectionID: HomeSectionID, pagingKey: String) async {
-        guard var state = paginationStates[sectionID], !state.isLoadingMore, !state.hasReachedEnd,
-              let provider = MediaProviderRegistry.shared.provider(for: String(sectionID.raw.prefix { $0 != "|" }))
+        guard var state = paginationStates[sectionID], !state.isLoading, state.next != nil,
+              let provider = rowProvider(of: sectionID)
         else { return }
-        state.isLoadingMore = true
+        state.isLoading = true
         paginationStates[sectionID] = state
         applySnapshot(animated: false)  // show skeleton
 
-        let requested = HomeRowPaging.nextPage(loaded: state.loadedItems.count)
         let row = MediaHub(id: sectionID.raw, providerID: provider.id, title: "", style: .shelf,
                            items: [], pagingKey: pagingKey)
-        var result: PagedResult<MediaItem>?
-        do {
-            result = try await provider.hubPage(row, page: requested)
-        } catch {
-            DiagLog.error(.servers, "row paging failed: \(DiagLog.describe(error))")
+        // A page can hold only items the row has, and then no new tile appears to ask for the next one.
+        for _ in 0..<HomeRowPaging.pagesPerScroll {
+            guard let requested = state.next else { break }
+            let result: PagedResult<MediaItem>
+            do {
+                result = try await provider.rowPage(row, page: requested)
+            } catch {
+                DiagLog.error(.servers, "row paging failed: \(DiagLog.describe(error))")
+                break
+            }
+            guard let fresh = pagingState(sectionID, after: state) else { return }
+            state = fresh
+            let added = state.append(result, requested: requested, oneCardPerShow: provider.rowsGroupByShow)
+            paginationStates[sectionID] = state
+            if added > 0 { break }
         }
-        // A refresh may have changed the state while the request ran.
-        var fresh = paginationStates[sectionID] ?? state
-        fresh.isLoadingMore = false
-        if let result {
-            let appended = HomeRowPaging.append(loaded: fresh.loadedItems, page: result, requested: requested)
-            fresh.loadedItems.append(contentsOf: appended.items)
-            fresh.paginatedKeys.formUnion(appended.items.map { $0.ref.itemID })
-            fresh.totalSize = result.total
-            if appended.reachedEnd { fresh.hasReachedEnd = true }
-        }
+        guard var fresh = pagingState(sectionID, after: state) else { return }
+        fresh.isLoading = false
         paginationStates[sectionID] = fresh
         applySnapshot(animated: false)
     }

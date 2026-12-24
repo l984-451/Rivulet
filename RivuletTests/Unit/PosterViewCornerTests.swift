@@ -51,7 +51,7 @@ struct PosterViewCornerTests {
         item.duration = 7_200_000
         item.viewOffset = 1_800_000
         cell.configure(item: item)
-        let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
+        let poster = try #require(posterView(in: cell.contentView))
         #expect(poster.imageView.masksFocusEffectToContents == RoundedPoster.masksFocusEffectToContents)
         poster.imageView.masksFocusEffectToContents = masked
         let overlay = cell.previewArtworkView
@@ -66,11 +66,15 @@ struct PosterViewCornerTests {
             cell.setNeedsLayout()
             cell.layoutIfNeeded()
             let host = poster.imageView.overlayContentView
-            #expect(overlay.superview === host)
-            #expect(abs(overlay.frame.minX - host.bounds.minX) < 0.01)
-            #expect(abs(overlay.frame.minY - host.bounds.minY) < 0.01)
-            #expect(abs(overlay.frame.width - host.bounds.width) < 0.01)
-            #expect(abs(overlay.frame.height - host.bounds.height) < 0.01)
+            // The overlay sits in a frame view pinned to the host, at the artwork inside any border.
+            #expect(overlay.superview?.superview === host)
+            let frame = overlay.convert(overlay.bounds, to: host)
+            let art = host.bounds.insetBy(dx: host.bounds.width * RoundedPoster.artworkInset,
+                                          dy: host.bounds.height * RoundedPoster.artworkInset)
+            #expect(abs(frame.minX - art.minX) < 0.01)
+            #expect(abs(frame.minY - art.minY) < 0.01)
+            #expect(abs(frame.width - art.width) < 0.01)
+            #expect(abs(frame.height - art.height) < 0.01)
             #expect(poster.imageView.clipsToBounds == originalClipping)
             if !isMusic {
                 let band = try #require(overlay.subviews.compactMap { $0 as? BottomInfoBlurView }.first)
@@ -80,14 +84,14 @@ struct PosterViewCornerTests {
             }
             #expect(poster.imageView.masksFocusEffectToContents == masked)
             for corner in [UIRectCorner.topLeft, .topRight, .bottomLeft, .bottomRight] {
-                #expect(abs(overlay.effectiveRadius(corner: corner) - RoundedPoster.cornerRadius) < 0.01)
+                #expect(abs(overlay.effectiveRadius(corner: corner) - RoundedPoster.posterCornerRadius) < 0.01)
             }
         }
     }
 
     @Test func unfocusCleanupResetsHostsWithoutWalkingOverlayEffects() throws {
         let cell = PosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
-        let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)
+        let poster = try #require(posterView(in: cell.contentView))
         let host = poster.imageView.overlayContentView
         let content = UIView()
         cell.previewArtworkView.addSubview(content)
@@ -104,6 +108,11 @@ struct PosterViewCornerTests {
         #expect(host.transform.isIdentity)
         #expect(cell.previewArtworkView.transform.isIdentity)
         #expect(content.transform == contentTransform)
+    }
+
+    /// The cell's poster view, inside its border-scale wrapper.
+    private func posterView(in contentView: UIView) -> TVPosterView? {
+        contentView.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? TVPosterView }.first
     }
 
     private func makeArtwork(for tile: MediaRowMetrics.Tile) throws -> UIImage {

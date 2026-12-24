@@ -403,7 +403,9 @@ struct TVSidebarView: View {
             ProfilePickerOverlay(
                 isPresented: $showProfilePicker,
                 onSelected: { profileChosen = true },
-                showsServerUsers: !profileManager.hasMultipleProfiles,
+                showsServerUsers: ProfilePickerOverlay.listsServerUsers(
+                    plexHasMultipleProfiles: profileManager.hasMultipleProfiles,
+                    plexNeedsProfile: profileManager.needsProfileSelection),
                 onServerUserSwitched: {
                     // A switch to another user arrives at Home, as a Plex one does.
                     selectedTab = .home

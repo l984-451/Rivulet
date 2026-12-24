@@ -12,6 +12,7 @@ import UIKit
 final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
     let player = AetherPlayer()
     @Published private(set) var request: PlexPlaybackRequest
+    @Published private(set) var cinemaClip: PlexMetadata?
     @Published private(set) var nextEpisode: PlexMetadata?
     @Published private(set) var upNextCountdown: Int?
     @Published private(set) var upNextDismissed = false
@@ -37,6 +38,16 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
     private var skippedMarkerIDs: Set<String> = []
     private var reportedStopped: Bool { timeline.isStopped }
     private var ended = false
+    private var cinemaClipID: UUID?
+    private var cinemaClipCompletion: AsyncStream<Void>.Continuation?
+    var fetchCinemaClips: (PlexPlaybackRequest, Int, Bool) async throws -> [PlexMetadata] = { request, count, preRolls in
+        guard let key = request.item.ratingKey else { return [] }
+        return try await PlexNetworkManager.shared.cinemaExtras(
+            serverURL: request.serverURL, authToken: request.token, ratingKey: key, count: count, includePreRolls: preRolls)
+    }
+    var loadCinemaClip: (AetherPlayer, URL, [String: String]) async throws -> Void = { player, url, headers in
+        try await player.load(url: url, headers: headers)
+    }
     private let playbackReports = PlaybackReportQueue()
     private var reportPosition = PlaybackReportPosition()
     private var countdownTask: Task<Void, Never>?
@@ -95,21 +106,25 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
     }
 
     var nowPlayingItem: IOSNowPlaying.Item {
-        IOSNowPlaying.Item(
-            title: request.item.displayTitle,
-            subtitle: request.item.subtitle,
-            artworkURL: request.localArtworkURL ?? plex.artworkURL(for: request.item, kind: .poster, width: 600, height: 900),
+        let item = cinemaClip ?? request.item
+        return IOSNowPlaying.Item(
+            title: item.displayTitle,
+            subtitle: item.subtitle,
+            artworkURL: request.localArtworkURL ?? plex.artworkURL(for: item, kind: .poster, width: 600, height: 900),
             isLive: false
         )
     }
 
     func begin() async {
+        await playCinemaExtras()
+        guard canLoad else { return }
         lookUpNextEpisode()
         await load(startsItem: true)
     }
 
     func end() {
         ended = true
+        cinemaClipCompletion?.finish()
         WatchTogetherClient.shared.playbackClosed(self)
         countdownTask?.cancel()
         nextLookupTask?.cancel()
@@ -136,6 +151,80 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
 
     func screen(_ controller: IOSPlaybackController) -> AnyView {
         AnyView(IOSPlexPlayerScreen(session: self, player: player, controller: controller))
+    }
+
+    // MARK: - Cinema extras
+
+    /// Keep the prepared movie intact so the chosen version, quality and tracks survive the clips.
+    private func playCinemaExtras() async {
+        let count = CinemaExtras.count
+        let playPreRolls = CinemaExtras.playPreRolls
+        guard canLoad, request.providerPlayback == nil, !request.isLocal,
+              CinemaExtras.applies(type: request.item.type, startOffset: request.startTime,
+                                   inPlaylist: queue != nil, count: count, playPreRolls: playPreRolls),
+              WatchTogetherSession.shared.code == nil,
+              let clips = try? await fetchCinemaClips(request, count, playPreRolls),
+              WatchTogetherSession.shared.code == nil else { return }
+
+        for clip in clips {
+            guard canLoad else { return }
+            guard let part = clip.Media?.first?.Part?.first?.key,
+                  let url = PlexSession.directPlayURL(serverURL: request.serverURL, token: request.token, partKey: part)
+            else { continue }
+            await playCinemaClip(clip, url: url)
+        }
+        guard canLoad, cinemaClip != nil else { return }
+        // A skipped clip may still be playing while the movie opens its server session.
+        if player.state == .playing { player.pause() }
+        if case .failed = player.state { player.stop() }
+        cinemaClip = nil
+        onItemChange?()
+    }
+
+    private func playCinemaClip(_ clip: PlexMetadata, url: URL) async {
+        cinemaClipID = UUID()
+        let (completion, advance) = AsyncStream<Void>.makeStream()
+        cinemaClipCompletion = advance
+        cinemaClip = clip
+        onItemChange?()
+        let observation = player.$state.dropFirst().sink { state in
+            switch state {
+            case .ended, .failed: advance.finish()
+            default: break
+            }
+        }
+        defer {
+            observation.cancel()
+            advance.finish()
+            cinemaClipCompletion = nil
+            cinemaClipID = nil
+        }
+        do {
+            try await loadCinemaClip(player, url, request.headers)
+            guard canLoad else {
+                player.stop()
+                return
+            }
+            if !player.audioIsDropped {
+                var iterator = completion.makeAsyncIterator()
+                _ = await iterator.next()
+            }
+        } catch {
+            // Failed extras are optional. Continue with the next clip or the movie.
+        }
+    }
+
+    var cinemaSkipAction: IOSPlayerContextualAction? {
+        guard let clip = cinemaClip, let id = cinemaClipID else { return nil }
+        return IOSPlayerContextualAction(
+            title: clip.isCinemaTrailer ? String(localized: "Skip Trailer") : String(localized: "Skip Pre-Roll"),
+            systemImage: "forward.end.fill",
+            action: { [weak self] in
+                guard let self, cinemaClipID == id else { return }
+                cinemaClipCompletion?.finish()
+            },
+            requiresControls: true
+        )
     }
 
     // MARK: - Loading
@@ -657,6 +746,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
     private func observePlayer() {
         player.$state
             .removeDuplicates()
+            .filter { [weak self] _ in self?.cinemaClip == nil }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in self?.stateChanged(state) }
             .store(in: &cancellables)
@@ -674,6 +764,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
 
         player.$isStalled
             .removeDuplicates()
+            .filter { [weak self] _ in self?.cinemaClip == nil }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.stallChanged($0) }
             .store(in: &cancellables)
@@ -955,52 +1046,36 @@ private struct IOSPlexPlayerScreen: View {
     @ObservedObject private var room = WatchTogetherSession.shared
 
     var body: some View {
-        let item = session.request.item
+        let clip = session.cinemaClip
+        let item = clip ?? session.request.item
+        let isBusy = session.isFallingBack || player.isBuffering || player.state == .idle
+            || player.state == .loading || player.isStarting && player.state == .playing
         IOSPlayerChrome(
             title: item.displayTitle,
             subtitle: item.subtitle,
             isPlaying: player.state == .playing,
-            isBusy: session.isFallingBack || session.serverStopReason == nil && session.serverRefusal?.blocksTranscode != true && (player.state == .idle || player.state == .loading
-                || player.isBuffering || (player.isStarting && player.state == .playing)),
+            isBusy: session.serverStopReason == nil && session.serverRefusal?.blocksTranscode != true && isBusy,
             timeline: .vod(
                 position: player.pendingSeekTarget ?? player.currentTime,
                 duration: player.duration > 0 ? player.duration : item.durationSeconds
             ),
             // The room owns the speed: every copy has to run at the same one.
-            rate: room.isActive ? nil : player.rate,
+            rate: room.isActive || clip != nil ? nil : player.rate,
             // A downloaded file has one quality: the one on disk.
-            quality: session.request.isLocal ? nil : IOSPlayerQuality(
+            quality: session.request.isLocal || clip != nil ? nil : IOSPlayerQuality(
                 choices: StreamingQuality.allChoices,
                 selected: session.request.quality,
                 label: session.qualityLabel
             ),
-            audioTracks: session.audioTracks,
-            selectedAudioID: session.selectedAudioID,
-            subtitleTracks: session.subtitleTracks,
-            selectedSubtitleID: session.selectedSubtitleID,
+            audioTracks: clip == nil ? session.audioTracks : [],
+            selectedAudioID: clip == nil ? session.selectedAudioID : nil,
+            subtitleTracks: clip == nil ? session.subtitleTracks : [],
+            selectedSubtitleID: clip == nil ? session.selectedSubtitleID : nil,
             contextualAction: contextualAction,
             failure: failure,
             isMuted: player.isMuted,
             canPictureInPicture: controller.isPictureInPicturePossible,
-            actions: IOSPlayerChromeActions(
-                close: controller.close,
-                playPause: { IOSWatchTogether.togglePlayPause(session) },
-                skip: { seconds in IOSWatchTogether.skip(session, by: seconds) },
-                seek: { time in IOSWatchTogether.seek(session, to: time) },
-                scrubStill: session.scrubStill,
-                setRate: player.setRate,
-                selectQuality: session.switchQuality,
-                selectAudio: session.selectAudio,
-                selectSubtitle: session.selectSubtitle,
-                searchSubtitles: session.subtitleSearchAvailable ? { subtitleSearch = session.makeSubtitleSearch() } : nil,
-                stepAudioDelay: player.stepAudioDelay,
-                details: { showsDetails = true },
-                pictureInPicture: controller.startPictureInPicture,
-                toggleMute: { player.setMuted(!player.isMuted) },
-                setFillsScreen: { player.fillsScreen = $0 },
-                retry: session.retry,
-                swipeDown: controller.dismissGesture
-            )
+            actions: playerActions(isCinemaClip: clip != nil)
         ) { osdTop in
             ZStack {
                 IOSPlayerSurface(surface: controller.surface)
@@ -1014,31 +1089,7 @@ private struct IOSPlexPlayerScreen: View {
                 )
             }
         } trailing: {
-            Button { showsWatchTogether = true } label: {
-                Image(systemName: room.code == nil ? "person.2" : "person.2.fill")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-            }
-            .accessibilityLabel("Watch Together")
-            if !session.chapters.isEmpty {
-                Button { showsChapters = true } label: {
-                    Image(systemName: "list.bullet.rectangle")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                }
-                .accessibilityLabel("Chapters")
-            }
-            if session.queue != nil {
-                Button { showsPlaylist = true } label: {
-                    Image(systemName: "list.bullet")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                }
-                .accessibilityLabel("Playlist")
-            }
+            if clip == nil { movieButtons }
         }
         .sheet(isPresented: $showsChapters) {
             IOSPlayerChaptersPane(session: session, currentTime: player.currentTime)
@@ -1094,7 +1145,66 @@ private struct IOSPlexPlayerScreen: View {
         }
     }
 
+    private func playerActions(isCinemaClip: Bool) -> IOSPlayerChromeActions {
+        var actions = IOSPlayerChromeActions(
+            close: controller.close,
+            playPause: { IOSWatchTogether.togglePlayPause(session) },
+            skip: { seconds in IOSWatchTogether.skip(session, by: seconds) },
+            seek: { time in IOSWatchTogether.seek(session, to: time) },
+            scrubStill: session.scrubStill,
+            setRate: player.setRate,
+            selectQuality: session.switchQuality,
+            selectAudio: session.selectAudio,
+            selectSubtitle: session.selectSubtitle,
+            searchSubtitles: nil,
+            stepAudioDelay: player.stepAudioDelay,
+            details: nil,
+            pictureInPicture: controller.startPictureInPicture,
+            toggleMute: { player.setMuted(!player.isMuted) },
+            setFillsScreen: { player.fillsScreen = $0 },
+            retry: session.retry,
+            swipeDown: controller.dismissGesture
+        )
+        if isCinemaClip {
+            actions.scrubStill = nil
+        } else {
+            actions.details = { showsDetails = true }
+            if session.subtitleSearchAvailable { actions.searchSubtitles = { subtitleSearch = session.makeSubtitleSearch() } }
+        }
+        return actions
+    }
+
+    @ViewBuilder
+    private var movieButtons: some View {
+        Button { showsWatchTogether = true } label: {
+            Image(systemName: room.code == nil ? "person.2" : "person.2.fill")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .accessibilityLabel("Watch Together")
+        if !session.chapters.isEmpty {
+            Button { showsChapters = true } label: {
+                Image(systemName: "list.bullet.rectangle")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+            }
+            .accessibilityLabel("Chapters")
+        }
+        if session.queue != nil {
+            Button { showsPlaylist = true } label: {
+                Image(systemName: "list.bullet")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+            }
+            .accessibilityLabel("Playlist")
+        }
+    }
+
     private var failure: IOSPlayerFailure? {
+        if session.cinemaClip != nil { return nil }
         if let reason = session.serverStopReason {
             return IOSPlayerFailure(message: reason, canRetry: false, title: String(localized: "Playback Stopped"), systemImage: "stop.circle.fill")
         }
@@ -1110,6 +1220,7 @@ private struct IOSPlexPlayerScreen: View {
     }
 
     private var contextualAction: IOSPlayerContextualAction? {
+        if session.cinemaClip != nil { return session.cinemaSkipAction }
         let isEpisode = session.queue == nil
         let next = isEpisode ? String(localized: "Next Episode") : String(localized: "Next")
         if let countdown = session.upNextCountdown {

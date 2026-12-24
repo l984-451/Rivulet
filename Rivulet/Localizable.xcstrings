@@ -49238,46 +49238,6 @@
         }
       }
     },
-    "Your Plex server is taking too long to prepare the video. Please try again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dein Plex-Server braucht zu lange, um das Video vorzubereiten. Versuche es erneut."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ο διακομιστής Plex καθυστερεί υπερβολικά να προετοιμάσει το βίντεο. Δοκίμασε ξανά."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Votre serveur Plex met trop de temps à préparer la vidéo. Réessayez."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ваш сервер Plex слишком долго подготавливает видео. Пожалуйста, попробуйте ещё раз"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的 Plex 服务器准备视频耗时过长，请重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你的 Plex 伺服器準備影片耗時過長，請再試一次。"
-          }
-        }
-      }
-    },
     "Your Plex server stopped this stream." : {
       "localizations" : {
         "de" : {
@@ -50056,6 +50016,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的伺服器目前拒絕新的串流。請稍候再試。"
+          }
+        }
+      }
+    },
+    "Your server is taking too long to prepare the video. Please try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Server braucht zu lange, um das Video vorzubereiten. Versuche es erneut."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ο διακομιστής καθυστερεί υπερβολικά να προετοιμάσει το βίντεο. Δοκίμασε ξανά."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre serveur met trop de temps à préparer la vidéo. Réessayez."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш сервер слишком долго подготавливает видео. Пожалуйста, попробуйте ещё раз"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的服务器准备视频耗时过长，请重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的伺服器準備影片耗時過長，請再試一次。"
           }
         }
       }

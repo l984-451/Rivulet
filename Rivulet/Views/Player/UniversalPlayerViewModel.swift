@@ -842,6 +842,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var hasAttemptedRivuletHLSFallback = false
     /// Why the server will not stream this item, from its decision or its answers to the HLS start.
     private var serverRefusal: ServerRefusal?
+    /// What the last HLS start attempt ended on; `nil` means the server answered but had no segments yet.
+    private var transcodeStartTrouble: PlayerError?
     /// HTTP status the direct-play URL gave when Aether could not open it; 404 means the file is gone.
     private var directPlayProbeStatus: Int?
     /// One-shot: the enriched HLS asset failed and we rebuilt on the plain URL.
@@ -1987,7 +1989,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                                     } else {
                                         self.errorMessage = PlayerError.loadFailed(message).userFacingDescription
                                     }
-                                    self.updatePlaybackState(.failed(.loadFailed(technicalMessage)))
+                                    self.updatePlaybackState(.failed((error as? PlayerError) ?? .loadFailed(technicalMessage)))
                                 }
                             }
                             break
@@ -2419,7 +2421,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             switch playerError {
             case .codecUnsupported:
                 return .unsupportedCodec
-            case .networkError:
+            case .networkError, .serverUnreachable:
                 return .network
             case .loadFailed(let message):
                 let lower = message.lowercased()
@@ -2435,7 +2437,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 return .runtimeFatal
             case .invalidURL:
                 return .demuxInit
-            case .unknown, .serverTerminated, .serverRefused:
+            case .unknown, .serverTerminated, .serverRefused, .serverCouldNotPrepare:
                 return .unknown
             case .engineFailure(let kind, _):
                 // The engine already classified this. Everything below is the
@@ -4322,6 +4324,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         let sourceURL = url
         let url = avPlayerURL(url)
         serverRefusal = nil
+        transcodeStartTrouble = nil
         preflightMaster = nil
         if let decision = await PlexNetworkManager.shared.startTranscodeDecision(hlsURL: url, headers: headers) {
             diagnostics.step("transcode_decision", detail: decision.verdict)
@@ -4344,6 +4347,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // Try up to 8 times with delays to give Plex time to start the transcode
         for attempt in 1...8 {
             lastStatus = nil
+            transcodeStartTrouble = nil
             do {
 
                 let (data, response) = try await URLSession.shared.data(for: request)
@@ -4360,13 +4364,18 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
                             if hasHeader && hasVariants {
                                 // This is a master playlist - follow a variant to check for segments
-                                if let variantReady = await checkVariantPlaylist(masterContent: content, baseURL: url, headers: headers), variantReady {
+                                let variant = await checkVariantPlaylist(masterContent: content, baseURL: url, headers: headers)
+                                if variant == .ready {
                                     preflightMaster = PreflightedMaster(
                                         url: sourceURL,
                                         content: content,
                                         contentType: httpResponse.value(forHTTPHeaderField: "Content-Type"))
                                     diagnostics.recordPreflightAttempt(attempt, outcome: "ready (variant has segments)")
                                     return true
+                                } else if case .failed(let status) = variant {
+                                    // Jellyfin and Emby answer the master at once and fail here.
+                                    transcodeStartTrouble = .serverCouldNotPrepare
+                                    diagnostics.recordPreflightAttempt(attempt, outcome: "200 master, variant HTTP \(status)")
                                 } else {
                                     // Master resolved but the variant has no #EXTINF yet:
                                     // the transcoder started but is not producing segments.
@@ -4401,6 +4410,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             } catch {
                 print("🎬 [HLSPreflight] Error: \(error.localizedDescription)")
                 let nsError = error as NSError
+                if Self.meansServerUnreachable(error) { transcodeStartTrouble = .serverUnreachable }
                 diagnostics.recordPreflightAttempt(
                     attempt,
                     outcome: "transport error \(nsError.domain) code=\(nsError.code): \(error.localizedDescription)"
@@ -4422,7 +4432,15 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         return false
     }
 
-    /// Why an HLS start failed: the server's reason when it gave one, else the generic wait failure.
+    /// No connection was made. A timeout is not one: a slow transcode holds its reply open.
+    nonisolated static func meansServerUnreachable(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain
+            && [NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed,
+                NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet].contains(ns.code)
+    }
+
+    /// Why an HLS start failed: the server's reason when it gave one, else how the last attempt ended.
     private func hlsStartFailure() -> PlayerError {
         var refusal = serverRefusal
         // A 404 on the file, or checkFiles marking it gone: both only explain a failure that already happened.
@@ -4430,7 +4448,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if refusal == nil || refusal?.reason == .transcodeRefused, fileGone {
             refusal = ServerRefusal(reason: .fileMissing)
         }
-        return refusal.map { .serverRefused($0.message) } ?? .loadFailed("HLS transcode session failed to start")
+        return refusal.map { .serverRefused($0.message) }
+            ?? transcodeStartTrouble
+            ?? .loadFailed("HLS transcode session failed to start")
     }
 
     /// The first variant playlist a master names, resolved against `baseURL`.
@@ -4449,11 +4469,25 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         return nil
     }
 
-    /// Check if a variant playlist has actual segments ready
-    private func checkVariantPlaylist(masterContent: String, baseURL: URL, headers: [String: String]) async -> Bool? {
+    nonisolated enum VariantCheck: Equatable {
+        case ready, noSegments
+        case failed(status: Int)
+    }
+
+    /// Whether a variant playlist lists segments, or the error the server gave for it.
+    nonisolated static func variantCheck(status: Int, body: Data) -> VariantCheck {
+        // 404 and 503 are how a transcode that has not started yet answers.
+        if status >= 400, status != 404, status != 503 { return .failed(status: status) }
+        guard status == 200, let content = String(data: body, encoding: .utf8),
+              content.contains("#EXTINF"),
+              [".mp4", ".ts", ".m4s"].contains(where: content.contains) else { return .noSegments }
+        return .ready
+    }
+
+    private func checkVariantPlaylist(masterContent: String, baseURL: URL, headers: [String: String]) async -> VariantCheck {
         guard let variant = Self.firstVariantURL(inMaster: masterContent, baseURL: baseURL) else {
             print("🎬 [HLSPreflight] No variant playlist URL found in master")
-            return nil
+            return .noSegments
         }
 
         var request = URLRequest(url: variant)
@@ -4466,26 +4500,11 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-
-            if let httpResponse = response as? HTTPURLResponse,
-               httpResponse.statusCode == 200,
-               let content = String(data: data, encoding: .utf8) {
-
-                // Check if variant playlist has actual segments
-                let hasSegments = content.contains("#EXTINF")
-                let hasMediaContent = content.contains(".mp4") || content.contains(".ts") || content.contains(".m4s")
-
-                if hasSegments && hasMediaContent {
-                    return true
-                } else {
-                    return false
-                }
-            } else {
-                return false
-            }
+            guard let http = response as? HTTPURLResponse else { return .noSegments }
+            return Self.variantCheck(status: http.statusCode, body: data)
         } catch {
             print("🎬 [HLSPreflight] Failed to fetch variant: \(error.localizedDescription)")
-            return false
+            return .noSegments
         }
     }
 

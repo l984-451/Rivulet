@@ -885,7 +885,7 @@ struct UniversalPlayerView: View {
 
     private func errorIcon(for error: PlayerError) -> String {
         switch error {
-        case .networkError, .loadFailed:
+        case .networkError, .loadFailed, .serverUnreachable:
             return "wifi.exclamationmark"
         case .codecUnsupported:
             return "film.fill"
@@ -895,7 +895,7 @@ struct UniversalPlayerView: View {
             return "exclamationmark.triangle.fill"
         case .serverTerminated:
             return "stop.circle.fill"
-        case .serverRefused:
+        case .serverRefused, .serverCouldNotPrepare:
             return "exclamationmark.icloud.fill"
         case .engineFailure(let kind, _):
             // Reuse the one engine-kind taxonomy instead of opening a third
@@ -911,7 +911,7 @@ struct UniversalPlayerView: View {
 
     private func errorIconColor(for error: PlayerError) -> Color {
         switch error {
-        case .networkError, .loadFailed:
+        case .networkError, .loadFailed, .serverUnreachable:
             return .orange
         case .codecUnsupported:
             return .red
@@ -922,9 +922,9 @@ struct UniversalPlayerView: View {
 
     private func errorTitle(for error: PlayerError) -> String {
         switch error {
-        case .networkError:
+        case .networkError, .serverUnreachable:
             return String(localized: "Connection Problem")
-        case .loadFailed:
+        case .loadFailed, .serverCouldNotPrepare:
             return String(localized: "Couldn't Load Video")
         case .codecUnsupported:
             return String(localized: "Format Not Supported")

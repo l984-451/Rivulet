@@ -339,6 +339,7 @@ final class PlaybackDiagnostics {
             default: return false
             }
         }
+        if let player = error as? PlayerError, player == .serverUnreachable || player == .serverCouldNotPrepare { return true }
         let ns = error as NSError
         return ns.domain == NSURLErrorDomain
             && [NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,

@@ -85,6 +85,25 @@ struct PosterViewCornerTests {
         }
     }
 
+    /// A cell starts as a 2:3 poster; TVPosterView must not keep that shape under a square cover.
+    @Test(arguments: [["album"], ["movie", "album"], ["album", "movie"], ["movie", "album", "movie"]], [false, true])
+    func changingShapeRestsTheArtworkAtItsTile(types: [String], laysOutBetween: Bool) throws {
+        let cell = PosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
+        for type in types {
+            if laysOutBetween { cell.layoutIfNeeded() }
+            var item = PlexMetadata()
+            item.type = type
+            cell.prepareForReuse()
+            cell.configure(item: item)
+        }
+        cell.layoutIfNeeded()
+        let art = types.last == "album" ? MediaRowMetrics.music.art : MediaRowMetrics.poster.art
+        let resting = cell.previewArtworkView.bounds.size
+        // Later models rest a poster a point short (259 for 260).
+        #expect(abs(resting.width - art.width) <= 1.01, "\(resting)")
+        #expect(abs(resting.height - art.height) <= 1.01, "\(resting)")
+    }
+
     @Test func unfocusCleanupResetsHostsWithoutWalkingOverlayEffects() throws {
         let cell = PosterCell(frame: CGRect(origin: .zero, size: MediaRowMetrics.poster.frame))
         let poster = try #require(cell.contentView.subviews.compactMap { $0 as? TVPosterView }.first)

@@ -347,6 +347,11 @@ final class PosterCell: UICollectionViewCell {
         if posterHeightConstraint.constant != host.height {
             posterWidthConstraint.constant = host.width
             posterHeightConstraint.constant = host.height
+            // TVPosterView sizes its image from the last layout's growth, so a square cover would
+            // rest 12 pt too large. A layout with no image clears that.
+            posterView.image = nil
+            hasArtwork = false
+            contentView.layoutIfNeeded()
         }
         if !hasArtwork { posterView.image = tileBlankArtwork }
     }

@@ -216,6 +216,16 @@ final class TrackPreferenceTests: XCTestCase {
         XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks)?.id, 1)
     }
 
+    /// #1016: a picked SDH SRT on a title with no SDH track still picks SRT, not the image track listed first.
+    func test_resolveSubtitle_noTrackWithPickedSDHFlag_keepsPickedFormat() {
+        let tracks = [
+            sub(1, lang: "eng", forced: false, hi: false, codec: "pgs"),
+            sub(2, lang: "eng", forced: false, hi: false, codec: "srt")
+        ]
+        let intent = SubtitleIntent.track(language: "eng", forced: false, hearingImpaired: true, codec: "srt")
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks)?.id, 2)
+    }
+
     /// Plex says "subrip", FFmpeg says "srt" — same codec.
     func testSubtitleCodecNormalization() {
         let tracks = [sub(1, lang: "eng", forced: false, hi: false, codec: "subrip")]

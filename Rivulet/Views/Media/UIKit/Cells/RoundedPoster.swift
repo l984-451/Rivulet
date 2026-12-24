@@ -23,9 +23,28 @@ extension TVPosterView {
     }
 }
 
+/// A view whose resting transform is a scale, which the focus clean-up passes restore instead of
+/// clearing. `PosterCell` scales the poster up past its clear border with one, and its overlay back.
+final class RestingScaleView: UIView {
+    let resting: CGAffineTransform
+
+    init(_ resting: CGAffineTransform) {
+        self.resting = resting
+        super.init(frame: .zero)
+        transform = resting
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
 nonisolated enum RoundedPoster {
     /// The resting corner, in points. Overlays on a poster use the same value.
     static let cornerRadius: CGFloat = 20
+
+    /// The corner drawn into poster artwork. A little rounder where the focus mask is on, whose
+    /// shine reads tighter than the artwork's corner.
+    static let posterCornerRadius: CGFloat = masksFocusEffectToContents ? 24 : cornerRadius
 
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
@@ -40,9 +59,14 @@ nonisolated enum RoundedPoster {
     static let masksFocusEffectToContents: Bool = {
         var system = utsname()
         guard uname(&system) == 0 else { return true }
-        let model = withUnsafeBytes(of: system.machine) {
+        var model = withUnsafeBytes(of: system.machine) {
             String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
         }
+        #if targetEnvironment(simulator)
+        // Current runtimes can't simulate the old models: RIVULET_APPLE_TV_MODEL stands in for one.
+        let environment = ProcessInfo.processInfo.environment
+        model = environment["RIVULET_APPLE_TV_MODEL"] ?? environment["SIMULATOR_MODEL_IDENTIFIER"] ?? model
+        #endif
         return needsFocusMask(model: model)
     }()
 
@@ -50,10 +74,34 @@ nonisolated enum RoundedPoster {
         model == "AppleTV5,3" || model == "AppleTV6,2"
     }
 
+    /// The share of each side kept as a clear border around the artwork, where the focus mask is on.
+    /// A tilted poster's image slides inside the system's clip, whose corner is ~6 pt on tvOS 26;
+    /// without the border the side it slides toward loses the drawn corner and looks square.
+    static let artworkInset: CGFloat = masksFocusEffectToContents ? 0.02 : 0
+
+    /// Scales the poster view up so the artwork inside the border keeps its size. A transform, not
+    /// a larger frame: TVPosterView's shine follows the frame it was laid out at.
+    static func borderScale(inset: CGFloat = artworkInset) -> CGAffineTransform {
+        let scale = 1 / (1 - 2 * inset)
+        return CGAffineTransform(scaleX: scale, y: scale)
+    }
+
+    /// TVPosterView's resting image view inside `host`: 20 pt off each end of the long side and
+    /// the same share, rounded up to whole points, off the short side (measured, tvOS 26).
+    @MainActor
+    static func restingContentSize(host: CGSize) -> CGSize {
+        let long = max(host.width, host.height), short = min(host.width, host.height)
+        let longInset = MediaRowMetrics.focusGrowth / 2
+        let shortInset = (longInset * short / long).rounded(.up)
+        let restLong = long - 2 * longInset, restShort = short - 2 * shortInset
+        return host.width >= host.height ? CGSize(width: restLong, height: restShort)
+                                         : CGSize(width: restShort, height: restLong)
+    }
+
     /// For overlays drawn over the poster, never the poster's image view (see the top).
     @MainActor
-    static func configureViewCorners(_ view: UIView) {
-        view.cornerConfiguration = .uniformCorners(radius: .fixed(cornerRadius))
+    static func configureViewCorners(_ view: UIView, radius: CGFloat = cornerRadius) {
+        view.cornerConfiguration = .uniformCorners(radius: .fixed(radius))
         view.layer.cornerCurve = .continuous
     }
 
@@ -79,16 +127,37 @@ nonisolated enum RoundedPoster {
 
     /// Image size, corner and scale for one tile.
     struct Shape: Sendable {
+        /// The whole image.
         let size: CGSize
+        /// The artwork inside `size`, past the clear border (`artworkInset`).
+        let box: CGRect
         let radius: CGFloat
         let scale: CGFloat
 
-        /// Fills the host size (the focused size TVPosterView scales the image to), so the
-        /// corner reads `cornerRadius` at rest and grows with the poster on focus.
-        @MainActor init(tile: MediaRowMetrics.Tile, scale: CGFloat) {
-            size = tile.hostSize
-            radius = RoundedPoster.cornerRadius * tile.hostSize.width / tile.art.width
-            self.scale = scale
+        /// Without the focus mask the image fills the host size (the focused size TVPosterView
+        /// scales the image to), so the corner reads `cornerRadius` at rest and grows with the
+        /// poster on focus.
+        ///
+        /// With it, the image is TVPosterView's resting image view (`restingContentSize`), in
+        /// whole points: TVPosterView sizes the artwork layer to the image's own aspect, reading
+        /// a fractional width short, but the shine's mask to the image view, so any other size
+        /// sets the shine off the artwork. The scale covers the focused size in steps of 0.2, which
+        /// keeps whole pixels for these tiles. `borderScale` brings the artwork back up to size.
+        @MainActor init(tile: MediaRowMetrics.Tile, scale: CGFloat,
+                        fitsImageView: Bool = RoundedPoster.masksFocusEffectToContents,
+                        inset: CGFloat = RoundedPoster.artworkInset) {
+            let host = tile.hostSize(restingAtArt: fitsImageView)
+            if fitsImageView {
+                size = RoundedPoster.restingContentSize(host: host)
+                let focused = host.height / size.height / (1 - 2 * inset)
+                self.scale = (scale * focused * 5).rounded(.up) / 5
+                radius = RoundedPoster.posterCornerRadius * size.width / tile.art.width * (1 - 2 * inset)
+            } else {
+                size = host
+                self.scale = scale
+                radius = RoundedPoster.posterCornerRadius * host.width / tile.art.width * (1 - 2 * inset)
+            }
+            box = CGRect(origin: .zero, size: size).insetBy(dx: size.width * inset, dy: size.height * inset)
         }
 
         fileprivate func key(_ url: URL) -> NSString {
@@ -101,12 +170,13 @@ nonisolated enum RoundedPoster {
         let format = UIGraphicsImageRendererFormat.layeredArtwork(scale: shape.scale)
         format.opaque = false
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: radius).addClip()
+            let box = shape.box
+            UIBezierPath(roundedRect: box, cornerRadius: radius).addClip()
             let srcW = CGFloat(source.width), srcH = CGFloat(source.height)
-            let fill = max(size.width / srcW, size.height / srcH)
+            let fill = max(box.width / srcW, box.height / srcH)
             let drawSize = CGSize(width: srcW * fill, height: srcH * fill)
-            UIImage(cgImage: source).draw(in: CGRect(x: (size.width - drawSize.width) / 2,
-                                                     y: (size.height - drawSize.height) / 2,
+            UIImage(cgImage: source).draw(in: CGRect(x: box.midX - drawSize.width / 2,
+                                                     y: box.midY - drawSize.height / 2,
                                                      width: drawSize.width, height: drawSize.height))
         }
     }

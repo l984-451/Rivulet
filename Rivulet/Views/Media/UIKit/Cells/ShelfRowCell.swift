@@ -518,8 +518,12 @@ final class ShelfRowCell: UICollectionViewCell {
 
     static func clearFocusAppearance(in view: UIView) {
         view.layer.removeAllAnimations()
-        if !view.transform.isIdentity { view.transform = .identity }
-        if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        if let scaled = view as? RestingScaleView {
+            scaled.transform = scaled.resting
+        } else {
+            if !view.transform.isIdentity { view.transform = .identity }
+            if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        }
         view.motionEffects.forEach { view.removeMotionEffect($0) }
         view.subviews.forEach { clearFocusAppearance(in: $0) }
     }

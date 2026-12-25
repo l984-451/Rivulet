@@ -184,10 +184,12 @@ extension BrowseStore {
     /// Whether any signed-in server has favorites, so Settings offers the rows.
     var offersFavorites: Bool { PersonalRows.offersFavorites(allProviders) }
 
-    /// Switching a row on or off. A row turned on goes last.
-    func setHomeRow(_ entry: HomeRowEntry, shown: Bool) {
-        if shown {
-            let entries = homeRowEntries
+    /// Switching a row on or off. A row turned on goes last, unless `keepingPlace` (one list of every row).
+    func setHomeRow(_ entry: HomeRowEntry, shown: Bool, keepingPlace: Bool = false) {
+        let entries = homeRowEntries
+        if keepingPlace {
+            HomeRowOrder.keep(entries.map(\.id))
+        } else if shown {
             HomeRowOrder.placeLast(entry.id, among: (entries.filter(\.isOn) + entries.filter { !$0.isOn }).map(\.id))
         }
         switch entry.kind {

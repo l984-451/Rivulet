@@ -78,8 +78,20 @@ enum PlexMusicMapper {
             trackCount: meta.leafCount,
             totalDuration: meta.duration.map { TimeInterval($0) / 1000 },
             genres: meta.Genre?.compactMap(\.tag) ?? [],
-            userState: userState(meta)
+            userState: userState(meta),
+            addedAt: date(meta.addedAt)
         )
+    }
+
+    private static func date(_ seconds: Int?) -> Date? {
+        seconds.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    /// `originallyAvailableAt` is a bare day: read it in the device's zone so the caption keeps the day.
+    static func releaseDate(_ day: String?) -> Date? {
+        guard let day else { return nil }
+        let style = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        return try? style.parse(day)
     }
 
     // MARK: - Track
@@ -134,7 +146,10 @@ enum PlexMusicMapper {
             artworkURL: PlexMediaMapper.artworkURL(playlist.composite, serverURL: serverURL, authToken: authToken),
             trackCount: playlist.leafCount ?? 0,
             duration: TimeInterval(playlist.duration ?? 0) / 1000,
-            isSmart: playlist.smart ?? false
+            isSmart: playlist.smart ?? false,
+            addedAt: date(playlist.addedAt),
+            lastPlayedAt: date(playlist.lastViewedAt),
+            updatedAt: date(playlist.updatedAt)
         )
     }
 
@@ -225,7 +240,9 @@ enum PlexMusicMapper {
                 track($0, providerID: providerID, serverURL: serverURL, authToken: authToken)
             },
             genres: meta.Genre?.compactMap(\.tag) ?? [],
-            contributors: contributors
+            contributors: contributors,
+            releaseDate: releaseDate(meta.originallyAvailableAt),
+            studio: meta.studio
         )
     }
 }

@@ -13,6 +13,8 @@ struct MacGeneralSettingsView: View {
     @State private var isClearing = false
     @State private var appIcon = AppIcon.current
     @State private var showingChangelog = false
+    @State private var yearInReview: YearInReviewSession?
+    @AppStorage(EasterEggs.key) private var easterEggs = true
     @State private var showingLicenses = false
     @State private var tips: [Product] = []
     @State private var spaceUsed: Int64?
@@ -52,7 +54,12 @@ struct MacGeneralSettingsView: View {
             Section {
                 LabeledContent("Version", value: MacChangelog.currentVersion)
                 LabeledContent("Changelog") { Button("Show…") { showingChangelog = true } }
+                // Home's Year in Review, also after it was removed from Home.
+                if easterEggs, let latest = YearInReviewStore.latest {
+                    LabeledContent("Year in Review") { Button("Show…") { yearInReview = latest } }
+                }
                 LabeledContent("Licenses") { Button("Show…") { showingLicenses = true } }
+                MacSendDiagnosticsRow()
                 if !tips.isEmpty {
                     LabeledContent("Leave a Tip") {
                         HStack {
@@ -79,7 +86,7 @@ struct MacGeneralSettingsView: View {
                 Task {
                     await MacArtworkCache.shared.clear()
                     URLCache.shared.removeAllCachedResponses()
-                    await PlexThumbnailService.shared.clearAllCache()
+                    PlexThumbnailService.shared.clearAllCache()
                     ArtworkTitleCheck.clearDisk()
                     await browse.watchStateDidChange()
                     isClearing = false
@@ -90,6 +97,10 @@ struct MacGeneralSettingsView: View {
             Text("Artwork and metadata are downloaded again as you browse.")
         }
         .sheet(isPresented: $showingChangelog) { MacChangelogSheet() }
+        .sheet(item: $yearInReview) { session in
+            YearInReviewPages(session: session) { MacImage(url: $0) }
+                .frame(minWidth: 960, idealWidth: 1120, minHeight: 600, idealHeight: 700)
+        }
         .sheet(isPresented: $showingLicenses) { MacLicensesSheet() }
         .task { tips = await TipJar.products() }
         .task { await measureSpace() }

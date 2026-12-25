@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// Settings > Playback: audio and subtitles, streaming quality, skip buttons, markers.
-/// Parity source: IOSPlaybackSettingsView (Downloads is iOS only).
+/// Parity source: IOSPlaybackSettingsView.
 struct MacPlaybackSettingsView: View {
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30
@@ -110,7 +110,7 @@ struct MacPlaybackSettingsView: View {
                         ForEach(DolbyVisionProfile7Mode.choices(dualLayerBuilt: false), id: \.self) { Text($0.title).tag($0) }
                     }
                 } footer: {
-                    Text("FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10.")
+                    Text("FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays its HDR10 base layer.")
                 }
             }
 

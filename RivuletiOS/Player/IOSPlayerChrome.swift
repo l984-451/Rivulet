@@ -31,6 +31,8 @@ struct IOSPlayerContextualAction {
     let action: () -> Void
     /// Shows a cancel button beside the capsule (the Up Next countdown).
     var cancel: (() -> Void)?
+    /// A Skip leaves the picture after a while; the controls still offer it (#768).
+    var fades = false
 }
 
 struct IOSPlayerFailure: Equatable {
@@ -78,7 +80,7 @@ struct IOSPlayerQuality {
 
 /// Touch chrome modelled on the iOS 26 system player: close and PiP top
 /// leading, AirPlay and mute top trailing, transport in the centre, title,
-/// scrubber and menus along the bottom. Always dark. A hardware keyboard gets
+/// scrubber and pickers along the bottom. Always dark. A hardware keyboard gets
 /// Space, Left, Right and Escape; a pointer brings the controls up by moving
 /// and is hidden over the picture while they are down.
 struct IOSPlayerChrome<Video: View, Trailing: View>: View {
@@ -104,8 +106,6 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
 
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30
-    @AppStorage(AudioSync.key) private var audioDelayMs = 0
-    @AppStorage(CaptionHeight.key) private var captionHeightUnits = 0
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var chromeVisible = true
     /// The capsule its close button hid; it still shows with the controls (#556).
@@ -116,11 +116,20 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @State private var bottomBarTop: CGFloat?
     @State private var topBarBottom: CGFloat?
     @State private var transportSize: CGSize = .zero
+    /// The controls' margins. The status bar hides with the controls, so these only grow
+    /// until the screen size changes; otherwise the controls slide as they fade.
+    @State private var controlInsets = EdgeInsets()
+    @State private var controlInsetsSize: CGSize = .zero
     @State private var pointerLocation: CGPoint?
+    @State private var showsSpeedSheet = false
+    @State private var showsQualitySheet = false
+    @State private var showsTracksSheet = false
+    /// Search for Subtitles opens its own sheet, so it waits for this one to close.
+    @State private var pendingSubtitleSearch: (() -> Void)?
 
     /// - Parameters:
-    ///   - rate: nil hides the speed menu (live).
-    ///   - quality: nil hides the quality menu (live).
+    ///   - rate: nil hides the speed button (live).
+    ///   - quality: nil hides the quality button (live).
     ///   - video: the picture and captions; receives the bottom bar's top edge
     ///     while the chrome is up, so captions can lift above it.
     ///   - trailing: host buttons for the bottom row (Live TV: Channels).
@@ -169,6 +178,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            // Inside the safe area, so it reads the insets around it.
+            Color.clear
+                .allowsHitTesting(false)
+                .onGeometryChange(for: ScreenInsets.self) { ScreenInsets($0) } action: { keepControlInsets($0) }
             video(chromeVisible ? bottomBarTop : nil)
                 .ignoresSafeArea()
 
@@ -186,6 +199,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             if let ripple { rippleView(ripple) }
 
             controls
+                .ignoresSafeArea()
                 .opacity(chromeVisible ? 1 : 0)
                 .allowsHitTesting(chromeVisible)
 
@@ -225,6 +239,19 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .onChange(of: contextualAction?.title) { _, title in
             if title == nil { hiddenAction = nil }
         }
+        .task(id: fadingAction) {
+            guard let fadingAction else { return }
+            try? await Task.sleep(for: MarkerSkipMode.buttonFadeDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { hiddenAction = fadingAction }
+        }
+    }
+
+    /// The Skip floating over the picture, which fades. VoiceOver keeps it.
+    private var fadingAction: String? {
+        guard let contextualAction, contextualAction.fades, !chromeVisible, !voiceOverEnabled,
+              hiddenAction != contextualAction.title else { return nil }
+        return contextualAction.title
     }
 
     // MARK: - Layout
@@ -264,6 +291,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
+        .padding(controlInsets)
         .background {
             LinearGradient(
                 stops: [
@@ -326,6 +354,33 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     }
 
     private static var bandClearance: CGFloat { 12 }
+
+    /// Rounded: after a rotation SwiftUI's sizes flicker by 1e-13, and taking that for a
+    /// new screen size lays the controls out forever (#984).
+    private nonisolated struct ScreenInsets: Equatable, Sendable {
+        let size: CGSize
+        let insets: EdgeInsets
+
+        init(_ proxy: GeometryProxy) {
+            func round(_ value: CGFloat) -> CGFloat { (value * 100).rounded() / 100 }
+            let i = proxy.safeAreaInsets
+            size = CGSize(width: round(proxy.size.width + i.leading + i.trailing),
+                          height: round(proxy.size.height + i.top + i.bottom))
+            insets = EdgeInsets(top: round(i.top), leading: round(i.leading),
+                                bottom: round(i.bottom), trailing: round(i.trailing))
+        }
+    }
+
+    private func keepControlInsets(_ screen: ScreenInsets) {
+        guard screen.size == controlInsetsSize else {
+            controlInsetsSize = screen.size
+            controlInsets = screen.insets
+            return
+        }
+        let new = screen.insets, old = controlInsets
+        controlInsets = EdgeInsets(top: max(old.top, new.top), leading: max(old.leading, new.leading),
+                                   bottom: max(old.bottom, new.bottom), trailing: max(old.trailing, new.trailing))
+    }
 
     /// Moves the centred transport just clear of iPhone Duo's fold while partly
     /// folded: trailing for a book fold, below for a laptop fold. Zero otherwise.
@@ -397,9 +452,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             scrubber
 
             HStack(spacing: 10) {
-                if let rate { speedMenu(rate) }
-                if let quality { qualityMenu(quality) }
-                if !audioTracks.isEmpty || !subtitleTracks.isEmpty { tracksMenu }
+                if let rate { speedButton(rate) }
+                if let quality { qualityButton(quality) }
+                if !audioTracks.isEmpty || !subtitleTracks.isEmpty { tracksButton }
                 trailing()
                 Spacer(minLength: 0)
             }
@@ -477,14 +532,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
     }
 
-    private func speedMenu(_ rate: Float) -> some View {
-        Menu {
-            Picker("Playback Speed", selection: Binding(get: { rate }, set: { value in interact { actions.setRate(value) } })) {
-                ForEach(Self.speeds, id: \.self) { speed in
-                    Text(Self.speedLabel(speed)).tag(speed)
-                }
-            }
-            .pickerStyle(.inline)
+    private func speedButton(_ rate: Float) -> some View {
+        Button {
+            hideTask?.cancel()
+            showsSpeedSheet = true
         } label: {
             Text(Self.speedLabel(rate))
                 .font(.subheadline.weight(.semibold).monospacedDigit())
@@ -493,19 +544,17 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Playback speed")
+        .accessibilityValue(Self.speedLabel(rate))
+        .sheet(isPresented: $showsSpeedSheet, onDismiss: scheduleHide) {
+            IOSPickSheet(title: "Playback Speed", choices: Self.speeds, selected: rate,
+                         name: Self.speedLabel, onSelect: actions.setRate)
+        }
     }
 
-    private func qualityMenu(_ quality: IOSPlayerQuality) -> some View {
-        Menu {
-            Picker("Quality", selection: Binding(
-                get: { quality.selected },
-                set: { value in interact { actions.selectQuality(value) } }
-            )) {
-                ForEach(quality.choices, id: \.self) { choice in
-                    Text(choice.label).tag(choice)
-                }
-            }
-            .pickerStyle(.inline)
+    private func qualityButton(_ quality: IOSPlayerQuality) -> some View {
+        Button {
+            hideTask?.cancel()
+            showsQualitySheet = true
         } label: {
             Text(quality.label)
                 .font(.subheadline.weight(.semibold))
@@ -516,38 +565,16 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Quality")
         .accessibilityValue(quality.label)
+        .sheet(isPresented: $showsQualitySheet, onDismiss: scheduleHide) {
+            IOSPickSheet(title: "Quality", choices: quality.choices, selected: quality.selected,
+                         name: \.label, onSelect: actions.selectQuality)
+        }
     }
 
-    private var tracksMenu: some View {
-        Menu {
-            if !audioTracks.isEmpty {
-                Picker("Audio", selection: Binding(
-                    get: { selectedAudioID },
-                    set: { id in if let id { interact { actions.selectAudio(id) } } }
-                )) {
-                    ForEach(audioTracks) { track in
-                        trackLabel(track).tag(Optional(track.id))
-                    }
-                }
-                .pickerStyle(.inline)
-                if let step = actions.stepAudioDelay { audioDelayControls(step) }
-            }
-            Picker("Subtitles", selection: Binding(
-                get: { selectedSubtitleID },
-                set: { id in interact { actions.selectSubtitle(id) } }
-            )) {
-                Text("Off").tag(Int?.none)
-                ForEach(subtitleTracks) { track in
-                    trackLabel(track).tag(Optional(track.id))
-                }
-            }
-            .pickerStyle(.inline)
-            if let search = actions.searchSubtitles {
-                Button { interact { search() } } label: {
-                    Label("Search for Subtitles", systemImage: "magnifyingglass")
-                }
-            }
-            subtitleHeightControls
+    private var tracksButton: some View {
+        Button {
+            hideTask?.cancel()
+            showsTracksSheet = true
         } label: {
             Image(systemName: selectedSubtitleID == nil ? "captions.bubble" : "captions.bubble.fill")
                 .font(.body.weight(.semibold))
@@ -555,52 +582,21 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("Audio and Subtitles")
-    }
-
-    /// − / value / + kept open while tapping, so the delay can be tuned by ear.
-    private func audioDelayControls(_ step: @escaping (Int) -> Void) -> some View {
-        Section("Audio Delay") {
-            ControlGroup {
-                Button { interact { step(-1) } } label: { Label("Earlier", systemImage: "minus") }
-                Button { interact { step(-audioDelayMs / AudioSync.stepMs) } } label: {
-                    Text(AudioSync.formatted(audioDelayMs))
-                }
-                .disabled(audioDelayMs == 0)
-                .accessibilityLabel("Reset audio delay")
-                Button { interact { step(1) } } label: { Label("Later", systemImage: "plus") }
-            }
-            .menuActionDismissBehavior(.disabled)
-        }
-    }
-
-    /// − / value / + for the global caption Height (#461), kept open while tapping.
-    private var subtitleHeightControls: some View {
-        Section("Subtitle Height") {
-            ControlGroup {
-                Button { interact { CaptionHeight.step(by: -1) } } label: { Label("Lower", systemImage: "minus") }
-                    .disabled(captionHeightUnits <= CaptionHeight.unitRange.lowerBound)
-                Button { interact { CaptionHeight.units = 0 } } label: {
-                    Text(CaptionHeight.formatted(captionHeightUnits))
-                }
-                .disabled(captionHeightUnits == 0)
-                .accessibilityLabel("Reset subtitle height")
-                Button { interact { CaptionHeight.step(by: 1) } } label: { Label("Higher", systemImage: "plus") }
-                    .disabled(captionHeightUnits >= CaptionHeight.unitRange.upperBound)
-            }
-            .menuActionDismissBehavior(.disabled)
-        }
-    }
-
-    @ViewBuilder
-    private func trackLabel(_ track: AetherPlayer.Track) -> some View {
-        let detail = track.detail
-        if detail.isEmpty || detail == track.name {
-            Text(track.name)
-        } else {
-            VStack(alignment: .leading) {
-                Text(track.name)
-                Text(detail)
-            }
+        .sheet(isPresented: $showsTracksSheet, onDismiss: {
+            scheduleHide()
+            pendingSubtitleSearch?()
+            pendingSubtitleSearch = nil
+        }) {
+            IOSTracksSheet(
+                audioTracks: audioTracks,
+                selectedAudioID: selectedAudioID,
+                subtitleTracks: subtitleTracks,
+                selectedSubtitleID: selectedSubtitleID,
+                onSelectAudio: { id in actions.selectAudio(id) },
+                onSelectSubtitle: { id in actions.selectSubtitle(id) },
+                searchSubtitles: actions.searchSubtitles.map { search in { pendingSubtitleSearch = search } },
+                stepAudioDelay: actions.stepAudioDelay
+            )
         }
     }
 
@@ -819,6 +815,190 @@ extension IOSPlayerChrome where Trailing == EmptyView {
             canPictureInPicture: canPictureInPicture, actions: actions,
             video: video, trailing: { EmptyView() }
         )
+    }
+}
+
+/// The audio and subtitle picks, a sheet rather than a menu: a menu that outgrows
+/// the screen scrolls, and its rows stopped committing the selection (#938).
+private struct IOSTracksSheet: View {
+    let audioTracks: [AetherPlayer.Track]
+    let selectedAudioID: Int?
+    let subtitleTracks: [AetherPlayer.Track]
+    let selectedSubtitleID: Int?
+    let onSelectAudio: (Int) -> Void
+    let onSelectSubtitle: (Int?) -> Void
+    var searchSubtitles: (() -> Void)?
+    var stepAudioDelay: ((Int) -> Void)?
+
+    @AppStorage(AudioSync.key) private var audioDelayMs = 0
+    @AppStorage(CaptionHeight.key) private var captionHeightUnits = 0
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !audioTracks.isEmpty {
+                    Section("Audio") {
+                        ForEach(audioTracks) { track in
+                            IOSTrackRow(track: track, isSelected: track.id == selectedAudioID) {
+                                onSelectAudio(track.id)
+                                dismiss()
+                            }
+                        }
+                    }
+                    if let step = stepAudioDelay {
+                        // Applies without closing: the delay is tuned by ear.
+                        Section("Audio Delay") {
+                            HStack {
+                                Button { step(-1) } label: { Label("Earlier", systemImage: "minus") }
+                                    .buttonStyle(.plain)
+                                Spacer()
+                                Button { step(-audioDelayMs / AudioSync.stepMs) } label: {
+                                    Text(AudioSync.formatted(audioDelayMs))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(audioDelayMs == 0)
+                                .accessibilityLabel("Reset audio delay")
+                                Spacer()
+                                Button { step(1) } label: { Label("Later", systemImage: "plus") }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                Section("Subtitles") {
+                    IOSTrackRow(name: String(localized: "Off"), detail: nil, isSelected: selectedSubtitleID == nil) {
+                        onSelectSubtitle(nil)
+                        dismiss()
+                    }
+                    ForEach(subtitleTracks) { track in
+                        IOSTrackRow(track: track, isSelected: track.id == selectedSubtitleID) {
+                            onSelectSubtitle(track.id)
+                            dismiss()
+                        }
+                    }
+                }
+                if let search = searchSubtitles {
+                    Section {
+                        Button {
+                            search()
+                            dismiss()
+                        } label: {
+                            Label("Search for Subtitles", systemImage: "magnifyingglass")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Section("Subtitle Height") {
+                    HStack {
+                        Button { CaptionHeight.step(by: -1) } label: { Label("Lower", systemImage: "minus") }
+                            .buttonStyle(.plain)
+                            .disabled(captionHeightUnits <= CaptionHeight.unitRange.lowerBound)
+                        Spacer()
+                        Button { CaptionHeight.units = 0 } label: {
+                            Text(CaptionHeight.formatted(captionHeightUnits))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(captionHeightUnits == 0)
+                        .accessibilityLabel("Reset subtitle height")
+                        Spacer()
+                        Button { CaptionHeight.step(by: 1) } label: { Label("Higher", systemImage: "plus") }
+                            .buttonStyle(.plain)
+                            .disabled(captionHeightUnits >= CaptionHeight.unitRange.upperBound)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Audio and Subtitles")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// One list of choices, for speed and quality: a sheet for the reason above (#938).
+private struct IOSPickSheet<Choice: Hashable>: View {
+    let title: LocalizedStringKey
+    let choices: [Choice]
+    let selected: Choice
+    let name: (Choice) -> String
+    let onSelect: (Choice) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(choices, id: \.self) { choice in
+                IOSTrackRow(name: name(choice), detail: nil, isSelected: choice == selected) {
+                    onSelect(choice)
+                    dismiss()
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// A track row, "Off", a speed or a quality: tapping commits the pick and closes the sheet.
+private struct IOSTrackRow: View {
+    let name: String
+    let detail: String?
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    init(name: String, detail: String?, isSelected: Bool, onSelect: @escaping () -> Void) {
+        self.name = name
+        self.detail = detail
+        self.isSelected = isSelected
+        self.onSelect = onSelect
+    }
+
+    init(track: AetherPlayer.Track, isSelected: Bool, onSelect: @escaping () -> Void) {
+        let detail = track.detail
+        self.init(
+            name: track.name,
+            detail: detail.isEmpty || detail == track.name ? nil : detail,
+            isSelected: isSelected,
+            onSelect: onSelect
+        )
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.tint)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

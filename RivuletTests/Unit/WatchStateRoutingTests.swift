@@ -59,4 +59,10 @@ final class WatchStateRoutingTests: XCTestCase {
             XCTFail("expected a throw")
         } catch {}
     }
+
+    func test_leavesNoSuccessor_isFalseOnlyForAnEpisode() {
+        XCTAssertTrue(WatchStateRouting.leavesNoSuccessor(JellyfinFixtures.mediaItem("m", kind: .movie)))
+        XCTAssertFalse(WatchStateRouting.leavesNoSuccessor(JellyfinFixtures.mediaItem("e", kind: .episode)),
+                       "the server puts the next episode in its place")
+    }
 }

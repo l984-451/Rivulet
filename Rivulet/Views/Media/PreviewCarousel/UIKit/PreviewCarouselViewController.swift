@@ -1439,6 +1439,8 @@ final class PreviewCarouselViewController: UIViewController {
         guard pagingAnimation == nil, !morphController.isAnimating else { return }
         backdropPlane.stopThemeVideo()
         state.beginExit()
+        // The page behind is about to show: have Home's Continue Watching current by then.
+        Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() }
         onPrepareDismiss(dismissSourceTarget)
         // Fly only when the centred card has a tile on screen to land on.
         if !entrySnapshots.isEmpty {

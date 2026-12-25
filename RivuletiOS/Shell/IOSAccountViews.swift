@@ -77,16 +77,17 @@ struct IOSShellArtwork<Placeholder: View>: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // Cached art draws on the first frame, so a toolbar avatar rebuilt on every page never flashes.
         ZStack {
-            if let image {
+            if let image = image ?? url.flatMap(IOSArtworkCache.shared.cachedImage(for:)) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 placeholder()
             }
         }
         .task(id: url) {
-            image = nil
-            guard let url, let loaded = await IOSArtworkCache.shared.image(for: url), !Task.isCancelled else { return }
+            image = url.flatMap(IOSArtworkCache.shared.cachedImage(for:))
+            guard image == nil, let url, let loaded = await IOSArtworkCache.shared.image(for: url), !Task.isCancelled else { return }
             image = loaded
         }
     }

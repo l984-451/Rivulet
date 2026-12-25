@@ -41,6 +41,13 @@ final class AboutCollectionCell: UICollectionViewCell {
     private let ratingsCard = AboutCardControl()
     private let ratingsGrid = RatingsGridView()
 
+    // Set in layoutSubviews: the cards share the row's width (see `cardWidths`).
+    private lazy var leftWidth = leftCard.widthAnchor.constraint(equalToConstant: Self.wideCard)
+    private lazy var rightWidth = rightCard.widthAnchor.constraint(equalToConstant: Self.narrowCard)
+    private lazy var ratingsWidth = ratingsCard.widthAnchor.constraint(equalToConstant: Self.wideCard)
+    private var synopsisText = ""
+    private var synopsisWidth: CGFloat = 0
+
     override init(frame: CGRect) {
         super.init(frame: frame)
 
@@ -140,17 +147,17 @@ final class AboutCollectionCell: UICollectionViewCell {
                                           constant: MediaRowMetrics.headerBaselineToArt + MediaRowMetrics.headerFont.descender),
             leftCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             leftCard.heightAnchor.constraint(equalToConstant: Self.cardHeight),
-            leftCard.widthAnchor.constraint(equalToConstant: Self.wideCard),
+            leftWidth,
 
             rightCard.topAnchor.constraint(equalTo: leftCard.topAnchor),
             rightCard.leadingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: MediaRowMetrics.tileGap),
             rightCard.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor),
-            rightCard.widthAnchor.constraint(equalToConstant: Self.narrowCard),
+            rightWidth,
 
             ratingsCard.topAnchor.constraint(equalTo: leftCard.topAnchor),
             ratingsCard.leadingAnchor.constraint(equalTo: rightCard.trailingAnchor, constant: MediaRowMetrics.tileGap),
             ratingsCard.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor),
-            ratingsCard.widthAnchor.constraint(equalToConstant: Self.wideCard),
+            ratingsWidth,
             ratingsGrid.topAnchor.constraint(equalTo: ratingsCard.topAnchor, constant: 22),
             ratingsGrid.leadingAnchor.constraint(equalTo: ratingsCard.leadingAnchor, constant: Self.cardPad),
             ratingsGrid.trailingAnchor.constraint(equalTo: ratingsCard.trailingAnchor, constant: -Self.cardPad),
@@ -186,9 +193,16 @@ final class AboutCollectionCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    // Apple's cards are 2 and 1 columns of the six-column grid (560 and 260), left-aligned, 300 tall.
-    // The ratings card is ours and takes two columns after them.
+    // The cards fill the row 2 : 1 : 2 (About, Common Sense, Ratings), or 2 : 1 without ratings.
+    // These are the starting widths until the row has its size.
     private static let narrowCard = MediaRowMetrics.gridWidth(columns: 6)
+
+    /// Widths of the About, Common Sense and Ratings cards across `rowWidth`.
+    static func cardWidths(rowWidth: CGFloat, showsRatings: Bool) -> (about: CGFloat, advisory: CGFloat, ratings: CGFloat) {
+        let gaps = MediaRowMetrics.tileGap * (showsRatings ? 2 : 1)
+        let unit = ((rowWidth - gaps) / (showsRatings ? 5 : 3)).rounded(.down)
+        return (2 * unit, unit, showsRatings ? 2 * unit : 0)
+    }
 
     /// The age card's text. A missing rating (or "N/A") reads "Unknown", never a made-up "NR";
     /// a server's real "NR" shows as sent.
@@ -211,12 +225,12 @@ final class AboutCollectionCell: UICollectionViewCell {
 
     /// The overview in Apple's 25 pt on a 32 pt pitch. Past five lines it is cut at a word and
     /// ends in a grey "MORE" (a label has no custom truncation token).
-    private static func synopsis(_ text: String) -> NSAttributedString {
+    private static func synopsis(_ text: String, cardWidth: CGFloat) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 32 - synopsisFont.lineHeight
         let attributes: [NSAttributedString.Key: Any] = [
             .font: synopsisFont, .foregroundColor: UIColor.white, .paragraphStyle: paragraph]
-        let width = wideCard - 2 * cardPad
+        let width = cardWidth - 2 * cardPad
         let limit = CGFloat(synopsisLines) * 32
         func fits(_ s: NSAttributedString) -> Bool {
             s.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
@@ -246,7 +260,9 @@ final class AboutCollectionCell: UICollectionViewCell {
         titleLabel.text = detail.item.title
         genresLabel.text = detail.genres.prefix(3).joined(separator: ", ")
         genresLabel.isHidden = detail.genres.isEmpty
-        synopsisLabel.attributedText = Self.synopsis(detail.item.overview ?? "")
+        synopsisText = detail.item.overview ?? ""
+        synopsisWidth = 0
+        setNeedsLayout()
 
         let advisory = detail.contentAdvisory
         if let a = advisory, a.hasAny {
@@ -277,6 +293,21 @@ final class AboutCollectionCell: UICollectionViewCell {
         ratingsGrid.configure(detail.ratings)
         ratingsCard.isHidden = detail.ratings.isEmpty
         ratingsCard.selectable = !detail.ratings.isEmpty
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard contentView.bounds.width > 0 else { return }
+        let widths = Self.cardWidths(rowWidth: contentView.bounds.width, showsRatings: !ratingsCard.isHidden)
+        leftWidth.constant = widths.about
+        rightWidth.constant = widths.advisory
+        ratingsWidth.constant = widths.ratings
+        // The "MORE" cut is measured at the card's real width.
+        if widths.about != synopsisWidth {
+            synopsisWidth = widths.about
+            synopsisLabel.attributedText = Self.synopsis(synopsisText, cardWidth: widths.about)
+        }
+        super.layoutSubviews()
     }
 
     private func presentRatings() {

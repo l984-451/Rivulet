@@ -31,12 +31,13 @@ nonisolated struct JFUser: Decodable, Sendable {
     let name: String?
 }
 
-/// `Users/Me`, read for the deletion and recording rights in its policy and the libraries kept off Home.
+/// `Users/Me`, read for the deletion and recording rights in its policy and what the user keeps off Home.
 nonisolated struct JFUserWithPolicy: Decodable, Sendable {
     let policy: Policy?
     let configuration: Configuration?
     nonisolated struct Configuration: Decodable, Sendable {
         let latestItemsExcludes: [String]?
+        let hidePlayedInLatest: Bool?
     }
     nonisolated struct Policy: Decodable, Sendable {
         let isAdministrator: Bool?
@@ -218,6 +219,11 @@ nonisolated struct JFPlaybackInfoResponse: Decodable, Sendable {
 nonisolated struct JFMediaSource: Decodable, Sendable {
     let id: String?
     let name: String?
+    let type: String?               // Default, Grouping, Placeholder (nothing to play)
+    /// Only AIOStreams sends this, on each version of a title.
+    let aiostreams: JFAIOStreamsVersion?
+    /// Set when the server knows the file is 3D (HalfSideBySide, FullTopAndBottom, MVC, ...).
+    let video3DFormat: String?
     let container: String?
     let size: Int64?
     let bitrate: Int?
@@ -229,6 +235,10 @@ nonisolated struct JFMediaSource: Decodable, Sendable {
     let mediaStreams: [JFMediaStream]?
     let defaultAudioStreamIndex: Int?
     let defaultSubtitleStreamIndex: Int?
+}
+
+nonisolated struct JFAIOStreamsVersion: Decodable, Sendable {
+    let id: String?
 }
 
 nonisolated struct JFMediaStream: Decodable, Sendable {

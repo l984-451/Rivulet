@@ -800,7 +800,7 @@ struct IOSPlexErrorView: View {
     let message: String
     var offersDownloads = false
     let retry: () async -> Void
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @Environment(\.openDownloads) private var openDownloads
 
     var body: some View {

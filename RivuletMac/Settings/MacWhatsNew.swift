@@ -8,6 +8,78 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.4.2 (147)", [
+            "Search your artists, albums and songs from the top of each music list",
+            "Versions list each file's name and details, and Home's hero has them too",
+            "The Skip button fades after 8 seconds and stays in the player's controls",
+            "Rivulet is available in Russian. @romartobashey",
+            "## Fixes",
+            "Play on AIOStreams picks the version with your addon subtitles",
+            "Up Next plays an episode stored on a sleeping hard drive",
+            "A bad sign-in from Plex no longer leaves Home empty until a restart",
+            "Continue Watching keeps a show's logo when signs in the art name it",
+            "Collections load from older Plex servers",
+        ]),
+        ("1.4.1 (144)", [
+            "Download songs, albums and playlists to listen offline",
+            "Your Plex Watchlist has its own page in the sidebar",
+            "New Theme Music setting in Settings > Home plays a show's theme on its details",
+            "## Fixes",
+            "Launched away from home, Rivulet no longer waits on your home Plex address",
+        ]),
+        ("1.4.1 (143)", [
+            "## Fixes",
+            "Plex playback no longer stops when the server rechecks its bandwidth",
+        ]),
+        ("1.4.1 (142)", [
+            "Download movies and episodes to watch offline, under Downloads in the sidebar",
+            "Rivulet is available in Simplified and Traditional Chinese",
+            "German covers the newest screens and settings. @DennisR-git",
+            "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",
+            "Updated AetherEngine to 7.83.0",
+            "## Fixes",
+            "Subtitles keep the format you picked, such as SRT, in every subtitle mode",
+        ]),
+        ("1.4.1 (141)", [
+            "Send Diagnostics, in Settings > General, sends a report to help fix a bug",
+            "## Fixes",
+            "Plex videos playing directly no longer stall a few minutes in",
+            "Playback that stops by itself now restarts or plays through the server",
+            "Auto quality measures fast connections correctly and plays them directly",
+        ]),
+        ("1.4.1 (140)", [
+            "## Fixes",
+            "Picture in Picture no longer crashes when the next video starts",
+            "Playback waits longer for a hard drive that is still spinning up",
+            "Subtitles set to Off or Forced Only stay set when Closed Captions + SDH is on",
+            "A title with a 3D version plays its 2D version first",
+            "Live TV guides and playlists that some providers format oddly load again",
+            "Plex clips play, and subtitle search works on more Plex servers",
+        ]),
+        ("1.4.1 (139)", [
+            "## Fixes",
+            "Plex Live TV and HDHomeRun channels no longer hang when subtitles are on",
+            "Subtitle and audio names match the right track on AIOStreams servers",
+        ]),
+        ("1.4.0 (138)", [
+            "Continue Watching refreshes sooner after you watch something",
+            "The delete prompt names the show, season and episode",
+            "## Fixes",
+            "Discover no longer fails to load on some Macs",
+            "The Home hero no longer shows titles you have deleted or finished",
+            "Turning subtitles off in the player returns to your Foreign Audio setting",
+        ]),
+        ("1.4.0 (137)", [
+            "A few new surprises are hiding in Rivulet",
+        ]),
+        ("1.4.0 (135)", [
+            "Music for your Plex, Jellyfin and Emby libraries, with media keys",
+            "Discover has its own tab, with a hero, For You and Watchlist buttons. @priyanshuppal",
+            "The player shows video details, like the Dolby Vision profile",
+            "Switch between Jellyfin and Emby users. @DennisR-git",
+            "Choose how Dolby Vision Profile 7 plays in Settings",
+            "Updated AetherEngine to 7.78.0",
+        ]),
         ("1.3.1 (134)", [
             "## Fixes",
             "Playback no longer fills gigabytes of disk space",

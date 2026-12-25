@@ -62,6 +62,7 @@ nonisolated struct EmbyUser: Decodable, Sendable {
 
     nonisolated struct Configuration: Decodable, Sendable {
         let latestItemsExcludes: [EmbyID]?
+        let hidePlayedInLatest: Bool?
     }
 
     nonisolated struct Policy: Decodable, Sendable {
@@ -244,6 +245,8 @@ nonisolated struct EmbyMediaSource: Decodable, Sendable {
     let itemId: EmbyID?
     let name: String?
     let path: String?
+    /// Set when the server knows the file is 3D (HalfSideBySide, FullTopAndBottom, MVC, ...).
+    let video3DFormat: String?
     let container: String?
     let size: Int64?
     let bitrate: Int?

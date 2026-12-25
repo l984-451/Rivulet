@@ -75,7 +75,7 @@ private struct MacLibraryRecommendedView: View {
                 MacHeroFeed(rows: rows, heroItems: heroItems, banners: [])
                     .safeAreaPadding(.top, heroItems.isEmpty ? 20 : 0)
             } else if let error {
-                MacErrorView(title: "Couldn't Load Recommended", message: error) { await reload() }
+                MacErrorView(title: "Couldn't Load Recommended", message: error, offersDownloads: true) { await reload() }
             } else if isLoading || loadedRevision == nil {
                 ProgressView()
             } else {
@@ -164,7 +164,7 @@ private struct MacLibraryBrowseView: View {
     var body: some View {
         Group {
             if slots.slots.isEmpty, let error {
-                MacErrorView(title: "Couldn't Load Library", message: error) { await restart() }
+                MacErrorView(title: "Couldn't Load Library", message: error, offersDownloads: true) { await restart() }
             } else if slots.slots.isEmpty, !slots.claimedPages.isEmpty, !isFetchingFirstPage {
                 ContentUnavailableView(unwatchedOnly ? "Nothing Unwatched" : "No Items", systemImage: library.icon)
             } else if slots.slots.isEmpty {

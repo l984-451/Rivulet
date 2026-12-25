@@ -113,7 +113,7 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
     private func libraryQuery(_ library: MediaLibrary, sort: SortOption, itemTypes: String? = nil,
                               filter: LibraryFilter = .none) -> [URLQueryItem] {
         let (sortBy, order) = Self.sortParameters(sort)
-        var query = [
+        let query = [
             URLQueryItem(name: "parentId", value: library.id),
             URLQueryItem(name: "recursive", value: "true"),
             URLQueryItem(name: "includeItemTypes", value: itemTypes ?? Self.itemTypes(for: library.kind)),
@@ -163,12 +163,29 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
     }
 
     /// A row's See All. Only Recently Added pages: its key is the library listing newest first, which
-    /// `Items/Latest` cannot page. The first rows can differ from `Latest`'s grouping.
+    /// `Items/Latest` cannot page.
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
+        try await hubPage(hub, page: page, filter: .none)
+    }
+
+    /// `Latest` leaves out watched titles unless the user turned that off, so its next pages do too.
+    /// It keeps played albums whatever the setting (measured).
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
+        let itemTypes = hub.pagingKey.flatMap { URLComponents(string: $0) }?.queryItems?
+            .first { $0.name.lowercased() == "includeitemtypes" }?.value
+        guard itemTypes != Self.itemTypes(for: .music) else { return try await hubPage(hub, page: page) }
+        let me: JFUserWithPolicy = try await client.get("Users/Me")
+        return try await hubPage(hub, page: page,
+                                 filter: LibraryFilter(unwatchedOnly: me.configuration?.hidePlayedInLatest ?? true))
+    }
+
+    var rowsGroupByShow: Bool { true }
+
+    private func hubPage(_ hub: MediaHub, page: Page, filter: LibraryFilter) async throws -> PagedResult<MediaItem> {
         guard let key = hub.pagingKey, let components = URLComponents(string: key) else {
             return PagedResult(items: page.offset == 0 ? hub.items : [], total: hub.items.count, nextPage: nil)
         }
-        return try await listing(components.queryItems ?? [], page: page, path: components.path)
+        return try await listing((components.queryItems ?? []) + Self.filterQuery(filter), page: page, path: components.path)
     }
 
     /// Show -> seasons, season -> episodes, anything else -> direct children.
@@ -419,14 +436,14 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
                                        pagingKey: recentlyAddedKey(library))
     }
 
-    /// The library listing newest first as a relative request, the items `Latest` returns: a TV
-    /// library's are episodes (measured on 12.1), a mixed one's are the leaf types.
+    /// The library listing in `Latest`'s order as a relative request: a TV library's shows by their
+    /// newest episode (measured on 12.1), a mixed library's leaf types by their own date.
     private func recentlyAddedKey(_ library: MediaLibrary) -> String? {
         var components = URLComponents()
         components.path = "Items"
         components.queryItems = libraryQuery(
-            library, sort: .addedAtDesc,
-            itemTypes: library.kind == .mixed ? Self.mixedLatestTypes : library.kind == .shows ? "Episode" : nil)
+            library, sort: library.kind == .shows ? .lastContentAddedDesc : .addedAtDesc,
+            itemTypes: library.kind == .mixed ? Self.mixedLatestTypes : nil)
         return components.string
     }
 
@@ -699,10 +716,8 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
         let sources = response.mediaSources ?? []
         // No sources and an ErrorCode: the server said no (not allowed, stream limit).
         if sources.isEmpty, let refusal = ServerRefusal(playbackErrorCode: response.errorCode) { throw refusal }
-        let ranked = sources.map {
-            JellyfinMediaMapper.mediaSource($0, itemID: itemRef.itemID, playSessionID: response.playSessionId,
-                                            baseURL: baseURL, token: token)
-        }
+        let ranked = JellyfinMediaMapper.mediaSources(sources, itemID: itemRef.itemID, playSessionID: response.playSessionId,
+                                                      baseURL: baseURL, token: token)
         // The cap picks a version that fits before the server decides how to play it.
         let pickedID = VersionRanking.choose(sourceID.map(VersionChoice.source) ?? .best, from: ranked,
                                              capKbps: maxBitrate.map { $0 / 1000 })?.id

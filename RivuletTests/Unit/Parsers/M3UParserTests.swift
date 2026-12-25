@@ -56,6 +56,12 @@ final class M3UParserTests: XCTestCase {
         XCTAssertEqual(channels.count, 1)
     }
 
+    func testAcceptsLeadingByteOrderMark() async throws {
+        let content = "\u{FEFF}#EXTM3U\n#EXTINF:-1,Channel One\nhttp://example.com/stream1.m3u8"
+        let channels = try await parser.parse(content: content)
+        XCTAssertEqual(channels.count, 1)
+    }
+
     // MARK: - Basic Parsing Tests
 
     func testParsesBasicPlaylist() async throws {

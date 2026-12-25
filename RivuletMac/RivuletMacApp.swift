@@ -18,6 +18,10 @@ struct RivuletMacApp: App {
         MacDebugSeed.seedSession()
         #endif
         HostPlatform.installAppKit()
+        ClientHost.offline = DownloadOfflineHost()
+        DownloadHost.freeSpace = {
+            (try? $0.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        }
         // Before the session below touches `MusicQueue.shared`.
         MusicHost.installMac()
         ClientHost.prefetchImage = { _ = await MacArtworkCache.shared.image(for: $0) }
@@ -43,6 +47,8 @@ struct RivuletMacApp: App {
         _ = LiveTVDataStore.shared
         CloudSync.shared.start()
         TipJar.start()
+        // Reattaches the background session and resumes unfinished downloads.
+        DownloadCenter.shared.start()
         LiveTVDataStore.shared.startBackgroundPreload()
 
         #if !DEBUG

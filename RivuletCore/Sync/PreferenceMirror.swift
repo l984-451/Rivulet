@@ -5,7 +5,7 @@ import CryptoKit
 import Foundation
 
 /// The slice of `NSUbiquitousKeyValueStore` the mirror uses, so tests can use a dictionary.
-protocol KeyValueStore: AnyObject {
+protocol KeyValueStore: AnyObject, Sendable {
     func object(forKey key: String) -> Any?
     /// nil removes the key.
     func set(_ value: Any?, forKey key: String)
@@ -48,8 +48,9 @@ final class PreferenceMirror {
     }
 
     /// One pass over every synced key. Returns the keys the cloud changed here, for readers that cache.
+    /// Off the main actor: the store reads are synchronous XPC to `cloudd`, which can block it.
     @discardableResult
-    func reconcile() -> Set<String> {
+    nonisolated func reconcile() -> Set<String> {
         let saved = defaults.dictionary(forKey: SyncCatalog.stateKey) as? [String: String] ?? [:]
         let savedHeld = defaults.dictionary(forKey: SyncCatalog.heldKey) as? [String: String] ?? [:]
         var agreed = saved
@@ -111,7 +112,7 @@ final class PreferenceMirror {
 
     /// The Apple account changed: forget what was agreed, and keep every value this device has out of the
     /// new account until it is changed here. The new account's values still come in.
-    func holdLocalValues() {
+    nonisolated func holdLocalValues() {
         resetState()
         let persisted = defaults.persistentDomain(forName: domain) ?? [:]
         var held: [String: String] = [:]
@@ -122,11 +123,11 @@ final class PreferenceMirror {
     }
 
     /// Forget what was agreed, so the next pass adopts afresh.
-    func resetState() {
+    nonisolated func resetState() {
         defaults.removeObject(forKey: SyncCatalog.stateKey)
     }
 
-    private func push(_ value: Any, forKey key: String) -> Bool {
+    nonisolated private func push(_ value: Any, forKey key: String) -> Bool {
         guard SyncCatalog.fitsKVS(key: key) else {
             DiagLog.error(.sync, "Key too long for iCloud, left on this device: \(key.prefix(40))")
             return false
@@ -141,7 +142,7 @@ final class PreferenceMirror {
     }
 
     /// An empty string, list or table, or JSON data holding one. Numbers and flags are never empty.
-    private static func isEmpty(_ value: Any) -> Bool {
+    nonisolated private static func isEmpty(_ value: Any) -> Bool {
         switch value {
         case let string as String: return string.isEmpty
         case let array as [Any]: return array.isEmpty

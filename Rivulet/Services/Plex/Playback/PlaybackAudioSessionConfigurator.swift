@@ -111,6 +111,7 @@ enum PlaybackAudioSessionConfigurator {
 
         do {
             try session.setActive(true)
+            AudioRouteCache.refresh()
             lastActivationTimestamp = now
             lastActivationModeRawValue = mode.rawValue
             do {
@@ -125,8 +126,7 @@ enum PlaybackAudioSessionConfigurator {
                     playerDebugLog("🎵 \(owner): Could not enable multichannel content support: \(error.localizedDescription)")
                 }
             }
-            let routeType = session.currentRoute.outputs.first?.portType.rawValue ?? "unknown"
-            playerDebugLog("🎵 \(owner): Audio session active (route: \(routeType), policy: \(usingLongFormPolicy ? preferredPolicyName : "default"))")
+            playerDebugLog("🎵 \(owner): Audio session active (policy: \(usingLongFormPolicy ? preferredPolicyName : "default"))")
             Task { @MainActor in
                 AudioRouteDiagnostics.shared.start(owner: owner)
                 AudioRouteDiagnostics.shared.logCurrentRoute(owner: owner, reason: "activate_playback_session")
@@ -137,8 +137,7 @@ enum PlaybackAudioSessionConfigurator {
     }
 
     static func isAirPlayRouteActive() -> Bool {
-        let session = AVAudioSession.sharedInstance()
-        return session.currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+        AudioRouteCache.current.isAirPlay
     }
 
     static func recommendedAudioPolicy(for snapshot: RouteAudioSnapshot) -> RouteAudioPolicy {
@@ -238,38 +237,6 @@ enum PlaybackAudioSessionConfigurator {
             return "airplay_max_output_channels_\(snapshot.maximumOutputChannels)"
         }
         return "airplay_stereo_only"
-    }
-
-    static func currentRouteAudioSnapshot(owner: String, reason: String) -> RouteAudioSnapshot {
-        let session = AVAudioSession.sharedInstance()
-        let outputTypes = session.currentRoute.outputs.map(\.portType.rawValue)
-        let outputNames = session.currentRoute.outputs.map(\.portName)
-        let supportsMultichannel: Bool
-        if #available(tvOS 15.0, iOS 15.0, *) {
-            supportsMultichannel = session.supportsMultichannelContent
-        } else {
-            supportsMultichannel = false
-        }
-
-        let snapshot = RouteAudioSnapshot(
-            isAirPlay: session.currentRoute.outputs.contains(where: { $0.portType == .airPlay }),
-            maximumOutputChannels: session.maximumOutputNumberOfChannels,
-            sampleRate: session.sampleRate,
-            supportsMultichannelContent: supportsMultichannel,
-            outputPortTypes: outputTypes,
-            outputPortNames: outputNames
-        )
-
-        playerDebugLog(
-            "🎵 [RouteSnapshot] owner=\(owner) reason=\(reason) " +
-            "airPlay=\(snapshot.isAirPlay) maxOutCh=\(snapshot.maximumOutputChannels) " +
-            "sampleRate=\(String(format: "%.0f", snapshot.sampleRate)) " +
-            "supportsMultichannel=\(snapshot.supportsMultichannelContent) " +
-            "policyReason=\(policyDecisionReason(for: snapshot)) " +
-            "outputs=\(snapshot.outputPortTypes.joined(separator: ",")) " +
-            "names=\(snapshot.outputPortNames.joined(separator: ","))"
-        )
-        return snapshot
     }
 }
 

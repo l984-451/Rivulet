@@ -45,6 +45,24 @@ enum MusicActions {
 
     static func cancelPendingPlay() { pendingPlay?.cancel() }
 
+    /// An album's or artist's tracks from the server; when it can't answer, the ones downloaded.
+    static func tracks(under ref: MediaItemRef, artist: Bool = false) async throws -> [MusicTrack] {
+        var failure: Error?
+        do {
+            if let provider = registry.provider(for: ref) {
+                let found = artist ? try await provider.allTracks(for: ref) : try await provider.tracks(for: ref)
+                if !found.isEmpty { return found }
+            }
+        } catch {
+            failure = error
+        }
+        let saved = MusicHost.downloadedMusic().tracks.filter { (artist ? $0.artistRef : $0.albumRef) == ref }
+        if saved.isEmpty, let failure { throw failure }
+        return saved.sorted {
+            ($0.albumTitle ?? "", $0.discNumber ?? 1, $0.trackNumber ?? 0) < ($1.albumTitle ?? "", $1.discNumber ?? 1, $1.trackNumber ?? 0)
+        }
+    }
+
     /// Play, Shuffle and a row tap on a page of `loaded` tracks (an album, or a playlist with every page in).
     static func play(tracks loaded: [MusicTrack], shuffled: Bool = false, startingAt index: Int = 0) {
         play({ loaded }, shuffled: shuffled, startingAt: index)

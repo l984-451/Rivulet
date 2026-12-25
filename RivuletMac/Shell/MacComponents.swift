@@ -641,7 +641,11 @@ struct MacServerFailureBanner: View {
 struct MacErrorView: View {
     let title: LocalizedStringKey
     let message: String
+    /// Home and Library also offer the Downloads list when there is something in it.
+    var offersDownloads = false
     let retry: () async -> Void
+    @ObservedObject private var downloads = DownloadCenter.shared
+    @Environment(\.macSelect) private var select
 
     var body: some View {
         ContentUnavailableView {
@@ -650,6 +654,9 @@ struct MacErrorView: View {
             Text(message)
         } actions: {
             Button("Retry") { Task { await retry() } }
+            if offersDownloads, !downloads.visibleRecords.isEmpty {
+                Button("Go to Downloads") { select(.downloads) }
+            }
         }
     }
 }

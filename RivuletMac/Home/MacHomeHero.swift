@@ -19,6 +19,7 @@ struct MacHomeHero: View {
     @State private var hovering = false
     @State private var inView = true
     @State private var isPaging = false
+    @State private var menuOpen = false
 
     /// Share of the page travel the artwork lags behind, as on iOS and tvOS.
     private static let parallax: CGFloat = 0.3
@@ -66,6 +67,9 @@ struct MacHomeHero: View {
             .frame(width: width, height: height)
             .environment(\.colorScheme, .dark)
             .onHover { hovering = $0 }
+            // The pointer leaves the hero for an open menu.
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in menuOpen = false }
             .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
             // Keyed on the shown page, so any move restarts the wait and a refresh that drops it re-seats.
             .task(id: "\(current.ref.providerID)|\(current.ref.itemID)|\(items.count)|\(hovering)|\(autoAdvances)") {
@@ -78,8 +82,8 @@ struct MacHomeHero: View {
         }
     }
 
-    /// Rotation waits while the hero is out of view, under the player, or the app is not active.
-    private var autoAdvances: Bool { inView && !playback.isPresented && scenePhase == .active }
+    /// Rotation waits while the hero is out of view, under the player, a menu is open, or the app is not active.
+    private var autoAdvances: Bool { inView && !menuOpen && !playback.isPresented && scenePhase == .active }
 
     private func page(by step: Int) {
         guard items.count > 1 else { return }
@@ -121,6 +125,10 @@ struct MacHomeHero: View {
             .scrollIndicators(.never)
             .scrollPosition(id: $selection)
             .onScrollPhaseChange { _, phase in isPaging = phase != .idle }
+            // A title added or dropped ahead of the shown page keeps the old offset, under the wrong title; re-seat it.
+            .onChange(of: items.map(\.id)) {
+                if let selection { reader.scrollTo(selection, anchor: .leading) }
+            }
             // A window resize keeps the old offset; re-seat the shown page.
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, _ in
                 if let selection { reader.scrollTo(selection, anchor: .leading) }
@@ -287,6 +295,9 @@ private struct MacHeroControls: View {
                 }
                 Button { open(.detail(target)) } label: { Label("Details", systemImage: "info.circle") }
                     .buttonStyle(.bordered)
+                if target.hasVersionChoice, IOSPlaybackGate.canPlay(target.ref) {
+                    MacHeroVersionMenu(item: target)
+                }
             }
             .controlSize(.large)
         }

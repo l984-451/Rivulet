@@ -45,6 +45,17 @@ final class EmbyClientTests: XCTestCase {
         XCTAssertEqual(server.headerProblems, [])
     }
 
+    private struct DecodeThread: Decodable, Sendable {
+        let isMain: Bool
+        init(from decoder: Decoder) throws { isMain = pthread_main_np() != 0 }
+    }
+
+    func test_get_decodesOffTheMainThread() async throws {
+        server.respond("/Items", body: "{}")
+        let decoded: DecodeThread = try await client().get("Items")
+        XCTAssertFalse(decoded.isMain)
+    }
+
     // MARK: - URLs
 
     func test_url_neverAddsOrStripsEmbyPrefix() async throws {

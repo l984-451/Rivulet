@@ -336,6 +336,25 @@ final class PlexAuthManagerTests: XCTestCase {
         XCTAssertNil(lan("https://plex.example.com"))
     }
 
+    // Away from home the LAN probes only time out; the first direct answer must not wait on them.
+    func testPriorityWinner() {
+        func win(_ results: [Int: String?], _ count: Int, firstAnswerBelow: Int = 0) -> String? {
+            PlexAuthManager.priorityWinner(results, count: count, firstAnswerBelow: firstAnswerBelow)
+        }
+        let failed: String? = nil
+        // Strict: local (0) still probing holds remote (1).
+        XCTAssertNil(win([1: "remote"], 3))
+        XCTAssertEqual(win([0: failed, 1: "remote"], 2), "remote")
+        XCTAssertEqual(win([0: "local", 1: "remote"], 2), "local")
+        // First answer among the direct chains (0, 1) wins at once.
+        XCTAssertEqual(win([1: "remote"], 3, firstAnswerBelow: 2), "remote")
+        XCTAssertEqual(win([0: "local", 1: "remote"], 3, firstAnswerBelow: 2), "local")
+        // Relay (2) still waits for every direct chain.
+        XCTAssertNil(win([0: failed, 2: "relay"], 3, firstAnswerBelow: 2))
+        XCTAssertEqual(win([0: failed, 1: failed, 2: "relay"], 3, firstAnswerBelow: 2), "relay")
+        XCTAssertNil(win([0: failed, 1: failed], 2, firstAnswerBelow: 2))
+    }
+
     // The trust rule shared by the API session and the player (#337)
     func testTrustsServer_neverWithoutAServerTrust() {
         // The old rule passed these on host or port alone.

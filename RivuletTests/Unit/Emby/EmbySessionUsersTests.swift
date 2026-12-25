@@ -151,10 +151,10 @@ final class EmbySessionUsersTests: XCTestCase {
         respondWithKid()
         kidIsSignedIn()
         try await EmbySession.addUser(username: "kid", password: "", transport: kidServer.transport)
-        let before = SyncedAccountKind.emby.export()
+        let before = await SyncedAccountKind.emby.export()
 
         await EmbySession.switchUser(to: kidID, transport: kidServer.transport)
-        let after = SyncedAccountKind.emby.export()
+        let after = await SyncedAccountKind.emby.export()
 
         XCTAssertEqual(EmbySession.account?.userID, kidID)
         XCTAssertEqual(before, after, "the vault entry is byte for byte what it was")

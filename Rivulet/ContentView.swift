@@ -44,6 +44,7 @@ struct ContentView: View {
                         .ignoresSafeArea()
                 }
             }
+        .onChange(of: splashGone, initial: true) { _, gone in if gone { ExtrasStage.playSeasonal() } }
         .onChange(of: authManager.hasCredentials) { _, hasCredentials in
             splashLog.info("hasCredentials changed to \(hasCredentials)")
             if !hasCredentials && !ServerDataStore.shared.isSignedIn {

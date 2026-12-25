@@ -21,6 +21,9 @@ nonisolated struct PlexPlaylist: Decodable, Hashable, Sendable {
     let leafCount: Int?
     let duration: Int?
     let smart: Bool?
+    let addedAt: Int?
+    let lastViewedAt: Int?
+    let updatedAt: Int?
 }
 
 nonisolated struct PlexPlaylistContainer: Decodable, Sendable {
@@ -185,9 +188,9 @@ extension PlexNetworkManager {
     }
 
     /// The server's own machine identifier, from `/identity`.
-    func getMachineIdentifier(serverURL: String, authToken: String) async throws -> String {
+    func getMachineIdentifier(serverURL: String, authToken: String, timeout: TimeInterval? = nil) async throws -> String {
         guard let url = URL(string: "\(serverURL)/identity") else { throw PlexAPIError.invalidURL }
-        let container: PlexIdentityContainer = try await request(url, headers: plexHeaders(authToken: authToken))
+        let container: PlexIdentityContainer = try await request(url, headers: plexHeaders(authToken: authToken), timeout: timeout)
         return container.MediaContainer.machineIdentifier
     }
 

@@ -61,6 +61,9 @@ final class QualityDecisionTests: XCTestCase {
         // A read too quick to time is a fast link, not a failed probe: rated as 50 ms.
         XCTAssertEqual(ThroughputProbe.kbps(bytes: ThroughputProbe.byteLimit, seconds: 0.002), 671088)
         XCTAssertEqual(ThroughputProbe.kbps(bytes: 2_500_000, seconds: 0), 400000)
+        // A read cut off at the deadline still measures (1 MB in 4 s = 2 Mbps).
+        XCTAssertEqual(ThroughputProbe.partialKbps(bytes: 1_000_000, seconds: 4), 2000)
+        XCTAssertNil(ThroughputProbe.partialKbps(bytes: 0, seconds: 4))
     }
 
     func test_fallbackStep_followsTheSetting() {

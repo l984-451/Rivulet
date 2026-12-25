@@ -274,7 +274,7 @@ final class AccountSyncCoordinatorTests: XCTestCase {
     func test_appleAccountSwitchDoesNotUploadWhatThisDeviceHad() async throws {
         device.accounts["plex"] = export("plex", identity: "42")
         let c = coordinator()
-        c.accountChanged()
+        await c.accountChanged()
         try await c.sync()
         XCTAssertNil(vault.stored["plex"])
         device.accounts["plex"] = export("plex", #"{"v":2}"#, identity: "42")

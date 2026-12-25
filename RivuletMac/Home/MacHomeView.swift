@@ -22,14 +22,16 @@ struct MacHomeView: View {
         Group {
             if browse.hasHomeContent {
                 MacHeroFeed(rows: browse.homeRows, heroItems: hero, banners: browse.failedServers,
-                            onHeroShown: launchHeroReady, heroSettled: heroFetched)
+                            onHeroShown: launchHeroReady, heroSettled: heroFetched, showsYearInReview: true)
             } else {
                 placeholder
             }
         }
         .navigationTitle("Home")
+        // Home shown again: the row should already be the server's.
+        .task { await browse.refreshContinueWatchingIfStale() }
         .task(id: [String(showHero), String(browse.hasHomeContent)] + HeroSources.sources.map(\.rawValue)
-                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted()) {
+                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted() + ["\(browse.heroRefreshes)"]) {
             guard showHero else { return }
             // Trending is matched against Home's rows, so a fetch before they arrive settles nothing.
             let withRows = browse.hasHomeContent
@@ -50,7 +52,7 @@ struct MacHomeView: View {
         if browse.isLoadingContent {
             ProgressView()
         } else if let error = browse.contentError ?? browse.failedServers.first?.message {
-            MacErrorView(title: "Couldn't Load Home", message: error) { await browse.refresh() }
+            MacErrorView(title: "Couldn't Load Home", message: error, offersDownloads: true) { await browse.refresh() }
         } else {
             ContentUnavailableView("Nothing on Home Yet", systemImage: "rectangle.stack",
                                    description: Text("Pin a library to Home in Plex, then refresh."))
@@ -74,6 +76,8 @@ struct MacHeroFeed<Below: View>: View {
     var onHeroShown: (() -> Void)?
     /// The hero's own lists (trending, watchlist) have arrived, so its first page will not change.
     var heroSettled = true
+    /// Home's Year in Review card, under Continue Watching.
+    var showsYearInReview = false
     /// Under the hub rows: Discover's own rows, which aren't hubs.
     @ViewBuilder let below: Below
     @EnvironmentObject private var browse: BrowseStore
@@ -85,6 +89,8 @@ struct MacHeroFeed<Below: View>: View {
     /// Hero pages drawn so far, until the launch splash has been told.
     @State private var shownHeroPages: Set<MediaItemRef> = []
     @State private var toldLaunch = false
+    @State private var openYearInReview: YearInReviewSession?
+    @State private var yearInReviewOnHome: YearInReviewSession?
 
     private var shown: MediaItem? { heroItems.first { $0.ref == selection } ?? heroItems.first }
     private var heroPageWidth: CGFloat { MacHomeHero.pageWidth(width, bleed: bleed) }
@@ -97,12 +103,16 @@ struct MacHeroFeed<Below: View>: View {
                                 onPageShown: onHeroShown == nil || toldLaunch ? nil : { _ = shownHeroPages.insert($0) })
                 }
                 ForEach(banners) { MacServerFailureBanner(failure: $0) }
+                if showsYearInReview, !rows.contains(where: { $0.id == browse.continueWatchingHub?.id }) {
+                    yearInReviewCard
+                }
                 ForEach(rows) { hub in
                     if hub.id == FavoriteChannelsRow.identifier {
                         MacFavoriteChannelsRow()
                     } else {
                         MacShelfView(hub: hub)
                     }
+                    if showsYearInReview, hub.id == browse.continueWatchingHub?.id { yearInReviewCard }
                 }
                 below
             }
@@ -125,14 +135,28 @@ struct MacHeroFeed<Below: View>: View {
             toldLaunch = true
             onHeroShown()
         }
+        .loadsYearInReview(into: $yearInReviewOnHome, when: showsYearInReview)
+        // The pages' full-screen backdrops are slow the first time; load them before they open.
+        .task(id: yearInReviewOnHome?.id) {
+            guard let art = yearInReviewOnHome?.artwork else { return }
+            for url in art.backdrops + art.posters { _ = await MacArtworkCache.shared.image(for: url) }
+        }
+        .sheet(item: $openYearInReview) { session in
+            YearInReviewPages(session: session) { MacImage(url: $0) }
+                .frame(minWidth: 960, idealWidth: 1120, minHeight: 600, idealHeight: 700)
+        }
+    }
+
+    private var yearInReviewCard: some View {
+        YearInReviewCard(session: $yearInReviewOnHome, margin: MacMetrics.pageMargin) { openYearInReview = $0 }
     }
 }
 
 extension MacHeroFeed where Below == EmptyView {
     init(rows: [MediaHub], heroItems: [MediaItem], banners: [BrowseStore.FailedServer],
-         onHeroShown: (() -> Void)? = nil, heroSettled: Bool = true) {
+         onHeroShown: (() -> Void)? = nil, heroSettled: Bool = true, showsYearInReview: Bool = false) {
         self.init(rows: rows, heroItems: heroItems, banners: banners, onHeroShown: onHeroShown, heroSettled: heroSettled,
-                  below: { EmptyView() })
+                  showsYearInReview: showsYearInReview, below: { EmptyView() })
     }
 }
 

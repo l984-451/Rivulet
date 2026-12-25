@@ -78,7 +78,7 @@ private struct IOSLiveSourceDetailView: View {
                         isRefreshing = true
                         Task {
                             await store.refreshChannels()
-                            await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours)
+                            await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours, force: true)
                             isRefreshing = false
                         }
                     } label: {

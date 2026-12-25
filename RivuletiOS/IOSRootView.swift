@@ -9,12 +9,33 @@ struct IOSRootView: View {
     @EnvironmentObject private var browse: BrowseStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @SceneStorage("iosSelectedTab") private var selectedTab = "home"
+    /// This window's tab. A new window, or a launch after the app was closed, opens the tab used last.
+    @SceneStorage("iosSelectedTab") private var sceneTab: String?
+    @AppStorage("iosLastTab") private var lastTab = "home"
+    private var selectedTab: String {
+        get { sceneTab ?? lastTab }
+        nonmutating set {
+            if newValue != selectedTab { leftTab = (selectedTab, .now) }
+            sceneTab = newValue
+            lastTab = newValue
+        }
+    }
+    /// The tab last switched away from, and when.
+    @State private var leftTab: (tab: String, at: Date)?
+    /// The tab after Home: Discover, or the library picked in Account > Library.
+    @AppStorage(IOSSecondTab.key) private var secondTab = IOSSecondTab.discover
+    @AppStorage(IOSSecondTab.titleKey) private var secondTabStoredTitle = ""
+    @AppStorage(IOSSecondTab.iconKey) private var secondTabStoredIcon = ""
+    /// The Library tab's open library or list, reopened at the next launch.
+    @AppStorage(Self.lastLibraryKey) private var lastLibrary = ""
+    /// `lastLibrary` as found at launch, until it opens or the libraries load without it.
+    @State private var pendingLibrary: String?
     @ObservedObject private var playback = IOSPlaybackController.shared
     @ObservedObject private var musicNow = IOSMusicNowState.shared
     @ObservedObject private var musicStore = MusicLibraries.shared
     /// Music libraries Settings > Library has not hidden.
     private var musicLibraries: [MediaLibrary] { browse.shownMusic(musicStore.libraries) }
+    @Namespace private var musicZoom
     @State private var showingNowPlaying = false
     @State private var showingAccount = false
     @State private var showingWhatsNew = false
@@ -56,7 +77,10 @@ struct IOSRootView: View {
     init(splashGate: LaunchSplashGate) {
         self.splashGate = splashGate
         _splashGone = State(initialValue: splashGate.isFinished)
+        _pendingLibrary = State(initialValue: UserDefaults.standard.string(forKey: Self.lastLibraryKey).flatMap { $0.isEmpty ? nil : $0 })
     }
+
+    private static let lastLibraryKey = "iosLastLibrary"
 
     var body: some View {
         libraryObservers(launchChrome)
@@ -71,12 +95,14 @@ struct IOSRootView: View {
             }
             .customizationID("home")
             .customizationBehavior(.disabled, for: .sidebar, .tabBar)
-            if showsDiscover {
-                Tab("Discover", systemImage: "sparkles", value: "discover") {
-                    tabStack(discoverZoom) { IOSDiscoverView() }
-                }
-                .customizationID("discover")
+            // Hidden, never inserted: adding a tab after launch made SwiftUI share one
+            // view controller between two UITabs and crash (RIVULET-38).
+            Tab(secondTabTitle, systemImage: secondTabIcon, value: "discover") {
+                tabStack(discoverZoom) { secondTabPage }
+                    .id(secondTab)
             }
+            .customizationID("discover")
+            .hidden(!showsSecondTab)
             // iPhone flattens sections into the tab bar, so libraries live only in the iPad sidebar.
             TabSection("Library") {
                 // First in the section, so the iPad top bar's Library opens the list, not the last page picked.
@@ -101,13 +127,12 @@ struct IOSRootView: View {
                     .iosSessionObjects(plex)
             }
             // Only with a source, as tvOS's sidebar: adding the first one is under Account > Live TV.
-            if showsLiveTV {
-                Tab("Live TV", systemImage: "play.tv", value: "live-tv") {
-                    NavigationStack { IOSLiveTVView() }
-                        .reportsTabBarPlacement($tabBarPlacement)
-                }
-                .customizationID("live-tv")
+            Tab("Live TV", systemImage: "play.tv", value: "live-tv") {
+                NavigationStack { IOSLiveTVView() }
+                    .reportsTabBarPlacement($tabBarPlacement)
             }
+            .customizationID("live-tv")
+            .hidden(!showsLiveTV)
             Tab(value: "search", role: .search) {
                 tabStack(searchZoom) { IOSPlexSearchView() }
             }
@@ -120,8 +145,11 @@ struct IOSRootView: View {
         .overlay(alignment: .top) { LoadingPill() }
         .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .musicMiniPlayer(isEnabled: musicNow.track != nil) { showingNowPlaying = true }
-        .sheet(isPresented: $showingNowPlaying) { IOSNowPlayingSheet() }
+        .musicMiniPlayer(isEnabled: musicNow.track != nil, namespace: musicZoom) { showingNowPlaying = true }
+        .sheet(isPresented: $showingNowPlaying) {
+            IOSNowPlayingSheet()
+                .navigationTransition(.zoom(sourceID: "nowPlaying", in: musicZoom))
+        }
         .musicHost(showingNowPlaying: $showingNowPlaying)
         .environment(\.openAccount) { showingAccount = true }
         .environment(\.openDownloads, openDownloads)
@@ -146,6 +174,7 @@ struct IOSRootView: View {
             if !home { splashGate.heroIsReady() }
         }
         .onChange(of: splashGone) { presentWhatsNewIfReady() }
+        .onChange(of: splashGone, initial: true) { _, gone in if gone { IOSExtrasStage.playSeasonal() } }
         .iosPlaybackHost(playback)
         .task { showWhatsNewIfUpdated() }
         #if DEBUG
@@ -160,6 +189,9 @@ struct IOSRootView: View {
             switch phase {
             case .background:
                 backgroundedAt = .now
+                // The app switcher snapshots at other widths, and a popover that lost its
+                // tab bar item to one crashes when it is presented again.
+                showingLibraryMenu = false
             case .active:
                 // The one foreground trigger: re-test a connection left for a while, then refetch stale content.
                 let longAway = backgroundedAt.map { Date.now.timeIntervalSince($0) > 5 * 60 } ?? false
@@ -183,14 +215,23 @@ struct IOSRootView: View {
     /// What keeps the library tabs and the Library tab's selection in step with the libraries and the window.
     private func libraryObservers(_ content: some View) -> some View {
         content
+        // Pins a new window to the tab it opened on, so another window's switches don't move it.
+        .onAppear { if sceneTab == nil { sceneTab = lastTab } }
+        .onChange(of: librariesSettled) { restoreLibrary() }
+        // Keeps the stored id current when it was found by name.
+        .onChange(of: secondLibrary) { _, library in if let library { secondTab = libraryTab(library) } }
+        .onChange(of: librarySelection) { _, selection in
+            if pendingLibrary == nil { lastLibrary = selection.map(tab(for:)) ?? "" }
+        }
         // Stage Manager and Split View resize the window: at compact width the sidebar's
         // library tabs vanish, and the one in use folds into the Library tab. Back at
         // regular width it returns to its own tab.
         .onChange(of: showsSidebarLibraries) { _, sidebar in
+            showingLibraryMenu = false
             if sidebar { placeLibraryTab() } else { foldSidebarTab() }
         }
         // Without Plex there is no Discover tab, at launch or after signing out: Home takes its place.
-        .onChange(of: showsDiscover, initial: true) { _, shows in
+        .onChange(of: showsSecondTab, initial: true) { _, shows in
             if !shows, selectedTab == "discover" { selectedTab = "home" }
         }
         // Not at launch: sources from a server arrive after it, and the tab then comes back on its own.
@@ -211,11 +252,16 @@ struct IOSRootView: View {
         .onChange(of: browse.libraries) { _, libraries in
             if !libraries.isEmpty, !browse.isLoadingOtherServers { dropOrphanedLibraryTab() }
             dropMissingLibrarySelection()
+            restoreLibrary()
         }
-        .onChange(of: browse.photoLibraries) { dropMissingLibrarySelection() }
+        .onChange(of: browse.photoLibraries) {
+            dropMissingLibrarySelection()
+            restoreLibrary()
+        }
         .onChange(of: musicLibraries) {
             dropOrphanedLibraryTab()
             dropMissingLibrarySelection()
+            restoreLibrary()
         }
         .onChange(of: browse.hiddenSidebarLibraries) {
             dropOrphanedLibraryTab()
@@ -226,9 +272,10 @@ struct IOSRootView: View {
         }
         .onChange(of: playlistServers) { if !browse.isLoadingOtherServers { dropOrphanedLibraryTab() } }
         .onChange(of: showsFavorites) { if !browse.isLoadingOtherServers { dropOrphanedLibraryTab() } }
+        .onChange(of: showsWatchlist) { dropOrphanedLibraryTab() }
     }
 
-    /// The iPad sidebar's own tabs: Downloads, Favorites, each library, music library and playlist list.
+    /// The iPad sidebar's own tabs: Downloads, Favorites, Watchlist, each library, music library and playlist list.
     @TabContentBuilder<String>
     private var sidebarLibraryTabs: some TabContent<String> {
         if showsSidebarLibraries {
@@ -244,6 +291,13 @@ struct IOSRootView: View {
             }
             .defaultVisibility(.hidden, for: .tabBar)
             .customizationID("favorites")
+        }
+        if showsSidebarLibraries, showsWatchlist {
+            Tab("Watchlist", systemImage: "bookmark", value: "watchlist") {
+                sidebarStack("watchlist") { IOSWatchlistView(showsAccount: true) }
+            }
+            .defaultVisibility(.hidden, for: .tabBar)
+            .customizationID("watchlist")
         }
         // Not by `id`: that is the server's own section number, so two servers collide and UIKit's sidebar throws.
         ForEach(showsSidebarLibraries ? videoLibraries : [], id: \.self) { library in
@@ -281,6 +335,12 @@ struct IOSRootView: View {
             // The tab view reports its starting selection once, unchanged, on first appearance.
             let startup = !tabViewReported && tab == selectedTab
             tabViewReported = true
+            // As the portrait sidebar closes on a pick, the tab view writes back the library just left,
+            // then the new one again (#983). Neither is a tap.
+            if let leftTab, Self.isSidebarTab(leftTab.tab), Self.isSidebarTab(selectedTab),
+               tab == leftTab.tab || tab == selectedTab, Date.now.timeIntervalSince(leftTab.at) < 0.5 {
+                return
+            }
             // A library the user dragged into the top bar is its own item: it selects, no menu.
             let ownItem = tabCustomization[tab: tab].tabBarVisibility == .visible
             if !startup, !ownItem, tab == "library" || Self.isSidebarTab(tab), showsSidebarLibraries, tabBarPlacement == .topBar {
@@ -318,7 +378,7 @@ struct IOSRootView: View {
     /// Home is on screen: its own tab, or a stored tab this window does not have (a tab from an
     /// older build, or a library not loaded yet), for which the tab view shows its first tab, Home.
     private var showsHome: Bool {
-        selectedTab == "home" || !(["library", "search"] + (showsDiscover ? ["discover"] : [])
+        selectedTab == "home" || !(["library", "search"] + (showsSecondTab ? ["discover"] : [])
             + (showsLiveTV ? ["live-tv"] : []) + sidebarTabs).contains(selectedTab)
     }
 
@@ -326,6 +386,74 @@ struct IOSRootView: View {
     private var showsDiscover: Bool { plex.isSignedIn }
 
     private var showsLiveTV: Bool { !liveTV.sources.isEmpty }
+
+    /// The library picked for the tab after Home, once loaded and not hidden.
+    private var secondLibrary: MediaLibrary? {
+        guard secondTab != IOSSecondTab.discover, secondTab != IOSSecondTab.watchlist else { return nil }
+        let libraries = browse.shownLibraries + musicLibraries
+        // The selected Plex server's id can be a hash of its URL, which changes with the URL:
+        // the library's own id and name still find it.
+        let libraryID = secondTab.split(separator: "|").last.map(String.init)
+        return libraries.first { libraryTab($0) == secondTab }
+            ?? libraries.first { $0.id == libraryID && browse.labels.title($0.title, providerID: $0.providerID) == secondTabStoredTitle }
+    }
+
+    /// The picked library has not loaded yet; once every server has answered without it, Discover returns.
+    private var secondTabWaiting: Bool {
+        secondTab != IOSSecondTab.discover && secondTab != IOSSecondTab.watchlist && secondLibrary == nil && !librariesSettled
+    }
+
+    private var showsSecondTab: Bool { secondLibrary != nil || secondTabWaiting || showsDiscover }
+
+    /// The Watchlist picked for the tab, with Plex signed in; signed out, Discover's rule hides the tab.
+    private var secondIsWatchlist: Bool { secondTab == IOSSecondTab.watchlist && plex.isSignedIn }
+
+    private var secondTabTitle: String {
+        if let library = secondLibrary { return browse.labels.title(library.title, providerID: library.providerID) }
+        if secondTabWaiting, !secondTabStoredTitle.isEmpty { return secondTabStoredTitle }
+        return secondIsWatchlist ? String(localized: "Watchlist") : String(localized: "Discover")
+    }
+
+    private var secondTabIcon: String {
+        if let library = secondLibrary { return IOSSecondTab.icon(library, isMusic: musicLibraries.contains(library)) }
+        if secondTabWaiting, !secondTabStoredIcon.isEmpty { return secondTabStoredIcon }
+        return secondIsWatchlist ? "bookmark" : "sparkles"
+    }
+
+    @ViewBuilder
+    private var secondTabPage: some View {
+        if let library = secondLibrary {
+            if musicLibraries.contains(library) {
+                IOSMusicLibraryPage(library: library, showsAccount: true)
+            } else {
+                IOSLibraryPage(library: library, showsAccount: true)
+            }
+        } else if secondTabWaiting {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if secondIsWatchlist {
+            IOSWatchlistView(showsAccount: true)
+        } else {
+            IOSDiscoverView()
+        }
+    }
+
+    /// Every server, music included, has answered at least once.
+    private var librariesSettled: Bool {
+        browse.hasRefreshed && !browse.isLoadingContent && !browse.isLoadingOtherServers
+            && (musicStore.hasLoaded || !browse.hasServers)
+    }
+
+    /// Reopens the Library tab's library from the last launch once it loads.
+    private func restoreLibrary() {
+        guard let pending = pendingLibrary else { return }
+        if librarySelection == nil, let selection = librarySelection(forTab: pending) {
+            librarySelection = selection
+            libraryColumn = .detail
+            pendingLibrary = nil
+        } else if librarySelection != nil || librariesSettled {
+            pendingLibrary = nil
+        }
+    }
 
     /// A sidebar library tab vanishes on a server without that library.
     private func dropOrphanedLibraryTab() {
@@ -371,13 +499,14 @@ struct IOSRootView: View {
     }
 
     private static func isSidebarTab(_ tab: String) -> Bool {
-        tab.hasPrefix("library:") || tab.hasPrefix("playlists:") || tab == "downloads" || tab == "favorites"
+        tab.hasPrefix("library:") || tab.hasPrefix("playlists:") || tab == "downloads" || tab == "favorites" || tab == "watchlist"
     }
 
     private func tab(for selection: IOSLibrarySelection) -> String {
         switch selection {
         case .downloads: "downloads"
         case .favorites: "favorites"
+        case .watchlist: "watchlist"
         case .library(let library), .music(let library): libraryTab(library)
         case .playlists(let providerID): playlistsTab(providerID)
         }
@@ -386,6 +515,7 @@ struct IOSRootView: View {
     private func librarySelection(forTab tab: String) -> IOSLibrarySelection? {
         if tab == "downloads" { return .downloads }
         if tab == "favorites", showsFavorites { return .favorites }
+        if tab == "watchlist", showsWatchlist { return .watchlist }
         if let library = videoLibraries.first(where: { libraryTab($0) == tab }) { return .library(library) }
         if let library = musicLibraries.first(where: { libraryTab($0) == tab }) { return .music(library) }
         if let id = playlistServers.first(where: { playlistsTab($0) == tab }) { return .playlists(providerID: id) }
@@ -396,11 +526,14 @@ struct IOSRootView: View {
     private var sidebarTabs: [String] {
         guard showsSidebarLibraries else { return [] }
         return videoLibraries.map(libraryTab) + musicLibraries.map(libraryTab) + playlistServers.map(playlistsTab) + ["downloads"]
-            + (showsFavorites ? ["favorites"] : [])
+            + (showsFavorites ? ["favorites"] : []) + (showsWatchlist ? ["watchlist"] : [])
     }
 
     /// The Library list's Favorites row, which Account > Library turns on.
     private var showsFavorites: Bool { showFavorites && browse.offersFavorites }
+
+    /// The Plex account's Watchlist, with Plex signed in.
+    private var showsWatchlist: Bool { plex.isSignedIn }
 
     /// iPad only: a Plus/Max/Air iPhone is regular width in landscape, and tabs added
     /// there crashed UIKit's tab bar rebuild on rotation.
@@ -419,7 +552,7 @@ struct IOSRootView: View {
         browse.shownLibraries.sidebarOrder(servers: browse.providerOrder)
     }
 
-    private func libraryTab(_ library: MediaLibrary) -> String { "library:\(library.providerID)|\(library.id)" }
+    private func libraryTab(_ library: MediaLibrary) -> String { IOSSecondTab.id(library) }
     private func playlistsTab(_ providerID: String) -> String { "playlists:\(providerID)" }
 
     /// Once per build, at launch and only when signed in, so it never stacks on the sign-in sheet.
@@ -502,6 +635,21 @@ struct IOSRootView: View {
     }
 }
 
+/// The tab after Home: Discover by default, or any library, picked in Account > Library.
+enum IOSSecondTab {
+    static let key = "iosSecondTab"
+    /// The picked library's name and symbol, shown while it loads at launch.
+    static let titleKey = "iosSecondTabTitle"
+    static let iconKey = "iosSecondTabIcon"
+    static let discover = "discover"
+    static let watchlist = "watchlist"
+
+    /// The library's tab value, the same as its iPad sidebar tab.
+    static func id(_ library: MediaLibrary) -> String { "library:\(library.providerID)|\(library.id)" }
+
+    static func icon(_ library: MediaLibrary, isMusic: Bool) -> String { isMusic ? "music.note" : library.iosIcon }
+}
+
 private extension View {
     /// Passes the tab view's tab bar placement up to the root, which sits outside the
     /// tab view where the value is never set. Every tab's content carries this, so the
@@ -528,5 +676,5 @@ private struct TabBarPlacementReporter: ViewModifier {
     IOSRootView(splashGate: LaunchSplashGate(browse: session.browse))
         .environmentObject(session)
         .environmentObject(session.browse)
-        .environmentObject(IOSDownloadCenter.shared)
+        .environmentObject(DownloadCenter.shared)
 }

@@ -32,7 +32,7 @@ extension IOSPlaybackController {
 
     /// Plays a finished download from its file, with the reports of the server it came from.
     func play(download record: DownloadRecord) {
-        guard let request = IOSDownloadCenter.shared.localPlayback(record: record) else { return }
+        guard let request = DownloadCenter.shared.localPlayback(record: record) else { return }
         if record.isPlex {
             play(request)
             return

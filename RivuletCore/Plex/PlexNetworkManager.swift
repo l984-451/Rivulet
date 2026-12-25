@@ -165,11 +165,12 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             let error = PlexAPIError.httpError(statusCode: httpResponse.statusCode, data: data)
 
             // 404 is an item the server deleted or rematched, 421 a connection
-            // address now answered by another server (RIVULET-2): server state,
-            // so a log, as is a guid lookup every caller tolerates failing. Other 4xx can mean we
-            // sent a bad request, so capture.
+            // address now answered by another server (RIVULET-2), 429 a server
+            // or its proxy rate-limiting (RIVULET-7N): server state, so a log,
+            // as is a guid lookup every caller tolerates failing. Other 4xx can
+            // mean we sent a bad request, so capture.
             let status = httpResponse.statusCode
-            if status == 404 || status == 421 || Self.isGuidLookup(url) {
+            if status == 404 || status == 421 || status == 429 || Self.isGuidLookup(url) {
                 SentryBridge.log(.warn, "Plex request returned \(status)", attributes: [
                     "component": "plex_network",
                     "error_type": "http",
@@ -301,11 +302,24 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     /// header, watchlist check and episode list; Play, then the player). They share one request.
     private let recentReads = RecentReads<PlexMediaContainerWrapper>(lifetime: 10)
 
-    private func recentRead(_ url: URL, authToken: String) async throws -> PlexMediaContainerWrapper {
+    /// `uncheckedURL` is the same read without `checkFiles`, which waits on the disk: a sleeping
+    /// drive would hold the whole answer (#1008), so past 10 s the read goes without it.
+    private func recentRead(_ url: URL, uncheckedURL: URL? = nil, authToken: String) async throws -> PlexMediaContainerWrapper {
         let headers = plexHeaders(authToken: authToken)
         return try await recentReads.value(for: "\(authToken)|\(url.absoluteString)") {
-            try await self.request(url, headers: headers)
+            guard let uncheckedURL else { return try await self.request(url, headers: headers) }
+            do {
+                return try await self.request(url, headers: headers, timeout: 10)
+            } catch let error where Self.fileCheckStalled(error) {
+                return try await self.request(uncheckedURL, headers: headers)
+            }
         }
+    }
+
+    /// The server gave no answer in time, or a server error, rather than a refusal.
+    private static func fileCheckStalled(_ error: Error) -> Bool {
+        if case PlexAPIError.httpError(let status, _) = error { return status >= 500 }
+        return (error as? URLError)?.code == .timedOut
     }
 
     /// Call after anything that changes what the server would answer (watch state, ratings,
@@ -563,10 +577,15 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         serverURL: String,
         authToken: String,
         sectionId: String,
-        followCollectionMode: Bool = false
+        followCollectionMode: Bool = false,
+        type: Int? = nil
     ) async throws -> [PlexFirstCharacter] {
         // Must match the grid's own includeCollections, or the letter offsets drift.
-        let query = followCollectionMode ? "?includeCollections=1" : ""
+        var params: [String] = []
+        if followCollectionMode { params.append("includeCollections=1") }
+        // Music lists artists (8), albums (9) or tracks (10) from one section.
+        if let type { params.append("type=\(type)") }
+        let query = params.isEmpty ? "" : "?" + params.joined(separator: "&")
         guard let url = URL(string: "\(serverURL)/library/sections/\(sectionId)/firstCharacter\(query)") else {
             throw PlexAPIError.invalidURL
         }
@@ -689,15 +708,17 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             // and the Guid array is the only place a Plex-agent item carries one.
             URLQueryItem(name: "includeGuids", value: "1"),
             URLQueryItem(name: "includeReviews", value: "1"),
-            // Without it a version whose file was deleted looks playable (#645).
-            URLQueryItem(name: "checkFiles", value: "1")
         ]
-
+        guard let uncheckedURL = components.url else {
+            throw PlexAPIError.invalidURL
+        }
+        // Without it a version whose file was deleted looks playable (#645).
+        components.queryItems?.append(URLQueryItem(name: "checkFiles", value: "1"))
         guard let url = components.url else {
             throw PlexAPIError.invalidURL
         }
 
-        let container = try await recentRead(url, authToken: authToken)
+        let container = try await recentRead(url, uncheckedURL: uncheckedURL, authToken: authToken)
 
         guard var item = container.MediaContainer.Metadata?.first else {
             throw PlexAPIError.notFound
@@ -1193,7 +1214,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     // MARK: - Progress Reporting
 
     /// Report playback progress to Plex. `sessionIdentifier` ties the timeline to a
-    /// direct-play session (#423). Returns the server's reason when it has ended the session.
+    /// direct-play session (#423). Returns what the reply asks of the player, if anything.
     @discardableResult
     func reportProgress(
         serverURL: String,
@@ -1204,7 +1225,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         duration: Int? = nil,
         sessionIdentifier: String? = nil,
         reportingTimeout: Duration? = nil
-    ) async throws -> String? {
+    ) async throws -> ServerSessionChange? {
         defer { forgetRecentReads() }
         guard var components = URLComponents(string: "\(serverURL)/:/timeline") else {
             throw PlexAPIError.invalidURL
@@ -1254,14 +1275,20 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         guard (200...299).contains(httpResponse.statusCode) else {
             throw PlexAPIError.httpError(statusCode: httpResponse.statusCode, data: data)
         }
-        return Self.timelineTermination(in: data)
+        return await sessionChange(in: data, sessionIdentifier: sessionIdentifier, state: state, authToken: authToken)
     }
 
     /// The timeline reply carries `terminationCode` / `terminationText` once the
     /// server has ended the session (dashboard Stop, paused too long).
     nonisolated static func timelineTermination(in data: Data) -> String? {
-        guard let container = try? JSONDecoder().decode(TimelineReply.self, from: data).MediaContainer,
-              container.terminationCode != nil || container.terminationText != nil else { return nil }
+        timelineReply(in: data).flatMap { $0.isEnded ? terminationReason($0) : nil }
+    }
+
+    nonisolated private static func timelineReply(in data: Data) -> TimelineReply.Container? {
+        try? JSONDecoder().decode(TimelineReply.self, from: data).MediaContainer
+    }
+
+    nonisolated private static func terminationReason(_ container: TimelineReply.Container) -> String {
         let text = container.terminationText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? String(localized: "Your Plex server stopped this stream.") : text
     }
@@ -1270,6 +1297,9 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         nonisolated struct Container: Decodable {
             let terminationCode: Int?
             let terminationText: String?
+            /// A new decision for the session: Plex's own apps restart playback on it.
+            let mdeDecisionCode: Int?
+            var isEnded: Bool { terminationCode != nil || terminationText != nil }
         }
         let MediaContainer: Container
     }
@@ -2017,12 +2047,9 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             URLQueryItem(name: "container", value: "mp4"),
             URLQueryItem(name: "segmentFormat", value: "mp4"),
             URLQueryItem(name: "segmentContainer", value: "mp4"),  // Force CMAF/fMP4 segments (required for DV on tvOS)
-            // directPlay=1 tells server we CAN direct play mp4/mov - without this, server may transcode instead of remux.
-            // forceVideoTranscode flips it to 0 so the server actually transcodes (e.g., MPEG-2 / VC-1 source where
-            // direct-play would hand back the raw file and the local decoder would fail).
-            URLQueryItem(name: "directPlay", value: effectiveForceTranscode ? "0" : "1"),
-            // For MKV+DV, we must force video transcoding (not just remux) to get Apple-compatible codec tags (dvh1/hvc1)
-            // MKV files typically use dvhe/hev1 which the tvOS decoder path does not accept here
+            // Never 1: PMS then decides on direct play and refuses this session with 400 (measured on 1.43.5).
+            // directStream=1 copies the video, Dolby Vision included; forceVideoTranscode turns that off too.
+            URLQueryItem(name: "directPlay", value: "0"),
             URLQueryItem(name: "directStream", value: effectiveForceTranscode ? "0" : "1"),
             // directStreamAudio controls whether Plex passes through compatible audio or transcodes it
             // When allowAudioDirectStream=false (e.g., AirPlay/HomePod with multichannel AAC), force transcode
@@ -2261,6 +2288,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         try await openEndedSession.bytes(for: request)
     }
 
+    /// A whole response on the long-timeout session, with a task delegate (the speed probe's metrics).
+    func openEndedData(for request: URLRequest, delegate: URLSessionTaskDelegate) async throws -> (Data, URLResponse) {
+        try await openEndedSession.data(for: request, delegate: delegate)
+    }
+
     /// Stop a Plex transcode session. Call this when stopping playback to free server resources
     /// and prevent timeouts when immediately starting a new session.
     func stopTranscodeSession(serverURL: String, authToken: String, sessionId: String) async {
@@ -2276,8 +2308,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         }
 
         do {
-            let (_, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            _ = try await session.data(for: request)
         } catch {
             // Best-effort — don't block on failure
             print("[Plex] Failed to stop transcode session \(sessionId): \(error.localizedDescription)")
@@ -2295,51 +2326,96 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     @discardableResult
     func openDirectPlaySession(serverURL: String, authToken: String, ratingKey: String,
                                mediaIndex: Int, sessionIdentifier: String) async -> Bool {
-        guard var components = URLComponents(string: "\(serverURL)/video/:/transcode/universal/decision") else { return false }
+        guard let data = await directPlayDecision(serverURL: serverURL, authToken: authToken, ratingKey: ratingKey,
+                                                  mediaIndex: mediaIndex, sessionIdentifier: sessionIdentifier)
+        else { return false }
+        let refused = Self.refusesDirectPlay(data)
+        if refused {
+            DiagLog.notice(.playback, "Direct-play decision refused: \(Self.directPlayDecisionText(data) ?? "no reason given")")
+        } else {
+            playSessions.opened(sessionIdentifier, serverURL: serverURL, ratingKey: ratingKey, mediaIndex: mediaIndex)
+        }
+        return refused
+    }
+
+    /// Direct-play sessions this app opened, for `termination(in:)`.
+    let playSessions = PlexPlaySessions()
+
+    private func directPlayDecision(serverURL: String, authToken: String, ratingKey: String,
+                                    mediaIndex: Int, sessionIdentifier: String) async -> Data? {
+        guard var components = URLComponents(string: "\(serverURL)/video/:/transcode/universal/decision") else { return nil }
         components.queryItems = [
             URLQueryItem(name: "path", value: "/library/metadata/\(ratingKey)"),
             URLQueryItem(name: "mediaIndex", value: String(mediaIndex)),
             URLQueryItem(name: "partIndex", value: "0"),
             URLQueryItem(name: "protocol", value: "http"),
+            // Plex's own apps' shape: a decision that can fall back to a conversion, so a re-decision
+            // (a remote stream's bandwidth changing, #572) has somewhere to go instead of ending the session.
+            URLQueryItem(name: "hasMDE", value: "1"),
             URLQueryItem(name: "directPlay", value: "1"),
-            URLQueryItem(name: "directStream", value: "0"),
+            URLQueryItem(name: "directStream", value: "1"),
+            URLQueryItem(name: "directStreamAudio", value: "1"),
+            URLQueryItem(name: "session", value: sessionIdentifier),
+            // With hasMDE, a part with a selected subtitle answers 400 unless the client says how it shows it.
+            URLQueryItem(name: "subtitles", value: "none"),
             URLQueryItem(name: "X-Plex-Client-Profile-Name", value: "Generic"),
             URLQueryItem(name: "X-Plex-Client-Profile-Extra", value: [
                 "add-direct-play-profile(type=videoProfile&protocol=http&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
                 // Plex's online trailers are `protocol="mp4"`; without this the server refuses them (#783).
                 "add-direct-play-profile(type=videoProfile&protocol=mp4&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)",
                 "add-direct-play-profile(type=subtitleProfile&container=*&subtitleCodec=*)",
+                "add-transcode-target(type=videoProfile&context=streaming&protocol=http&container=mkv&videoCodec=h264&audioCodec=aac)",
                 "add-settings(DirectPlayStreamSelection=true)"
             ].joined(separator: "+")),
             URLQueryItem(name: "X-Plex-Session-Identifier", value: sessionIdentifier)
         ]
-        guard let url = PlexLiveTVChannel.finalizedLiveURL(components) else { return false }
+        guard let url = PlexLiveTVChannel.finalizedLiveURL(components) else { return nil }
         var headers = plexHeaders(authToken: authToken)
         headers["X-Plex-Session-Identifier"] = sessionIdentifier
         headers["Accept"] = "application/json"
-        guard let data = try? await requestData(url, method: "GET", headers: headers) else { return false }
-        let refused = Self.refusesDirectPlay(data)
-        if refused {
-            DiagLog.notice(.playback, "Direct-play decision refused: \(Self.directPlayDecisionText(data) ?? "no reason given")")
+        return try? await requestData(url, method: "GET", headers: headers)
+    }
+
+    /// What a timeline reply asks of the player. A new decision, or an end nobody asked for, on a
+    /// direct-play session this app opened reruns its decision under the same id (#572): still direct
+    /// play carries on, a refusal hands the player to the transcode.
+    func sessionChange(in data: Data, sessionIdentifier: String?, state: String, authToken: String) async -> ServerSessionChange? {
+        if state == "stopped", let sessionIdentifier { playSessions.ended(sessionIdentifier) }
+        guard let reply = Self.timelineReply(in: data) else { return nil }
+        let ended: ServerSessionChange? = reply.isEnded ? .ended(reason: Self.terminationReason(reply)) : nil
+        guard let sessionIdentifier, reply.isEnded ? !PlexPlaySessions.wasAsked(code: reply.terminationCode) : reply.mdeDecisionCode != nil,
+              let session = playSessions.claimReopen(sessionIdentifier) else { return ended }
+        let code = reply.terminationCode ?? reply.mdeDecisionCode ?? 0
+        guard let decision = await directPlayDecision(serverURL: session.serverURL, authToken: authToken, ratingKey: session.ratingKey,
+                                                      mediaIndex: session.mediaIndex, sessionIdentifier: sessionIdentifier)
+        else { return ended }
+        if Self.refusesDirectPlay(decision) {
+            let reason = Self.directPlayDecisionText(decision) ?? String(localized: "Your Plex server stopped this stream.")
+            DiagLog.notice(.playback, "Plex withdrew direct play (\(code): \(reason))")
+            playSessions.ended(sessionIdentifier)
+            return .withdrewDirectPlay(reason: reason)
         }
-        return refused
+        DiagLog.notice(.playback, "Plex re-decided the play session (\(code)); still direct play")
+        return nil
     }
 
     /// The server's reason for its decision, for the log.
     nonisolated static func directPlayDecisionText(_ data: Data) -> String? {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let container = body["MediaContainer"] as? [String: Any] else { return nil }
-        let general = container["generalDecisionText"] as? String
+        let general = container["generalDecisionText"] as? String ?? container["mdeDecisionText"] as? String
         let direct = container["directPlayDecisionText"] as? String
         return container["directPlayDecisionCode"] as? Int == 1000 ? general : direct ?? general
     }
 
     /// Measured on PMS 1.43.5: an allowed decision carries `generalDecisionCode` 1000. A remote
     /// bandwidth limit answers 2000 while `directPlayDecisionCode` still says 1000, so read the general code.
+    /// A `hasMDE` decision carries only `mdeDecisionCode` (PMS 1.43.6).
     nonisolated static func refusesDirectPlay(_ data: Data) -> Bool {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let container = body["MediaContainer"] as? [String: Any],
-              let code = container["generalDecisionCode"] as? Int ?? container["directPlayDecisionCode"] as? Int
+              let code = container["generalDecisionCode"] as? Int ?? container["mdeDecisionCode"] as? Int
+                  ?? container["directPlayDecisionCode"] as? Int
         else { return false }
         return code != 1000
     }
@@ -2864,6 +2940,23 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             return nil
         }
 
+        func grabError(in node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if dict["status"] as? String == "error",
+                   let message = dict["error"] as? String, !message.isEmpty {
+                    return message
+                }
+                for value in dict.values {
+                    if let message = grabError(in: value) { return message }
+                }
+            } else if let array = node as? [Any] {
+                for value in array {
+                    if let message = grabError(in: value) { return message }
+                }
+            }
+            return nil
+        }
+
         // The tune creates a live-session metadata item with a NUMERIC
         // ratingKey ("Added new metadata item (Live Session ...)"). The
         // /:/timeline keepalive needs it to resolve the playing item — EPG
@@ -2914,6 +3007,11 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         } else if let uuid = firstMediaUUID(in: mediaContainer) {
             sessionPath = "/livetv/sessions/\(uuid)"
         } else {
+            // A refused grab arrives as 200 with a MediaGrabOperation in `error`
+            // ("The recording conflicts with other recordings"): the tuner's fault.
+            if let message = grabError(in: mediaContainer) {
+                throw PlexLiveTuneError(serverMessage: String(message.prefix(200)))
+            }
             let breadcrumb = Breadcrumb(level: .warning, category: "plex_livetv")
             breadcrumb.message = "Tune succeeded but no session key or Media uuid found"
             breadcrumb.data = [
@@ -3351,84 +3449,16 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         return users
     }
 
-    /// Get the access token for a specific server URL using the user's auth token
-    /// This is used after switching users to get a server-specific access token
-    func getServerAccessToken(authToken: String, serverURL: String, serverName: String? = nil) async -> String? {
+    /// Get the access token for the selected server using the user's auth token.
+    /// This is used after switching users to get a server-specific access token.
+    func getServerAccessToken(authToken: String, serverURL: String, machineID: String?,
+                              serverName: String? = nil) async -> String? {
         do {
             let servers = try await getServers(authToken: authToken)
-
-            // Extract the machine identifier from plex.direct URL if present
-            // Format: https://IP.MACHINEID.plex.direct:PORT
-            var targetMachineId: String?
-            if serverURL.contains(".plex.direct") {
-                let components = serverURL.components(separatedBy: ".")
-                if components.count >= 3 {
-                    // The machine ID is the second-to-last component before "plex.direct"
-                    targetMachineId = components[1]
-                }
-            }
-
-            // Find a server that matches
-            for server in servers {
-
-                // Check if machine identifier matches
-                if let targetMachineId = targetMachineId,
-                   let serverMachineId = server.machineIdentifier,
-                   serverMachineId == targetMachineId {
-                    if let accessToken = server.accessToken {
-                        return accessToken
-                    }
-                }
-
-                // Also check by clientIdentifier (sometimes used interchangeably)
-                if let targetMachineId = targetMachineId,
-                   server.clientIdentifier == targetMachineId {
-                    if let accessToken = server.accessToken {
-                        return accessToken
-                    }
-                }
-
-                // Check connections - look for matching plex.direct URL or same host
-                for connection in server.connections ?? [] {
-                    // Direct match
-                    if serverURL == connection.uri {
-                        if let accessToken = server.accessToken {
-                            return accessToken
-                        }
-                    }
-
-                    // Check if connection URI contains the same plex.direct identifier
-                    if let targetMachineId = targetMachineId,
-                       connection.uri.contains(targetMachineId) {
-                        if let accessToken = server.accessToken {
-                            return accessToken
-                        }
-                    }
-
-                    // Partial match for same server
-                    if serverURL.contains(connection.uri) || connection.uri.contains(serverURL) {
-                        if let accessToken = server.accessToken {
-                            return accessToken
-                        }
-                    }
-                }
-
-                // If we found a server with accessToken (last resort - only 1 server in list)
-                if servers.count == 1, let accessToken = server.accessToken {
-                    return accessToken
-                }
-            }
-
-            // A raw-address fallback URL matches no advertised uri: match address and port,
-            // only when one server has them (two LANs can share a private address)
-            // and it carries the selected server's name.
-            if let url = URL(string: serverURL), let host = url.host {
-                let matches = servers.filter { server in
-                    (server.connections ?? []).contains { $0.address == host && $0.port == url.port }
-                }
-                if matches.count == 1, matches[0].name == serverName, let accessToken = matches[0].accessToken {
-                    return accessToken
-                }
+            if let server = Self.serverForAccessToken(
+                in: servers, serverURL: serverURL, machineID: machineID, serverName: serverName),
+               let accessToken = server.accessToken {
+                return accessToken
             }
 
             // No per-server token. The plex.tv token makes PMS treat the user as a
@@ -3439,6 +3469,22 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             DiagLog.error(.profile, "Server access token fetch failed: \(DiagLog.describe(error))")
             return nil
         }
+    }
+
+    /// The server whose token belongs to the selected server: the saved machineIdentifier only.
+    /// With no saved id, one unambiguous uri (else address and port) that carries the saved name.
+    nonisolated static func serverForAccessToken(in servers: [PlexDevice], serverURL: String,
+                                                 machineID: String?, serverName: String?) -> PlexDevice? {
+        if let machineID { return servers.first { $0.machineIdentifier == machineID } }
+        guard let url = URL(string: serverURL), let host = url.host else { return nil }
+        let byURI = servers.filter { server in (server.connections ?? []).contains { $0.uri == serverURL } }
+        let matches = byURI.isEmpty
+            ? servers.filter { server in
+                (server.connections ?? []).contains { $0.address == host && $0.port == url.port }
+            }
+            : byURI
+        guard matches.count == 1, matches[0].name == serverName else { return nil }
+        return matches[0]
     }
 
     /// Switch to a home user profile (validates PIN if protected)

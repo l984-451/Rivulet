@@ -152,6 +152,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         // Off: it beats the preferred index path, so Down from a pill would land on season 1.
         collectionView.remembersLastFocusedIndexPath = false
         collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.reuseID)
+        collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.trailerReuseID)
         collectionView.register(SeasonDividerCell.self, forCellWithReuseIdentifier: SeasonDividerCell.reuseID)
         collectionView.register(TrailerCollectionCell.self, forCellWithReuseIdentifier: TrailerCollectionCell.reuseID)
         collectionView.register(ShelfRowCell.self, forCellWithReuseIdentifier: ShelfRowCell.reuseID)
@@ -489,7 +490,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             case .trailer(let id):
                 // Trailers reuse the EpisodeCollectionCell so they match episodes
                 // exactly (TVCardView thumbnail + sheen + frosted focus panel).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil   // trailers don't drive season-pill tracking
                 if let trailer = self.trailersByID[id] {
                     cell.configure(trailer: trailer)
@@ -498,7 +499,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 return cell
             case .extra(let id):
                 // Extras render exactly like trailers (same cell + playback path).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil
                 if let extra = self.extrasByID[id] {
                     cell.configure(trailer: extra)
@@ -575,6 +576,20 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 poster.setCaption(MediaRowMetrics.showsPosterTitles ? PosterCaption.text(for: tiles[ip.item]) : nil)
             }
             return poster
+        }
+        let identity: (Int) -> String? = { tiles[safe: $0].map { "\($0.ref.providerID)|\($0.ref.itemID)" } }
+        cell.tileIdentity = identity
+        cell.liveIdentity = identity
+        cell.onStale = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            if section == .collection {
+                let row = self.collectionRow
+                self.configurePosterShelf(cell, section: .collection, title: row?.title ?? "",
+                                          items: row?.members ?? [], trailing: row?.collection)
+            } else {
+                self.configurePosterShelf(cell, section: .related, title: String(localized: "Related"),
+                                          items: self.relatedItems, trailing: nil)
+            }
         }
         cell.onSelect = { [weak self] idx in
             guard let self, idx < tiles.count else { return }
@@ -797,7 +812,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// identifiers whose content actually changed.
     private func applyRefreshedEpisodes(_ episodes: [MediaItem]) {
         var changed: [BelowFoldItem] = []
-        for episode in episodes {
+        for episode in Self.uniqueEpisodes(episodes) {
             let id = episode.ref.itemID
             guard let existing = episodesByID[id] else { continue }
             guard existing != episode else { continue }
@@ -841,6 +856,13 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             self.positionInitialEpisodeIfReady()
             self.retryEntryFocus(allowRowFallback: true)
         }
+    }
+
+    /// A server can list an episode twice (RIVULET-4O, RIVULET-EQ) and snapshot identifiers
+    /// must be unique. The first copy wins, so load and refresh agree.
+    static func uniqueEpisodes(_ episodes: [MediaItem]) -> [MediaItem] {
+        var ids: Set<String> = []
+        return episodes.filter { ids.insert($0.ref.itemID).inserted }
     }
 
     /// The rail without the given episodes; a season divider left with no episode after it goes too.
@@ -927,7 +949,8 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Build the flat rail: the episodes, with a season divider inserted at each
     /// boundary. A single-season rail gets none — the divider marks a
     /// transition, and with one season there is nothing to transition from.
-    private func buildRailItems(from episodes: [MediaItem]) -> [BelowFoldItem] {
+    private func buildRailItems(from allEpisodes: [MediaItem]) -> [BelowFoldItem] {
+        let episodes = Self.uniqueEpisodes(allEpisodes)
         let seasonIDs = Set(episodes.compactMap { $0.parentRef?.itemID })
         guard seasonIDs.count > 1 else {
             railDividerLabels = [:]
@@ -1150,7 +1173,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     var detailsTopY: CGFloat {
         let reserve = MediaRowMetrics.focusGrowth / 2
         switch sectionKinds.first {
-        case .trailers?, .extras?, .episodes? where singleSeasonTitle != nil:
+        case .trailers?, .extras?:
+            return Self.logoTop + logoHeight + 134 - reserve
+        case .episodes? where singleSeasonTitle != nil:
             return Self.logoTop + logoHeight + 134 - reserve
         case .episodes?, nil:
             return Self.seasonPillTop(logoHeight: logoHeight) + 95.5 - reserve

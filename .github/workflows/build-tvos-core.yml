@@ -24,11 +24,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Same Xcode as the TestFlight archive: codemagic.yaml's `xcode:` pin.
+      # Same Xcode as the Xcode Cloud archive: the `.xcode-version` pin.
       # runs-on must name the image that carries it (xcode-27 for 27.x).
-      - name: Select Codemagic's Xcode
+      - name: Select the pinned Xcode
         run: |
-          VERSION="$(awk '/^ *xcode:/ {print $2; exit}' codemagic.yaml)"
+          VERSION="$(cat .xcode-version)"
           sudo xcode-select -s "/Applications/Xcode_$VERSION.app/Contents/Developer"
           xcodebuild -version
 

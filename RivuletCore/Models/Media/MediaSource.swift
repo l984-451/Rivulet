@@ -21,6 +21,8 @@ struct MediaSource: Hashable, Sendable, Identifiable {
     let fileName: String?          // Plex: file path. Jellyfin: the source's Name
     var versionName: String? = nil // the provider's name for this version (Jellyfin "Directors Cut"); nil on Plex
     let videoResolution: String?   // provider-computed label: "4k", "1080", "720", "480", "sd"
+    var is3D = false               // the server marks the file 3D (Jellyfin/Emby Video3DFormat)
+    var serverRank: Int? = nil     // place in the user's own order, where the server keeps one (AIOStreams); 0 is first
 
     let videoTracks: [VideoTrack]  // usually 1, rarely more
     var audioTracks: [AudioTrack]

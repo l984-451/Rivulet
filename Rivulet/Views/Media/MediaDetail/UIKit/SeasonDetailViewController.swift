@@ -85,6 +85,7 @@ final class SeasonDetailViewController: UIViewController, UICollectionViewDelega
             layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(layer)
         }
+        themeVideo.backdrop.playsThemeMusic = true
         themeVideo.configure(item: season.ref, host: self)
 
         poster.translatesAutoresizingMaskIntoConstraints = false
@@ -595,8 +596,8 @@ enum EpisodeMenu {
                 onPlayVersion: { [weak host] in
                     Task { @MainActor in
                         guard let host, let detail = try? await provider.fullDetail(for: episode.ref) else { return }
-                        VersionPicker.present(VersionPicker.versions(in: detail), from: host, sourceFrame: sourceFrame) {
-                            play($0, false)
+                        VersionPicker.present(for: detail, from: host, sourceFrame: sourceFrame) {
+                            play($0.source.id, false)
                         }
                     }
                 },

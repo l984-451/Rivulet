@@ -44,6 +44,7 @@ actor DepthLayerCache {
 
     private init() {
         memoryCache.countLimit = maxMemoryCacheCount
+        memoryCache.totalCostLimit = 64 << 20
         Task {
             await createCacheDirectoryIfNeeded()
             await loadMetadata()
@@ -91,7 +92,8 @@ actor DepthLayerCache {
         }
 
         // Store in memory cache
-        memoryCache.setObject(CachedLayerEntry(result: result), forKey: key as NSString)
+        memoryCache.setObject(CachedLayerEntry(result: result), forKey: key as NSString,
+                              cost: ImageCacheManager.byteCost(result.foregroundImage))
         return result
     }
 
@@ -100,7 +102,8 @@ actor DepthLayerCache {
         let key = cacheKey(for: url)
 
         // Store in memory
-        memoryCache.setObject(CachedLayerEntry(result: result), forKey: key as NSString)
+        memoryCache.setObject(CachedLayerEntry(result: result), forKey: key as NSString,
+                              cost: ImageCacheManager.byteCost(result.foregroundImage))
 
         // Store on disk
         await saveToDisk(result: result, key: key)
@@ -122,6 +125,8 @@ actor DepthLayerCache {
         diskMetadata[key] = metadata
         saveMetadata()
     }
+
+    func purgeMemory() { memoryCache.removeAllObjects() }
 
     /// Clear all cached depth layers
     func clearAll() async {

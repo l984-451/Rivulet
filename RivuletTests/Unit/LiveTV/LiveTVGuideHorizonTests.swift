@@ -7,6 +7,16 @@ final class LiveTVGuideHorizonTests: XCTestCase {
         XCTAssertEqual(LiveTVDataStore.fillHorizonHours(liveTVScreenSeen: true), LiveTVDataStore.epgMaxHoursAhead)
     }
 
+    /// A failed guide is not asked for again for five minutes, unless the sources changed.
+    func test_failedGuideWaitsBeforeTheNextAutomaticLoad() {
+        let now = Date()
+        let failure = (at: now.addingTimeInterval(-60), generation: 3)
+        XCTAssertTrue(LiveTVDataStore.waitsAfterFailure(failure, generation: 3, now: now))
+        XCTAssertFalse(LiveTVDataStore.waitsAfterFailure(failure, generation: 4, now: now))
+        XCTAssertFalse(LiveTVDataStore.waitsAfterFailure(failure, generation: 3, now: now.addingTimeInterval(300)))
+        XCTAssertFalse(LiveTVDataStore.waitsAfterFailure(nil, generation: 3, now: now))
+    }
+
     /// The old `contains` and the new `prefixMatch` agree on every `^`-anchored marker.
     func test_prefixMatchAgreesWithContains() {
         let live = /^\s*(?:\[live\]|\(live\)|live\s*[:|]|live\s+[-–]\s)\s*/.ignoresCase()

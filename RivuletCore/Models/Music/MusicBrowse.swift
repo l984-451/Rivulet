@@ -4,7 +4,7 @@
 import Foundation
 
 /// A genre the library's albums carry. `id` is the backend's filter key.
-struct MusicGenre: Identifiable, Hashable, Sendable {
+nonisolated struct MusicGenre: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
 }
@@ -24,10 +24,17 @@ enum MusicSort: Sendable, Hashable {
     case artistRecentlyAdded
     /// A fresh random order per request: library-wide shuffle.
     case random
+    /// Tracks: play count, most first, ties by title; unplayed tracks are left out.
+    /// Artists and albums list by title.
+    case mostPlayed
 }
 
 /// Server-side filter for library lists, so paging and totals stay correct.
 struct MusicFilter: Sendable, Hashable {
     var genreID: String?
     var favoritesOnly = false
+    /// Flips the sort's natural direction (title A to Z, date and year newest first, most played first). Random ignores it.
+    var reversed = false
+    /// Words the title starts with, as the list's search field. Plex matches artists' names on tracks too.
+    var query: String?
 }

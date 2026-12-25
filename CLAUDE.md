@@ -32,10 +32,10 @@ The video player is **AetherPlayer** — an adapter around AetherEngine (FFmpeg 
 ## Quick Reference
 
 - **Platform**: tvOS 26+ (Apple TV)
-- **Language**: Swift 6
+- **Language**: Swift 6 compiler, Swift 5 language mode (`SWIFT_VERSION = 5.0`, MainActor default isolation). The ~280 actor-isolation warnings are cleared file by file before the mode flips: Swift 6 mode adds runtime isolation checks that crash instead of warn.
 - **UI Framework**: UIKit for the primary surfaces (see above); SwiftUI for the rest
 - **Video Player**: AetherPlayer for VOD and Live TV; AVPlayer only for the `hls` route (server transcode, primary-when-no-direct-URL or Aether fallback). See `Docs/RIVULET_PLAYER.md`.
-- **AetherEngine**: consumed as an **upstream** SwiftPM dependency (`superuser404notfound/AetherEngine`), pinned `exactVersion` (7.78.0), with one optional package trait, `DolbyVisionFelCurves` (P7 FEL curve fold), set in `project.pbxproj`; the other four stay off in every committed build. `Scripts/enthusiast-build.py --fel --height-audio` turns on `DualLayerDolbyVision` + `DolbyVisionStillReshaping` and `TrueHDObjectAudio` + `DTSXObjectAudio` for a self-built copy (#609); the app finds them through `AetherEngine.OptionalComponent` (`AetherPlayer.buildsFEL` / `buildsHeightAudio`) and only then shows the Dual Layer option of the Dolby Vision setting and the Height Speakers row. `restore-package-traits.py` fails CI if any of the four is committed. A bump must keep it: CI's `Scripts/restore-package-traits.py` puts it back after `use-profiles`. **There is no fork** — engine fixes need an upstream release or a host-side workaround; do not propose editing engine sources. Bumping it has a procedure: use the `aether-update` skill. Every bump gets a changelog line. FFmpeg + libdovi arrive **only transitively through Aether**; there is no app-level FFmpeg layer and no direct FFmpegBuild dependency. Since FFmpegBuild 2.0.0 the FFmpeg libs ship as **embedded dynamic frameworks** in `Rivulet.app/Frameworks/` — their `MinimumOSVersion` (26.0) must stay >= `TVOS_DEPLOYMENT_TARGET` (26.0), so do not raise the deployment target.
+- **AetherEngine**: consumed as an **upstream** SwiftPM dependency (`superuser404notfound/AetherEngine`), pinned `exactVersion` (7.86.0), with one optional package trait, `DolbyVisionFelCurves` (P7 FEL curve fold), set in `project.pbxproj`; the other five stay off in every committed build. `Scripts/enthusiast-build.py --fel --height-audio` turns on `DualLayerDolbyVision` + `DolbyVisionStillReshaping` and `TrueHDObjectAudio` + `DTSXObjectAudio` for a self-built copy (#609); the app finds them through `AetherEngine.OptionalComponent` (`AetherPlayer.buildsFEL` / `buildsHeightAudio`) and only then shows the Dual Layer option of the Dolby Vision setting and the Height Speakers row. `restore-package-traits.py` fails CI if any of the five is committed (the fifth, `BitstreamMediaClock`, uses a private API). A bump must keep it: CI's `Scripts/restore-package-traits.py` puts it back after `use-profiles`. **There is no fork** — engine fixes need an upstream release or a host-side workaround; do not propose editing engine sources. Bumping it has a procedure: use the `aether-update` skill. Every bump gets a changelog line. FFmpeg + libdovi arrive **only transitively through Aether**; there is no app-level FFmpeg layer and no direct FFmpegBuild dependency. Since FFmpegBuild 2.0.0 the FFmpeg libs ship as **embedded dynamic frameworks** in `Rivulet.app/Frameworks/` — their `MinimumOSVersion` (26.0) must stay >= `TVOS_DEPLOYMENT_TARGET` (26.0), so do not raise the deployment target.
 - **Design Guide**: See `Docs/DESIGN_GUIDE.md` for UI/UX patterns
 - **Repo is public**: keep commit messages short and plain; no internal detail.
 
@@ -79,8 +79,8 @@ RivuletiOS/             # iOS/iPadOS app (SwiftUI). Shell/ (tabs, Account sheet,
 │                       #   views; no endpoint code), Search/, Settings/, LiveTV/ (views
 │                       #   over the shared LiveTVDataStore), Player/ (iOS
 │                       #   AetherPlayer, IOSPlaybackController: PiP, Now Playing),
-│                       #   Downloads/ (background transfer, download center, list;
-│                       #   records + offline progress live in RivuletCore/Downloads),
+│                       #   Downloads/ (the list, Live Activity; the download center, transfer
+│                       #   session, records and offline progress live in RivuletCore/Downloads),
 │                       #   Photos/ (photo library grid and viewer over PhotoListingModel),
 │                       #   CarPlay/ (the CarPlay video scene: templates over BrowseStore).
 RivuletMac/             # Native macOS app (SwiftUI + AppKit). See "Mac app" and
@@ -156,18 +156,27 @@ app supports**: Plex, Jellyfin and Emby on both apps (IPTV where it applies). A 
 message, and a standing exception is listed below. A gap nobody wrote down is a bug.
 
 Standing exceptions:
-- Downloads are iOS only.
 - The watchlist is Plex only: Jellyfin and Emby have none (`supportsWatchlist`).
 - Delete is offered on an episode in a show or season page's episode list, which animates it out. A detail page never deletes its own title (an episode's page included): it would be left showing what it deleted.
 - The pause screen is tvOS only: iOS and the Mac app keep their controls up while paused, as the system player does.
 - CarPlay and Apple HomeView are iPhone only, and video only: Apple allows one CarPlay category per app, so music is not offered there.
 - Start from Beginning on Live TV is Plex only: Jellyfin, Emby and IPTV have no recorder session to join.
+- Year in Review on Jellyfin and Emby needs the Playback Reporting plugin (`PlaybackReporting`)
+  holding the whole year, and an admin account: the plugin answers 403 to anyone else, and by
+  default it deletes rows after 3 months. Without it the servers keep only a last-played date. tvOS draws its own pages; iOS and Mac share `YearInReviewViews`.
+- Apple TV users are tvOS and Plex only: only tvOS has device users, and only Plex has Home profiles.
 - Picture Position is tvOS only: iOS and the Mac app have no projector setups to line up with. It lives in the player's Playback Options pane (the Picture card), not in Settings, and is not synced. Emby has no preview images, so its bars are read from the engine's stills.
 
-**The iPhone tab bar holds at most five**: Home, Discover, Library, Live TV (only while a Live TV
-source exists, as tvOS's sidebar) and Search. Music libraries sit under Library, never a tab of
-their own. There is no tab setting: iPad users drag a library into the top bar through the
-system's tab customization (`IOSRootView`).
+**The iPhone tab bar holds at most five**: Home, the second tab, Library, Live TV (only while a
+Live TV source exists, as tvOS's sidebar) and Search. The second tab is Discover unless Account >
+Library picks a library for it (`IOSSecondTab`), music included; otherwise music libraries sit
+under Library. iPad users can also drag a library into the top bar through the system's tab
+customization (`IOSRootView`). Launch reopens the tab used last (`iosLastTab`) and the Library
+tab's last library (`iosLastLibrary`).
+- **The selected Plex server's providerID is not stable across launches.** Until a server is
+  picked in the session, `MediaProviderRegistry` builds it from a hash of the saved URL, which
+  changes when the URL does. A stored library id can miss: match the library's id and name too,
+  as `IOSRootView.secondLibrary` does.
 
 ## Platform Boundary (tvOS / iOS)
 
@@ -267,8 +276,9 @@ retroactive conformance.
 
 ### Mac app (native, `RivuletMac/`)
 
-Scheme `Rivulet Mac`, macOS 26+, SwiftUI + AppKit, sandboxed. Same parity rule
-as the other apps (no Downloads). It reads the same `RivuletCore/Client`
+Scheme `Rivulet Mac`, macOS 27+ (App Attest, so Discover, needs 27 on a Mac), SwiftUI + AppKit, sandboxed. Same parity rule
+as the other apps. Downloads share `RivuletCore/Downloads` (`DownloadCenter`,
+`DownloadTransfer`); the app injects `DownloadHost` and `HostPlatform`. It reads the same `RivuletCore/Client`
 stores as iOS; only `RivuletMac/Player/AetherPlayer.swift` imports AetherEngine
 (a third adapter, so a mapping fix lands in three files until it moves to core).
 Captions have no libass layer: LibassBuild ships no macOS slice.
@@ -382,6 +392,15 @@ sidebar.
   Watching sets `setupComplete`; signing out of everything clears it. Its flows
   are the Settings pages themselves, run standalone
   (`SettingsContainerViewController(rootPage:)` + `onExit`): never a second form.
+- **Apple TV users: one Rivulet, a profile each** (`AppleTVUsers`, `HouseholdDefaults`).
+  The app runs as each Apple TV user (`runs-as-current-user-with-user-independent-keychain`),
+  which splits UserDefaults and the Keychain per user. `HouseholdDefaults` mirrors the
+  defaults domain into one shared Keychain item and restores it first thing in
+  `RivuletApp.init`, and `KeychainHelper`'s default scope is the shared Keychain, so
+  servers, sign-ins and settings stay shared. Only `HouseholdDefaults.profileKeys` and the
+  profile Keychain items stay per Apple TV user, while Match Apple TV User is on. A new
+  per-person key joins that list, or it is shared. iCloud sync's keys and App Attest are
+  always per user. A reinstall keeps the setup: the shared copy survives it.
 - **"Profile Picker on Launch" is a hard gate.** `ProfilePickerOverlay` reports a
   chosen profile through `onSelected`; `TVSidebarView` re-presents the picker on
   any other close, so Menu cannot dismiss it into the last profile's content.
@@ -625,7 +644,8 @@ Key components:
   deleted; do not revive it. Jellyfin's transcode still uses server subtitles.
 - **Generated subtitles** (the player's subtitle menu, aether route only; the first
   pick downloads the model and the open menu shows its progress) are written from the content filter's speech model (`SpeechCaptions` groups
-  the heard words into lines). The track is id `generatedSubtitleId` (-2), added only
+  the heard words into lines). With the filter on and not paused, words it would
+  mute are shown as asterisks (`ContentFilterManager.CaptionFilter.maskedWords`). The track is id `generatedSubtitleId` (-2), added only
   to the menu (`subtitleMenuTracks`), never to `subtitleTracks`, so intent, Plex
   timeline ids and the filter's track logic never see it. While it shows, the
   overlay's model holds generated cues and the engine's cues (the filter's unseen
@@ -650,6 +670,8 @@ Connection probes hit `/identity` without a token and must get back the server's
 through `HLSTrustRelay` (a loopback relay) when system trust refuses the server.
 Never send a Plex server request through `URLSession.shared`: it browses fine on
 most servers and fails on the ones reached by raw IP (#314, #337).
+Theme songs (`MediaProvider.themeSong`, played by `ThemeMusic`) come back as bytes
+fetched through each provider's own session for the same reason, never a URL for AVPlayer.
 
 #### Routing policy (VOD)
 1. `ContentRouter.plan(...)` returns `PlaybackPlan { primary, fallbacks }`. Route cases: `.aether`, `.hls`.
@@ -810,10 +832,13 @@ functions over those signals in the same file (`cost`, `chooseSlot`, `choose`,
   or on a macOS bench** (swiftc the two pure files plus a small `main.swift`;
   the Mac's Vision returns real maps), never in the simulator.
 - **Vision and drawing run on `ContinueWatchingCardCache`'s own serial queue
-  (`offPool`), never in a `Task`.** On Swift's cooperative pool a few cards'
+  (`ContinueWatchingCardCompositor.offPool`; that file extends the compositor),
+  never in a `Task`.** On Swift's cooperative pool a few cards'
   analysis held every thread of a 3-core Apple TV (2nd-gen 4K), and image
   loads and Plex requests queued behind it: Home stayed empty on some
-  launches. The simulator has the Mac's cores and never shows it.
+  launches. The simulator has the Mac's cores and never shows it. Top Shelf's
+  composites (`TopShelfComposer`) run on the same queue, one at a time with the
+  cards.
 - **Tune the weights, never special-case a title.** A bad placement is fixed in
   `subjectWeight`, `faceWeight`, `travelWeight`, `comfortableLuma` or
   `trailingCost`, with the still added as a test case. A per-title exception fixes
@@ -854,9 +879,16 @@ transport changes and ticks and supply the send; do not put a timing rule in a p
 **Changing watch state must repaint.** `.plexDataNeedsRefresh` is the live
 channel; all three UIKit surfaces observe it. Post it after the server call.
 The old optimistic path (`PlexDataStore.updateItemWatchStatus`,
-`.episodeWatchedStatusChanged`) is deleted; don't revive it, and don't
-reintroduce optimistic Continue Watching mutation from a shelf (reverted in
-`90bfd2b` for focus reasons).
+`.episodeWatchedStatusChanged`) is deleted; don't revive it.
+
+**A Continue Watching card is hidden ahead of the server only when nothing follows
+it** (`WatchStateRouting.leavesNoSuccessor`): Remove, and Mark as Watched on anything
+but an episode. tvOS hides with a batch delete
+(`PlexHomeViewController.hideFromContinueWatching`; a crossfade reload under focus is
+what `90bfd2b` reverted), iOS and Mac in `BrowseStore`. The hide lifts after the
+refetch, so a card the server kept comes back. An episode's card waits for the
+server and becomes the next episode in one change. Never guess a successor or
+rewrite the row from the player's position.
 
 **The server counts a finished play itself.** PMS marks a title watched, clears its
 resume point and adds a play once a timeline passes its played threshold or first
@@ -873,6 +905,21 @@ over a second on the server) is fetched once a session for the hero's fallback, 
 each library's own hubs are refreshed by that library's page. A library or
 drill-in page that is off screen defers its refresh to `viewDidAppear`
 (`needsWatchStateRefresh`).
+
+**Continue Watching is fetched alone, and nothing sits between that fetch and the
+repaint.** `PlexDataStore.pollContinueWatching` (the selected Plex server, plus
+`ServerDataStore.refreshContinueWatching` for the others) runs every 30 s, at 2, 5,
+13 and 28 s after playback, when the player starts to close, and when the sidebar
+opens, a detail page closes, Home appears or the app comes forward (one fetch per
+10 s for those). Polling is off while a player is open, and the TV button leaves it open, so
+`refreshTopShelfBehindPlayer` fetches once on the way to the background or Top Shelf stays
+as it was before that title. iOS and Mac: `BrowseStore.refreshContinueWatching`. Project Home
+before Top Shelf and never await `TopShelfFeed.refresh()` in a fetch: it composes up
+to ten cards with artwork downloads and a Vision pass each, and the row used to wait
+on that. These fetches overlap, and `AnswerOrder` (RivuletCore) decides which answer
+stands in all three stores: the row asked for last, whichever answers last. Do not
+drop an answer because a newer fetch has begun (it may never answer), and do not await
+another server's row from the selected server's path (one that is down holds it).
 
 ### Content margin and tile grid
 
@@ -936,6 +983,12 @@ which never names a backend.
   When a decision point names Jellyfin, generalize it onto the seam.
 - Server floor is 10.10 (`JellyfinSession.minimumVersion`), tested on 12.1. No
   per-version code paths.
+- **AIOStreams signs in as a Jellyfin server** and puts an `aiostreams` object on each version.
+  Its order is the user's own, so `VersionRanking` follows it (`MediaSource.serverRank`) for the
+  list and for Play. A version's name is the user's formatter output, several lines long, drawn as
+  a title over gray lines (`VersionPicker.rows`). `Placeholder` sources are never files: when
+  it doesn't search on open, the one named "Load versions" is an item id whose detail lists the
+  versions (`MediaItemDetail.versionLoader`).
 - **Emby is a separate `Emby*` stack beside Jellyfin**, copied and diverged, never
   parameterized: the two share no client, mapper or session. Floor 4.8.11
   (`EmbySession.minimumVersion`), measured on 4.10.2. Sign-in is username and
@@ -1125,9 +1178,12 @@ Settings → About → Changelog renders the full history; the fresh-launch
 "What's New" shows only the current build's entry.
 
 **The build number in that key comes from the git tag, and nothing warns you
-when it is wrong.** CI derives `CFBundleVersion` from the tag suffix
-(`v1.0.4-74` → 74) and overwrites `CURRENT_PROJECT_VERSION`, so an entry keyed
-to a build that never ships is dead. The lookup is an exact match on
+when it is wrong.** Xcode Cloud stamps its own build number on every run and
+ignores the project's, so before tagging `vX.Y.Z-<build>` set Next Build Number
+(Xcode: Cloud > product settings > Build Number) to that build;
+`ci_pre_xcodebuild.sh` fails a tag run whose number differs. Every run uses a
+number, failed and manual ones included, so an entry keyed to a build that never
+ships is dead. The lookup is an exact match on
 `"<CFBundleShortVersionString> (<CFBundleVersion>)"`; Settings → Changelog
 falls back to `changelogs.first` on a miss, but the fresh-launch What's New
 gates on `features(for:) != nil` with **no fallback**, so a mismatched key
@@ -1305,9 +1361,9 @@ xcodebuild test -scheme Rivulet -destination 'platform=tvOS Simulator,name=Apple
 
 Most tests live in `RivuletTests/Unit/` (mirrors `Rivulet/` roughly by feature — Parsers, Playback, Player, Preferences, Services, Siri, etc.), with shared fixtures/mocks in `RivuletTests/Fixtures/`, `RivuletTests/Helpers/`, `RivuletTests/Mocks/`. A few sit at the `RivuletTests/` root (`PlexDeviceDecodingTests.swift`).
 
-**Building requires full Xcode** (not just Command Line Tools) since it's tvOS. There is still no CI test run — run tests locally. CI is split across two systems: `codemagic.yaml` archives and publishes to TestFlight on tag push (one `vX.Y.Z-<build>` tag starts the tvOS, iOS and macOS workflows; tvOS and iOS IPAs attach to one GitHub release as `Rivulet.ipa` and `Rivulet-iOS.ipa`), and `.github/workflows/` holds the SwiftLint gate, two Claude review/mention bots, an Aether pin guard, and three build checks (`build-ios.yml`, `build-mac.yml`, `build-tvos-core.yml`). The build checks are manual (`workflow_dispatch`) since 2026-11-30: the hosted `xcode-27` runner was often not acquired in time and failed runs that never built. So a change to `RivuletCore/**` or the project file must be built locally for all three apps before it merges. Signing and archives stay on Codemagic.
+**Building requires full Xcode** (not just Command Line Tools) since it's tvOS. There is still no CI test run — run tests locally. CI is split across two systems: **Xcode Cloud** archives and publishes to TestFlight (one workflow, "Default", with three Archive actions: `Rivulet` tvOS, `Rivulet iOS`, `Rivulet Mac`; one run is one build number for all three), its scripts in `ci_scripts/` (write `Secrets.swift` from env, the package-trait guard, the tag/build-number check, dSYMs to GlitchTip, tvOS and iOS IPAs to the tag's GitHub release as `Rivulet.ipa` and `Rivulet-iOS.ipa`), and `.github/workflows/` holds the SwiftLint gate, two Claude review/mention bots, an Aether pin guard, and three build checks (`build-ios.yml`, `build-mac.yml`, `build-tvos-core.yml`). The build checks are manual (`workflow_dispatch`) since 2026-11-30: the hosted `xcode-27` runner was often not acquired in time and failed runs that never built. So a change to `RivuletCore/**` or the project file must be built locally for all three apps before it merges. `build-your-own.yml` is for users: it builds an unsigned tvOS IPA with the self-build options in their fork, and refuses to run in this repo. Codemagic was retired 2026-12-16; its pipeline is kept in `Scripts/codemagic.yaml` (inert there, Codemagic reads only the root).
 
-**One Xcode everywhere: `codemagic.yaml`'s `xcode:` pin.** Both build checks read it, and it must equal the Xcode you build with locally (27.2 today). When you upgrade local Xcode, bump the pin in the same commit (and the checks' `runs-on` image on a major). The type checker is the reason: a newer compiler accepts expressions an older one gives up on ("unable to type-check this expression in reasonable time"), so a mismatch passes every local build and breaks CI after the push. It happened twice before the pin (`e602163`, the favorites sort in `LiveTVDataStore`).
+**One Xcode everywhere: the `.xcode-version` pin.** The build checks read it, the Xcode Cloud workflow's Xcode must be set to the same version by hand, and it must equal the Xcode you build with locally (27.2 today). When you upgrade local Xcode, bump the pin in the same commit (and the checks' `runs-on` image on a major). The type checker is the reason: a newer compiler accepts expressions an older one gives up on ("unable to type-check this expression in reasonable time"), so a mismatch passes every local build and breaks CI after the push. It happened twice before the pin (`e602163`, the favorites sort in `LiveTVDataStore`).
 
 **No `.metal` files.** Compiling one needs Apple's separate Metal Toolchain download, which the GitHub runners (and likely Codemagic) lack: the tvOS check failed on it once. Ship a shader as source and compile it at runtime with `makeLibrary(source:)`, as `WelcomeGlowShader` does.
 
@@ -1429,7 +1485,7 @@ VOD is served by AetherPlayer (`aether` route, the default) or AVPlayer (`hls` r
 ### HDR / DV
 - Aether drives `AVDisplayManager.preferredDisplayCriteria` itself (host `DisplayCriteriaManager` stands down on the aether route).
 - DV is engine-owned; the RPU stays in the samples and Apple's decoder applies it. P5 is a `dvh1` sample entry with `dvcC` and `CODECS="dvh1.05.LL"`. P8.1 / P8.4 are `hvc1` + `dvvC` with `SUPPLEMENTAL-CODECS="dvh1.08.LL/db1p"` (`/db4h` for 8.4), and the HDMI criteria request `dvh1`. The supplemental only rides the master playlist, which is served once the panel is in HDR, so real DV needs a DV TV plus Match Dynamic Range (or HDR/DV output locked). P7 is converted live to single-layer 8.1 (libdovi) on a DV panel. For FEL the `DolbyVisionFelCurves` trait keeps the stream's own mapping and folds the EL's luma residual into each scene's luma curve, so Apple's decoder applies most of the EL (fine detail and grain are lost). Without DV on the TV, P7 plays the HDR10 base. P8.2 plays its SDR base. Without DV on the TV, 8.x plays its base layer. Rivulet never sets `forceDolbyVisionOnNonDVDisplay`.
-  **Settings > Playback > Dolby Vision (#811)** is `DolbyVisionProfile7Mode` (`RivuletCore/Playback/`): FEL Curves (the default), Standard, HDR10, and Dual Layer on a self-build with `buildsFEL`. Each `AetherPlayer` adapter reads it at load and sets `foldsDolbyVisionFEL` (FEL Curves on, the others off, so Standard is the plain mode-2 8.1 conversion), `dolbyVisionHandling` (HDR10 is `.baseLayerOnly`) and, on tvOS, `preferDualLayerDolbyVision` (Dual Layer, only where the TV takes DV). `hostValues(dualLayerBuilt:)` is the pure mapping. It applies from the next title and is device-local: not in `SyncCatalog`, counted in Settings usage. The row shows only where the display takes Dolby Vision (`AetherPlayer.displaySupportsDolbyVision`: the engine's `displayCapabilities` on tvOS and iOS; on the Mac the engine leaves DV unclaimed, so it always shows). The old `dolbyVisionFEL` toggle becomes Dual Layer on the first read. **HDR10 is not Profile 7 only**: `.baseLayerOnly` also presents the HDR10 base for P8.1, 8.4, AV1 10.1/10.4 and some P5, so the option plays every DV title as HDR10 until AetherEngine #1157 (a Profile 7-only handling) ships; the descriptor says so. The tvOS Details pane shows the mode in a "Profile 7 Mode" row for a P7 source. P5 has no engine stills, so its scrub previews come from the server's thumbnails when it has them. Routing lives in the engine's `CodecRoutePolicy.swift`.
+  **Settings > Playback > Dolby Vision (#811)** is `DolbyVisionProfile7Mode` (`RivuletCore/Playback/`): FEL Curves (the default), Standard, HDR10, and Dual Layer on a self-build with `buildsFEL`. Each `AetherPlayer` adapter reads it at load and sets `foldsDolbyVisionFEL` (FEL Curves on, the others off, so Standard is the plain mode-2 8.1 conversion), `dolbyVisionHandling` (HDR10 is `.baseLayerOnlyForProfile7`, AE#1157: other Dolby Vision profiles keep DV) and, on tvOS, `preferDualLayerDolbyVision` (Dual Layer, only where the TV takes DV). `hostValues(dualLayerBuilt:)` is the pure mapping. It applies from the next title and is device-local: not in `SyncCatalog`, counted in Settings usage. The row shows only where the display takes Dolby Vision (`AetherPlayer.displaySupportsDolbyVision`: the engine's `displayCapabilities` on tvOS and iOS; on the Mac the engine leaves DV unclaimed, so it always shows). The old `dolbyVisionFEL` toggle becomes Dual Layer on the first read. The tvOS Details pane shows the mode in a "Profile 7 Mode" row for a P7 source. P5 has no engine stills, so its scrub previews come from the server's thumbnails when it has them. Routing lives in the engine's `CodecRoutePolicy.swift`.
 
 ## Plex Discover API
 
@@ -1461,6 +1517,10 @@ the Movies library. `/hubs/search` caps per hub (`limit`), scores each result, a
 actor, director, genre and collection hubs (`PlexHubSearch`). An item with `reason=actor`
 or `director` matched a person, not its title, and episodes of a matching show come back
 too, so the title rows filter both.
+
+**Never send `directPlay=1` to `start.m3u8`.** PMS decides on direct play, then refuses the
+transcode session with 400 (measured on 1.43.5). `directPlay=0&directStream=1` copies the
+video, Dolby Vision included, after a `/decision` with the same parameters.
 
 **Hub items are not full metadata.** `/hubs/continueWatching` sends the `Guid`
 array only with `includeGuids=1` (which `continueWatchingURL` sends), and only three `Role` entries. Anything keyed on external
@@ -1509,7 +1569,15 @@ Channels without a direct stream URL go through a three-step, server-authoritati
    `PlexLiveTVChannel.universalLiveQueryItems`. `mdeDecisionCode == 1000` → play the
    returned Part key verbatim (raw session HLS, teletext/mp2 intact — load it with
    `forceEngineDemux: true`; AVPlayer can't decode broadcast mp2/teletext). Otherwise →
-   `start.m3u8` with the IDENTICAL param set.
+   `start.m3u8`, which AVPlayer plays. The two legs differ on purpose (#724, measured on
+   PMS 1.43.5):
+   - `subtitles=none` on the direct-play leg. With a subtitle selected (each Plex user's own
+     preference selects one) PMS answers `auto`, `burn` or no value with 400. The raw
+     session keeps its captions either way.
+   - `X-Plex-Incomplete-Segments=1` on the direct-play leg only. It lists half-written
+     segments, and AVPlayer never starts a transcode that has them.
+   - The transcode target lists only codecs AVPlayer plays. PMS copies any listed codec, so
+     `mpeg2video` there hands AVPlayer raw broadcast MPEG-2.
 3. **Keepalive**: PMS releases the grab on a 300s rolling timer. `PlexLiveTimelineKeepalive`
    pings `/:/timeline` every 10s (first ping delayed 3s — an immediate ping spawns a
    duplicate transcode job), `time=0&duration=0&playbackTime={ms}` (avoids the
@@ -1523,7 +1591,7 @@ canonical form working Plex clients ship; do not "fix" it back to raw commas.
 ## Sentry Error Patterns
 
 **Reports go to self-hosted GlitchTip on Unraid.** The Sentry SDK and
-`SentryBridge` are unchanged; only the DSN (Codemagic env group `rivulet`) and the
+`SentryBridge` are unchanged; only the DSN (an Xcode Cloud workflow secret, `SENTRY_DSN`) and the
 dSYM upload URL point at `errors.gurleystudios.com`, which is public only for ingest
 and CI's dSYM upload. Ingest needs an attested pass in the DSN path (`IngestPass`, from
 insights-api `/v1/ingest-pass`): a device that can't attest never starts Sentry. Aspen

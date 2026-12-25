@@ -6,6 +6,7 @@
 // scrolls itself from didUpdateFocus (contentOffset.x = firstVisibleColumn × pitch), so tiles rest
 // on the MediaRowMetrics grid.
 
+import Sentry
 import UIKit
 
 final class ShelfRowCell: UICollectionViewCell {
@@ -60,6 +61,12 @@ final class ShelfRowCell: UICollectionViewCell {
     /// placeholder (when active) is the LAST index.
     var cellProvider: ((UICollectionView, IndexPath) -> UICollectionViewCell)?
     var onSelect: ((Int) -> Void)?
+    /// Identity of the item the provider's bound data holds at an index; recorded on each tile as it is vended.
+    var tileIdentity: ((Int) -> String?)?
+    /// Identity of the item the owner's live data holds at an index, checked at press time.
+    var liveIdentity: ((Int) -> String?)?
+    /// A press found a tile that disagrees with the live data: the owner rebinds the row.
+    var onStale: (() -> Void)?
     var onWillDisplayItem: ((Int) -> Void)?
     /// Select long-press on a tile (the tile action menu). Driven by our own
     /// recognizer — the system context-menu path never engages on tvOS 26
@@ -79,9 +86,47 @@ final class ShelfRowCell: UICollectionViewCell {
     /// owning controller with no per-tile callback, so the controller reads it from here.
     func focusedItemIndex() -> Int? {
         guard let indexPath = TileLongPress.focusedCell(in: rowCollectionView),
-              indexPath.item < realCount
+              indexPath.item < realCount, tileMatchesData(at: indexPath.item)
         else { return nil }
         return indexPath.item
+    }
+
+    /// What each live tile was vended for, so a press can tell a tile that shows one item
+    /// from an index that now resolves to another.
+    private let vendedIdentity = NSMapTable<UICollectionViewCell, NSString>.weakToStrongObjects()
+
+    /// False when the tile at `index` shows a different item than the live data holds there. The
+    /// row is then forced to reload and the caller must not act.
+    private func tileMatchesData(at index: Int) -> Bool {
+        guard let liveIdentity else { return true }
+        let shown = rowCollectionView.cellForItem(at: IndexPath(item: index, section: 0))
+            .flatMap { vendedIdentity.object(forKey: $0) as String? }
+        guard let shown, let live = liveIdentity(index), shown != live else { return true }
+        // The known cause is fixed (`batchUpdatesInFlight`); this is the evidence for any other.
+        if SentryBridge.admit("shelfTileStale", limit: 5) {
+            SentryBridge.log(.warn, "Shelf tile disagreed with its row", attributes: [
+                "kind": "\(tileKind)", "index": index, "realCount": realCount,
+                "cells": rowCollectionView.numberOfItems(inSection: 0),
+                "batches": batchUpdatesInFlight, "deferred": deferredApply != nil,
+                "tracked": (superview as? UICollectionView)?.indexPath(for: self) != nil,
+            ])
+        }
+        forceReload = true
+        onStale?()
+        return false
+    }
+
+    /// Tiles the owner reconfigured in place show the bound data again.
+    func recordVisibleTileIdentities() {
+        for cell in rowCollectionView.visibleCells {
+            guard let index = rowCollectionView.indexPath(for: cell)?.item else { continue }
+            record(tileIdentity?(index), for: cell)
+        }
+    }
+
+    private func record(_ identity: String?, for cell: UICollectionViewCell) {
+        if let identity { vendedIdentity.setObject(identity as NSString, forKey: cell) }
+        else { vendedIdentity.removeObject(forKey: cell) }
     }
 
     // MARK: State
@@ -175,21 +220,28 @@ final class ShelfRowCell: UICollectionViewCell {
 
     private var displayCount: Int { realCount + (hasSkeleton ? 1 : 0) }
 
-    /// True while a `performBatchUpdates` animation runs. `reloadData()` inside that window
-    /// strands the cells the batch inserted (they are never re-vended), which froze the
-    /// pagination skeleton mid-row.
-    private var batchUpdateInFlight = false
+    /// Item identities the row was last bound to, to check a removal against.
+    private var boundIdentities: [String] = []
+    /// Set when the tiles are known to be wrong: the next configure reloads whatever its token says.
+    private var forceReload = false
+
+    /// Batch animations running. UIKit drops a `reloadData()` that lands inside one: the row keeps
+    /// its old tiles while its count and token say the new content is up. A count, because two
+    /// overlap, and the first one ending must not release a reload into the second.
+    private var batchUpdatesInFlight = 0
+    private var batchUpdateInFlight: Bool { batchUpdatesInFlight > 0 }
     /// A reload that arrived mid-batch, run once the batch completes.
     private var deferredApply: (() -> Void)?
 
     /// Every batch update goes through here, so a reload can tell one is live.
     private func performRowBatch(_ updates: @escaping () -> Void,
                                  then finish: (() -> Void)? = nil) {
-        batchUpdateInFlight = true
+        batchUpdatesInFlight += 1
         rowCollectionView.performBatchUpdates(updates) { [weak self] _ in
             guard let self else { return }
-            self.batchUpdateInFlight = false
+            self.batchUpdatesInFlight = max(0, self.batchUpdatesInFlight - 1)
             finish?()
+            guard !self.batchUpdateInFlight else { return }
             let deferred = self.deferredApply
             self.deferredApply = nil
             deferred?()
@@ -264,6 +316,7 @@ final class ShelfRowCell: UICollectionViewCell {
         headerAlpha = 1
         liftedHeader?.transform = .identity
         liftedHeader = nil
+        liftFocus = (nil, 0)
         // Belongs to the row this cell WAS showing; carrying it into a
         // different row would restore focus to an unrelated tile index.
         lastFocusedItemIndex = nil
@@ -272,7 +325,9 @@ final class ShelfRowCell: UICollectionViewCell {
         tilesHiddenForPreview = false
         // A deferred reload belongs to the row this cell WAS showing.
         deferredApply = nil
-        batchUpdateInFlight = false
+        batchUpdatesInFlight = 0
+        forceReload = false
+        vendedIdentity.removeAllObjects()
         offsetLink?.invalidate()
         offsetLink = nil
     }
@@ -288,7 +343,10 @@ final class ShelfRowCell: UICollectionViewCell {
                    contentToken: Int,
                    initialOffset: CGFloat,
                    panelOvershoot: (left: CGFloat, right: CGFloat) = (0, 0),
-                   captionHeight: CGFloat = 0) {
+                   captionHeight: CGFloat = 0,
+                   contentTokenPrefix: ((Int) -> Int)? = nil,
+                   identities: [String] = []) {
+        boundIdentities = identities
         let kindChanged = kind != tileKind || panelOvershoot != self.panelOvershoot
             || captionHeight != self.captionHeight
         tileKind = kind
@@ -298,7 +356,18 @@ final class ShelfRowCell: UICollectionViewCell {
             applyMetrics(for: kind)
         }
 
-        if kindChanged || contentToken != self.contentToken {
+        // A page appended past unchanged tiles grows the row in place: the crossfade
+        // reload below flashed every tile on screen at each page during a fast scroll.
+        if !kindChanged, !forceReload, hasBoundContent, contentToken != self.contentToken,
+           realCount > self.realCount, let contentTokenPrefix,
+           contentTokenPrefix(self.realCount) == self.contentToken {
+            self.contentToken = contentToken
+            updateCounts(realCount: realCount, hasSkeleton: hasSkeleton)
+            return
+        }
+
+        if kindChanged || forceReload || contentToken != self.contentToken {
+            forceReload = false
             // In-place content change on a row the user can see (a refresh
             // reordered Continue Watching, advanced a progress bar, …) gets a
             // cross-dissolve instead of a hard-cut reload. First binds and
@@ -334,17 +403,26 @@ final class ShelfRowCell: UICollectionViewCell {
 
     /// Removes one tile with a batch delete, which keeps focus coherent where a crossfade reload
     /// strands it. Falls back to a plain reload when the counts disagree (a racing refresh).
-    func animateRemoval(at index: Int, newRealCount: Int, newSkeleton: Bool, contentToken: Int) {
+    func animateRemoval(at index: Int, newRealCount: Int, newSkeleton: Bool, contentToken: Int,
+                        identities: [String] = []) {
+        // The survivors must be exactly the new content, or the batch leaves stale tiles behind.
+        var survivors = boundIdentities
+        if index >= 0, index < survivors.count { survivors.remove(at: index) }
+        let survivorsHold = boundIdentities.isEmpty || survivors == identities
+        boundIdentities = identities
         let oldReal = realCount
         let oldSkeleton = hasSkeleton
         self.contentToken = contentToken
         realCount = newRealCount
         hasSkeleton = newSkeleton
-        guard index >= 0, index < oldReal, newRealCount == oldReal - 1,
+        guard index >= 0, index < oldReal, newRealCount == oldReal - 1, survivorsHold,
               rowCollectionView.numberOfItems(inSection: 0) == oldReal + (oldSkeleton ? 1 : 0)
         else {
-            rowCollectionView.reloadData()
-            rowCollectionView.layoutIfNeeded()
+            let reload = { [rowCollectionView] in
+                rowCollectionView!.reloadData()
+                rowCollectionView!.layoutIfNeeded()
+            }
+            if batchUpdateInFlight { deferredApply = reload } else { reload() }
             return
         }
         let keepOffset = rowCollectionView.contentOffset.x
@@ -376,9 +454,13 @@ final class ShelfRowCell: UICollectionViewCell {
             // the new range.
             realCount = newReal
             hasSkeleton = newSkeleton
-            rowCollectionView.reloadData()
-            rowCollectionView.layoutIfNeeded()
-            setOffset(clampedTo: rowCollectionView.contentOffset.x)
+            let reload = { [weak self] in
+                guard let self else { return }
+                self.rowCollectionView.reloadData()
+                self.rowCollectionView.layoutIfNeeded()
+                self.setOffset(clampedTo: self.rowCollectionView.contentOffset.x)
+            }
+            if batchUpdateInFlight { deferredApply = reload } else { reload() }
             return
         }
 
@@ -436,8 +518,12 @@ final class ShelfRowCell: UICollectionViewCell {
 
     static func clearFocusAppearance(in view: UIView) {
         view.layer.removeAllAnimations()
-        if !view.transform.isIdentity { view.transform = .identity }
-        if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        if let scaled = view as? RestingScaleView {
+            scaled.transform = scaled.resting
+        } else {
+            if !view.transform.isIdentity { view.transform = .identity }
+            if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        }
         view.motionEffects.forEach { view.removeMotionEffect($0) }
         view.subviews.forEach { clearFocusAppearance(in: $0) }
     }
@@ -462,16 +548,13 @@ final class ShelfRowCell: UICollectionViewCell {
     /// maps row item indices to preview item indices before presenting the
     /// carousel so the modal can animate the row into carousel geometry.
     func visibleEntrySnapshots(itemIndexMap: [Int: Int]? = nil,
-                               afterScreenUpdates: Bool = false) -> [PreviewEntrySnapshot] {
+                               freshlyShown: Bool = false) -> [PreviewEntrySnapshot] {
         guard let window else { return [] }
         rowCollectionView.layoutIfNeeded()
 
         let visible = rowCollectionView.indexPathsForVisibleItems.sorted { $0.item < $1.item }
 
         let visibleBounds = window.bounds.insetBy(dx: -80, dy: -80)
-        // One screen update puts every tile the caller un-hid on the render server; later captures
-        // read that state instead of each waiting for a screen update of its own.
-        var needsScreenUpdate = afterScreenUpdates
         return visible
             .compactMap { indexPath -> PreviewEntrySnapshot? in
                 let targetIndex: Int
@@ -485,10 +568,8 @@ final class ShelfRowCell: UICollectionViewCell {
                       let cell = rowCollectionView.cellForItem(at: indexPath),
                       cell.convert(cell.bounds, to: window).intersects(visibleBounds)
                 else { return nil }
-                let snapshot = PreviewEntrySnapshot.capture(
-                    cell, itemIndex: targetIndex, in: window, afterScreenUpdates: needsScreenUpdate)
-                if snapshot != nil { needsScreenUpdate = false }
-                return snapshot
+                return PreviewEntrySnapshot.capture(
+                    cell, itemIndex: targetIndex, in: window, freshlyShown: freshlyShown)
             }
     }
 
@@ -606,12 +687,14 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
             cell.configure(layout: layout)
             return cell
         }
-        return cellProvider?(collectionView, indexPath)
+        let cell = cellProvider?(collectionView, indexPath)
             ?? collectionView.dequeueReusableCell(withReuseIdentifier: PosterCell.reuseID, for: indexPath)
+        record(tileIdentity?(indexPath.item), for: cell)
+        return cell
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard indexPath.item < realCount else { return }  // skeleton: ignore
+        guard indexPath.item < realCount, tileMatchesData(at: indexPath.item) else { return }  // skeleton: ignore
         onSelect?(indexPath.item)
     }
 
@@ -626,7 +709,7 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
     @objc private func handleTileLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
         guard let indexPath = TileLongPress.focusedCell(in: rowCollectionView),
-              indexPath.item < realCount else { return }
+              indexPath.item < realCount, tileMatchesData(at: indexPath.item) else { return }
         onLongPressItem?(indexPath.item)
     }
 
@@ -666,7 +749,7 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
         if let old = liftedHeader, old !== header {
             animate { old.transform = .identity }
         }
-        liftedHeader = header
+        liftedHeader = nil
         guard let header else { return }
         var overlaps = false
         if let item = focusedItem,
@@ -677,26 +760,29 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
             let text = header.convert(header.bounds, to: self)
             overlaps = tile.minX < text.maxX && tile.maxX > text.minX
         }
+        // Held only while lifted: the header may be recycled to another row before this one is.
+        if overlaps { liftedHeader = header }
         let transform = overlaps ? CGAffineTransform(translationX: 0, y: -tileKind.focusRise) : .identity
         guard header.transform != transform else { return }
         animate { header.transform = transform }
+    }
+
+    func collectionView(_ collectionView: UICollectionView,
+                        shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
+        allowsFocusMove(from: context.previouslyFocusedIndexPath?.item, to: context.nextFocusedView,
+                        heading: context.focusHeading)
     }
 
     /// Keep a Left press at the window edge from escaping to the sidebar
     /// while older items exist offscreen-left (they're virtualized out of the
     /// focus chain). Mirror of the home's orthogonal-row interceptor: block
     /// the escape, shift the window one pitch, and let the engine re-poll.
-    func collectionView(_ collectionView: UICollectionView,
-                        shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
-        guard context.focusHeading == .left,
-              let prev = context.previouslyFocusedIndexPath,
-              prev.item > 0
+    func allowsFocusMove(from item: Int?, to next: UIView?, heading: UIFocusHeading) -> Bool {
+        guard heading == .left, let item, item > 0,
+              next?.isDescendant(of: rowCollectionView) != true
         else { return true }
-        let nextIsInside = context.nextFocusedView?.isDescendant(of: collectionView) ?? false
-        guard !nextIsInside else { return true }
 
-        setOffset(clampedTo: snappedOffset(toShow: prev.item - 1), animated: false)
-        collectionView.layoutIfNeeded()
+        prepareFocusRestoreLayout(on: item - 1)
         DispatchQueue.main.async { [weak self] in
             self?.setNeedsFocusUpdate()
             self?.updateFocusIfNeeded()

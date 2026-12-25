@@ -108,7 +108,7 @@ extension EmbyProvider {
     /// The query that defines a library listing, without its page.
     private func libraryQuery(_ library: MediaLibrary, sort: SortOption, filter: LibraryFilter = .none) -> [URLQueryItem] {
         let (sortBy, order) = Self.sortParameters(sort)
-        var query = [
+        let query = [
             URLQueryItem(name: "ParentId", value: library.id),
             URLQueryItem(name: "Recursive", value: "true"),
             URLQueryItem(name: "IncludeItemTypes", value: Self.itemTypes(for: library.kind)),
@@ -155,13 +155,30 @@ extension EmbyProvider {
         return PagedResult(items: items, total: total, nextPage: next)
     }
 
-    /// A row's See All. Only Recently Added pages: its key is the library listing newest first, the order
-    /// `Latest` uses (a series by its own date). A key that is not a request of this provider's is one page.
+    /// A row's See All. Only Recently Added pages: its key is the library listing in `Latest`'s order.
+    /// A key that is not a request of this provider's is one page.
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
+        try await hubPage(hub, page: page, filter: .none)
+    }
+
+    /// `Latest` leaves out watched titles unless the user turned that off, so its next pages do too.
+    /// It keeps played albums whatever the setting (measured).
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
+        let itemTypes = hub.pagingKey.flatMap { URLComponents(string: $0) }?.queryItems?
+            .first { $0.name.lowercased() == "includeitemtypes" }?.value
+        guard itemTypes != Self.itemTypes(for: .music) else { return try await hubPage(hub, page: page) }
+        let me: EmbyUser = try await client.get("Users/\(userID)")
+        return try await hubPage(hub, page: page,
+                                 filter: LibraryFilter(unwatchedOnly: me.configuration?.hidePlayedInLatest ?? true))
+    }
+
+    var rowsGroupByShow: Bool { true }
+
+    private func hubPage(_ hub: MediaHub, page: Page, filter: LibraryFilter) async throws -> PagedResult<MediaItem> {
         guard let key = hub.pagingKey, let components = URLComponents(string: key) else {
             return PagedResult(items: page.offset == 0 ? hub.items : [], total: hub.items.count, nextPage: nil)
         }
-        return try await listing(components.queryItems ?? [], page: page)
+        return try await listing((components.queryItems ?? []) + Self.filterQuery(filter), page: page)
     }
 
     /// An unknown `SortBy` key is a 500, and one bad key in the list fails the call, so the
@@ -412,10 +429,11 @@ extension EmbyProvider {
         )
     }
 
-    /// The library listing newest first as a relative request, items only (the path is always this user's).
+    /// The library listing in `Latest`'s order as a relative request, items only (the path is always this
+    /// user's): a TV library's shows by their newest episode (measured on 4.8.11 and 4.9.5).
     private func recentlyAddedKey(_ library: MediaLibrary) -> String? {
         var components = URLComponents()
-        components.queryItems = libraryQuery(library, sort: .addedAtDesc)
+        components.queryItems = libraryQuery(library, sort: library.kind == .shows ? .lastContentAddedDesc : .addedAtDesc)
         return components.string
     }
 

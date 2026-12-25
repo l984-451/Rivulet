@@ -147,6 +147,7 @@ nonisolated struct JFItem: Decodable, Sendable {
     let providerIds: [String: String]?
     let mediaSources: [JFMediaSource]?
     let localTrailerCount: Int?
+    let partCount: Int?
     let specialFeatureCount: Int?
     let extraType: String?          // on a trailer or special feature: Trailer, Featurette, BehindTheScenes, ...
     /// Internet trailers (YouTube links from TMDB); detail calls return them.

@@ -1127,11 +1127,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
         source = .provider(playback)
         providerReportingKey = UUID().uuidString
-        providerReporter = playback.provider.progressReporter(
-            for: playback.item.ref,
-            sourceID: playback.stream.source.id,
-            playSessionID: playback.stream.playSessionID
-        )
+        providerReporter = playback.progressReporter()
         providerReporterStarted = false
         if playback.extrasPending { loadProviderMarkers(playback) }
     }
@@ -1144,10 +1140,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             let extras = await playback.provider.playbackExtras(for: ref, sourceID: playback.stream.source.id)
             // The source still being this item is the staleness check: an autoplay swap moves it.
             guard let self, case .provider(var current) = self.source, current.item.ref == ref else { return }
-            current.extras = extras
+            current.extras = current.playable(extras)
             current.extrasPending = false
             self.source = .provider(current)
-            let markers = ProviderPlaybackMetadata.markers(from: extras)
+            let markers = ProviderPlaybackMetadata.markers(from: current.extras)
             if !markers.isEmpty { self.metadata.Marker = markers }
         }
     }
@@ -2777,12 +2773,22 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// True when Plex stacks the playing version from several files (#399).
     /// Only the Aether route plays those through; a transcode would play the first file.
     private var isStacked: Bool {
+        if case .provider(let playback) = source { return playback.stack != nil }
         guard case .plex = source else { return false }
         return (metadata.Media?.first?.Part?.count ?? 0) > 1
     }
 
     /// Every file of a stacked version with its sidecars, nil for one file.
     private func stackedParts() -> StackedParts<AetherPlayer.PartFile>? {
+        if case .provider(let playback) = source, let stack = playback.stack {
+            return stack.mapFiles { file in
+                AetherPlayer.PartFile(url: file.url, externalSubtitles: file.sidecars.map {
+                    AetherPlayer.SidecarSubtitle(
+                        url: $0.url, name: $0.name, language: $0.language, isForced: $0.isForced,
+                        isHearingImpaired: $0.isHearingImpaired, isDefault: $0.isDefault, formatHint: $0.formatHint)
+                })
+            }
+        }
         guard isStacked, let parts = metadata.Media?.first?.Part, let base = URL(string: serverURL) else { return nil }
         var files: [(file: AetherPlayer.PartFile, duration: TimeInterval?)] = []
         for part in parts {
@@ -3810,6 +3816,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         let setting = sessionQuality ?? StreamingQuality.setting(home: isHomeLocation)
         qualityChoice = setting
         stallTracker = StallTracker()
+        // A split title plays its files as they are, on the version it started with.
+        guard playback.stack == nil else { activeStreamPlan = .original; return }
         var measured: Int?
         if QualityDecision.needsProbe(setting: setting, isRelay: false) {
             let throughput = await ProviderPlayback.measure(url, reusing: lastThroughput)
@@ -5258,7 +5266,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         case .plex:
             metadata.ratingKey.map { PlexSubtitleSearch(serverURL: serverURL, token: authToken, ratingKey: $0) }
         case .provider(let playback):
-            ProviderSubtitleSearch(provider: playback.provider, ref: playback.item.ref)
+            // A download would time against the whole title and attach to the first file.
+            playback.stack == nil ? ProviderSubtitleSearch(provider: playback.provider, ref: playback.item.ref) : nil
         }
     }
 

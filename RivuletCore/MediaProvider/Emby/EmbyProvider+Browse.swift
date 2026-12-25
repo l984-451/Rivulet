@@ -314,8 +314,20 @@ extension EmbyProvider {
             progress = EmbyMediaMapper.showProgress(seasons: await seasons?.items ?? [])
             next = await nextUp?.items?.first
         }
-        return EmbyMediaMapper.detail(dto, nextEpisode: next, trailers: await trailers, specialFeatures: await features,
-                                      showProgress: progress, providerID: id, baseURL: baseURL)
+        var detail = EmbyMediaMapper.detail(dto, nextEpisode: next, trailers: await trailers, specialFeatures: await features,
+                                            showProgress: progress, providerID: id, baseURL: baseURL)
+        detail.partCount = dto.partCount ?? 1
+        return detail
+    }
+
+    /// `partCount` covers every version, and each version has parts of its own. The endpoint refuses
+    /// the "mediasource_" that 4.9 puts before a version's item id.
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] {
+        let version = source.id.replacingOccurrences(of: "mediasource_", with: "")
+        guard detail.partCount > 1,
+              let parts: EmbyQueryResult = try? await client.get("Videos/\(version)/AdditionalParts") else { return [] }
+        let items: [EmbyItem] = parts.items ?? []
+        return items.map { MediaItemRef(providerID: id, itemID: $0.id.value) }
     }
 
     /// Local trailers or special features; asked only when the item counts some.

@@ -189,7 +189,7 @@ final class WatchTogetherCoordinator {
                   let root = Self.rootViewController else { return }
             let present = {
                 ProviderPlayer.play(detail.item, fromBeginning: true, sourceID: item.sourceID, explicitStartOffset: position,
-                                    configure: { [weak self] viewModel in self?.bind(viewModel, item: item) },
+                                    startIsTitleTime: true, configure: { [weak self] viewModel in self?.bind(viewModel, item: item) },
                                     from: root, onDismiss: nil)
             }
             if root.presentedViewController != nil {

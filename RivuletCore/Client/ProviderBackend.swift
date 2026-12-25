@@ -32,13 +32,13 @@ final class ProviderBackend: PlayerBackend {
     func firstPlayback(of item: MediaItem, fromBeginning: Bool, sourceID: String? = nil,
                        quality: StreamingQuality? = nil,
                        throughput: (kbps: Int, at: Date)? = nil,
-                       startOffset: TimeInterval? = nil) async throws -> PlexPlaybackRequest {
+                       startOffset: TimeInterval? = nil, startIsTitleTime: Bool = false) async throws -> PlexPlaybackRequest {
         register([item])
         let playback = try await ProviderPlayback.prepare(
             item: item, provider: provider, version: sourceID.map(VersionChoice.source) ?? .best,
             quality: quality, throughput: throughput, fromBeginning: fromBeginning, explicitStartOffset: startOffset)
-        let start = startOffset ?? ProviderPlayback.startOffset(detailOffset: playback.detail.item.userState.viewOffset,
-                                                                fromBeginning: fromBeginning)
+        let start = startOffset.map { startIsTitleTime ? $0 : playback.titleTime($0) }
+            ?? ProviderPlayback.startOffset(detailOffset: playback.detail.item.userState.viewOffset, fromBeginning: fromBeginning)
         return try await request(from: playback, startTime: start, picks: nil)
     }
 
@@ -169,8 +169,7 @@ final class ProviderBackend: PlayerBackend {
     }
 
     private func reporter(for playback: ProviderPlayback) -> any ProgressReporter {
-        provider.progressReporter(for: playback.item.ref, sourceID: playback.stream.source.id,
-                                  playSessionID: playback.stream.playSessionID)
+        playback.progressReporter()
     }
 
     /// One report per play session; a request with no session id is its own.

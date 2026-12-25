@@ -210,6 +210,9 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         guard let transcodeResult else { throw MediaProviderError.transcodeRequired }
         return transcodeResult
     }
+    /// The later files of a split title.
+    var partRefs: [MediaItemRef] = []
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] { partRefs }
     /// What `progressReporter(for:sourceID:playSessionID:)` hands out.
     var reporter: any Rivulet.ProgressReporter = StubReporter()
     func progressReporter(for itemRef: MediaItemRef, sourceID: String?, playSessionID: String?) -> any Rivulet.ProgressReporter {

@@ -15,7 +15,7 @@ import Foundation
 struct MediaSource: Hashable, Sendable, Identifiable {
     let id: String                 // provider-native (Plex Media.id / Jellyfin Id)
     let container: String?         // "mkv", "mp4", "ts", "m2ts", "webm"
-    let duration: TimeInterval     // seconds
+    var duration: TimeInterval   // seconds
     let bitrate: Int?              // bits/second
     let fileSize: Int64?           // bytes; nil for transcoded streams
     let fileName: String?          // Plex: file path. Jellyfin: the source's Name

@@ -246,6 +246,10 @@ protocol MediaProvider: Sendable, Identifiable {
     /// Best effort: a backend without the data returns an empty value.
     func playbackExtras(for itemRef: MediaItemRef, sourceID: String?) async -> PlaybackExtras
 
+    /// The later files of `source` when the title is split into parts (Jellyfin and Emby pt1/pt2), as items
+    /// of their own. Empty for one file, on Plex (its stacks come in the item's Parts) and on failure.
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef]
+
     /// Server-made scrub stills for the version (Jellyfin trickplay), or nil. Default: nil.
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)?
 
@@ -256,6 +260,7 @@ protocol MediaProvider: Sendable, Identifiable {
 extension MediaProvider {
     func themeVideoURL(for itemRef: MediaItemRef) async throws -> URL? { nil }
     func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong? { nil }
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] { [] }
 
     func resolveStream(for itemRef: MediaItemRef, sourceID: String?, maxBitrate: Int?,
                        startTime: TimeInterval) async throws -> StreamInfo {

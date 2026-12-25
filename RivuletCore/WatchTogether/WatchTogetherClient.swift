@@ -145,7 +145,7 @@ final class WatchTogetherClient {
             guard let detail = try? await provider.fullDetail(for: MediaItemRef(providerID: item.providerID, itemID: item.itemID)),
                   let prepared = try? await PlaybackStart.prepare(
                       detail.item, fromBeginning: true, sourceID: item.sourceID, queue: nil, plex: plex,
-                      startOffset: position),
+                      startOffset: position, startIsTitleTime: true),
                   let playback = start?(prepared)
             else { return }
             bind(playback, item: item)

@@ -274,9 +274,23 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
             ])
             next = up?.items?.first
         }
-        return JellyfinMediaMapper.detail(dto, nextEpisode: next, trailers: await trailers,
-                                          specialFeatures: await features,
-                                          providerID: id, baseURL: baseURL, token: token)
+        var detail = JellyfinMediaMapper.detail(dto, nextEpisode: next, trailers: await trailers,
+                                                specialFeatures: await features,
+                                                providerID: id, baseURL: baseURL, token: token)
+        detail.partCount = dto.partCount ?? 1
+        return detail
+    }
+
+    /// Each version is an item with parts of its own, and `partCount` speaks for the title's own version only.
+    /// AIOStreams' versions (`serverRank`) are single streams.
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] {
+        let isAlternate = source.id != detail.item.ref.itemID && !detail.mediaSources.contains { $0.serverRank != nil }
+        guard detail.partCount > 1 || isAlternate,
+              let parts: JFQueryResult = try? await client.get("Videos/\(source.id)/AdditionalParts") else { return [] }
+        let items: [JFItem] = parts.items ?? []
+        return items.compactMap { item in
+            item.id.map { MediaItemRef(providerID: id, itemID: $0) }
+        }
     }
 
     /// Local trailers or special features; asked only when the item counts some.

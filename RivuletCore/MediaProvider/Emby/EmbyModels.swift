@@ -145,6 +145,7 @@ nonisolated struct EmbyItem: Decodable, Sendable {
     let extraType: String?
     let container: String?
     let localTrailerCount: Int?
+    let partCount: Int?
     let specialFeatureCount: Int?
     /// Internet trailers (YouTube links from TMDB), asked for by `detailFields`.
     let remoteTrailers: [EmbyRemoteTrailer]?

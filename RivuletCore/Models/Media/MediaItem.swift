@@ -24,7 +24,7 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     let year: Int?
     let releaseDate: String?
     let contentRating: String?
-    let runtime: TimeInterval?           // seconds; nil for shows
+    var runtime: TimeInterval?         // seconds; nil for shows
 
     /// Music (artist/album/track). `MediaKind` collapses these to `.unknown`,
     /// so this carries the one bit the UI needs: music tiles render 1:1 square

@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Sign-in timed out. Please try again." : {},
     "%@" : {
       "localizations" : {
         "de" : {

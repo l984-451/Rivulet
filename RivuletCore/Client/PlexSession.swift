@@ -26,7 +26,7 @@ final class PlexSession: ObservableObject {
     }
 
     @Published private(set) var state: State = .signedOut
-    @Published private(set) var pinCode: String?
+    /// Plex's sign-in page for the PIN being waited on; nil at every other step.
     @Published private(set) var authenticationURL: URL?
     @Published private(set) var availableServers: [PlexDevice] = []
     /// What the browse screens show, for every server.
@@ -141,20 +141,22 @@ final class PlexSession: ObservableObject {
     /// value or from properties the manager assigns BEFORE flipping state
     /// (selectedServerURL/token are, by the atomic-flip rule in selectServer).
     private func apply(authState: PlexAuthState) {
+        // Built from the emitted code: inside this willSet sink the manager's own
+        // `state` has not been assigned yet. Cleared at every other step, which is
+        // what closes the sign-in page.
+        if case .waitingForPIN(let code, _) = authState {
+            authenticationURL = PlexAuthManager.signInURL(code: code)
+        } else {
+            authenticationURL = nil
+        }
         switch authState {
         case .idle:
-            pinCode = nil
-            authenticationURL = nil
             state = isSignedIn ? .connected : .signedOut
         case .requestingPin:
             state = .requestingPIN
-        case .waitingForPIN(let code, _):
-            pinCode = code
-            authenticationURL = Self.authenticationURL(code: code)
+        case .waitingForPIN:
             state = .waitingForPIN
         case .authenticated:
-            pinCode = nil
-            authenticationURL = nil
             selectedServerName = auth.selectedServer?.name ?? auth.savedServerName
             // Content loads through the onAuthenticated handoff; between the
             // token arriving and a server being picked there is nothing to show.
@@ -165,13 +167,6 @@ final class PlexSession: ObservableObject {
         case .error(let message):
             state = .failed(message)
         }
-    }
-
-    /// The shared manager's link page, built from the emitted PIN code because
-    /// inside a willSet sink the manager's own `state` (which its `linkURL`
-    /// reads) has not been assigned yet.
-    private static func authenticationURL(code: String) -> URL? {
-        PlexAuthManager.linkURL(code: code)
     }
 
     // MARK: - Content

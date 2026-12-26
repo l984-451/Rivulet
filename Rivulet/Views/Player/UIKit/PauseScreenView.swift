@@ -297,6 +297,7 @@ final class PauseScreenView: UIView {
 
     private func refreshTime() {
         clockLabel.text = Date().formatted(date: .omitted, time: .shortened)
+        clockLabel.isHidden = !ClockSetting.isOn()
         let (position, duration) = progress()
         let line = PauseScreenText.timeLine(position: position, duration: duration, now: Date())
         timeLabel.text = line

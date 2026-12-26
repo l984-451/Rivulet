@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 //  The detail chrome: logo, genre row, description, quality row, and the action
-//  and cast row. Shared by `PreviewCardView` and the home hero's `HeroButtonRowView`.
+//  and credits row. Shared by `PreviewCardView` and the home hero's `HeroButtonRowView`.
 //  It lays out to whatever width its host gives it; the host owns the vignette and the cascade.
 
 import UIKit
@@ -27,11 +27,9 @@ final class MediaDetailChromeView: UIView {
     private static let episodeDescriptionMaxWidth: CGFloat = 860
     private static let captionFont = UIFont.systemFont(ofSize: 25, weight: .medium)
     private static let descriptionFont = UIFont.systemFont(ofSize: 23, weight: .medium)
-    private static let rolesLabelAlpha: CGFloat = 0.6
     private static let descriptionAlpha: CGFloat = 0.5
-    /// Apple's line pitches: 30 for the synopsis, 32.5 for the Starring block.
+    /// Apple's synopsis line pitch.
     private static let descriptionLineHeight: CGFloat = 30
-    private static let castLineHeight: CGFloat = 32.5
 
     private static func paragraphStyle(lineHeight: CGFloat) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
@@ -200,9 +198,9 @@ final class MediaDetailChromeView: UIView {
         return s
     }()
 
-    /// Action buttons left, cast label right. A plain view, since a stack view flashes
+    /// Action buttons left, credits right. A plain view, since a stack view flashes
     /// the buttons stretched wide on the first layout pass.
-    private let actionAndCastRow: UIView = {
+    private let actionAndCreditsRow: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.isUserInteractionEnabled = false
@@ -219,18 +217,7 @@ final class MediaDetailChromeView: UIView {
         return s
     }()
 
-    /// "Starring …" in a 410pt box on the trailing margin, left-aligned, its
-    /// bottom on the buttons' bottom. The names are brighter than the label.
-    private let castLabel: UILabel = {
-        let l = UILabel()
-        l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = MediaDetailChromeView.captionFont
-        l.textColor = .white
-        l.numberOfLines = 3
-        l.textAlignment = .natural
-        l.lineBreakMode = .byTruncatingTail
-        return l
-    }()
+    private let creditsView = HeroCreditsView(frame: .zero)
 
     // MARK: - Init
 
@@ -264,11 +251,11 @@ final class MediaDetailChromeView: UIView {
 
         // Apple's rhythm: 18 between the text rows, 32 above the buttons.
         chromeStack.setCustomSpacing(32, after: metadataBlock)
-        chromeStack.addArrangedSubview(actionAndCastRow)
+        chromeStack.addArrangedSubview(actionAndCreditsRow)
 
         // The two children compete only over the gap, so neither stretches past its content.
-        actionAndCastRow.addSubview(actionButtonsStack)
-        actionAndCastRow.addSubview(castLabel)
+        actionAndCreditsRow.addSubview(actionButtonsStack)
+        actionAndCreditsRow.addSubview(creditsView)
 
         // Hugging is .required so the stack never stretches beyond the sum
         // of its buttons.
@@ -278,9 +265,6 @@ final class MediaDetailChromeView: UIView {
         let descMaxWidth = descriptionLabel.widthAnchor.constraint(
             lessThanOrEqualToConstant: Self.descriptionMaxWidth)
         descriptionMaxWidth = descMaxWidth
-
-        let castWidth = castLabel.widthAnchor.constraint(equalToConstant: 410)
-        castWidth.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             // Chrome stack fills self.
@@ -319,30 +303,25 @@ final class MediaDetailChromeView: UIView {
             // 860 pt cap; height follows content.
             metadataBlock.widthAnchor.constraint(lessThanOrEqualToConstant: Self.episodeDescriptionMaxWidth),
 
-            // The action+cast row spans the full chrome width (the stack is
-            // .leading now, so this must be explicit) — buttons leading, cast
-            // trailing.
-            actionAndCastRow.widthAnchor.constraint(equalTo: chromeStack.widthAnchor),
+            // The row spans the chrome width even though the stack uses leading alignment.
+            actionAndCreditsRow.widthAnchor.constraint(equalTo: chromeStack.widthAnchor),
 
             // Action buttons pin to leading + centerY of the row.
-            actionButtonsStack.leadingAnchor.constraint(equalTo: actionAndCastRow.leadingAnchor),
-            actionButtonsStack.centerYAnchor.constraint(equalTo: actionAndCastRow.centerYAnchor),
-            actionButtonsStack.topAnchor.constraint(greaterThanOrEqualTo: actionAndCastRow.topAnchor),
-            actionButtonsStack.bottomAnchor.constraint(lessThanOrEqualTo: actionAndCastRow.bottomAnchor),
+            actionButtonsStack.leadingAnchor.constraint(equalTo: actionAndCreditsRow.leadingAnchor),
+            actionButtonsStack.centerYAnchor.constraint(equalTo: actionAndCreditsRow.centerYAnchor),
+            actionButtonsStack.topAnchor.constraint(greaterThanOrEqualTo: actionAndCreditsRow.topAnchor),
+            actionButtonsStack.bottomAnchor.constraint(lessThanOrEqualTo: actionAndCreditsRow.bottomAnchor),
 
             // Row height derives from the action buttons stack
             // (54pt circle/pill height).
-            actionAndCastRow.heightAnchor.constraint(greaterThanOrEqualTo: actionButtonsStack.heightAnchor),
+            actionAndCreditsRow.heightAnchor.constraint(greaterThanOrEqualTo: actionButtonsStack.heightAnchor),
 
-            // Cast box: 410pt on the trailing margin, bottom on the buttons'
-            // bottom. It may grow upward past the row; nothing sits there.
-            castLabel.trailingAnchor.constraint(equalTo: actionAndCastRow.trailingAnchor),
-            castLabel.bottomAnchor.constraint(equalTo: actionButtonsStack.bottomAnchor),
-            castWidth,
+            // Credits share the buttons' bottom edge and may grow upward past the row.
+            creditsView.trailingAnchor.constraint(equalTo: actionAndCreditsRow.trailingAnchor),
+            creditsView.bottomAnchor.constraint(equalTo: actionButtonsStack.bottomAnchor),
 
-            // Min 10pt gap between buttons and cast box: a very long button
-            // row narrows the box, the buttons keep their widths.
-            castLabel.leadingAnchor.constraint(greaterThanOrEqualTo: actionButtonsStack.trailingAnchor, constant: 10)
+            // Let the credits narrow when the action buttons need more space.
+            creditsView.leadingAnchor.constraint(greaterThanOrEqualTo: actionButtonsStack.trailingAnchor, constant: 10)
         ])
 
         applyMode()
@@ -353,10 +332,10 @@ final class MediaDetailChromeView: UIView {
     private func applyMode() {
         switch mode {
         case .carouselStable:
-            actionAndCastRow.isUserInteractionEnabled = false
+            actionAndCreditsRow.isUserInteractionEnabled = false
             isUserInteractionEnabled = false
         case .expandedDetail:
-            actionAndCastRow.isUserInteractionEnabled = true
+            actionAndCreditsRow.isUserInteractionEnabled = true
             isUserInteractionEnabled = true
         }
     }
@@ -364,7 +343,7 @@ final class MediaDetailChromeView: UIView {
     /// Toggles button focusability without changing mode, so Up from the below-fold
     /// cannot escape into the faded chrome.
     func setActionRowFocusable(_ on: Bool) {
-        actionAndCastRow.isUserInteractionEnabled = on
+        actionAndCreditsRow.isUserInteractionEnabled = on
     }
 
     // MARK: - Reset (host calls during cell reuse)
@@ -392,7 +371,7 @@ final class MediaDetailChromeView: UIView {
         qualityRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         actionButtonsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         playButton = nil
-        castLabel.text = nil
+        creditsView.setCredits()
     }
 
     /// See `logoAspectConstraint`.
@@ -465,6 +444,7 @@ final class MediaDetailChromeView: UIView {
         titleFallbackLabel.text = nil
         descriptionLabel.text = nil
         descriptionLabel.attributedText = nil
+        creditsView.setCredits()
         resolvedGenres = []
         genreRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         qualityRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -639,24 +619,15 @@ final class MediaDetailChromeView: UIView {
         return nil
     }
 
-    /// Re-render the chrome rows + description + cast with newly-loaded
+    /// Re-render the chrome rows, description, and credits with newly-loaded
     /// detail fields. Called only when the fetch lands and the load
     /// token still matches.
     private func applyDetail(item: MediaItem, detail: MediaItemDetail) {
         rebuildGenreRow(item: item, detail: detail)
         rebuildQualityRow(item: item, detail: detail)
         renderDescription(item: item, detail: detail)
-        let topCast = detail.cast.prefix(3).map { $0.name }
-        if !topCast.isEmpty {
-            let attr = NSMutableAttributedString(string: String(localized: "Starring "), attributes: [
-                .foregroundColor: UIColor.white.withAlphaComponent(Self.rolesLabelAlpha)])
-            attr.append(NSAttributedString(string: topCast.joined(separator: ", ")))
-            attr.addAttribute(.paragraphStyle, value: Self.paragraphStyle(lineHeight: Self.castLineHeight),
-                              range: NSRange(location: 0, length: attr.length))
-            castLabel.attributedText = attr
-        } else {
-            castLabel.attributedText = nil
-        }
+        let showsDirectors = item.kind == .movie || item.kind == .episode
+        creditsView.setCredits(cast: detail.cast, directors: showsDirectors ? detail.directors : [])
         refreshVersionsButton()
     }
 

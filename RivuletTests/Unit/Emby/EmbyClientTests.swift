@@ -123,6 +123,12 @@ final class EmbyClientTests: XCTestCase {
                            status: 500, body: EmbyLiveFixtures.htmlEscapedBody4_8_11)
     }
 
+    func test_gatewayErrors_mapToUnreachable() async {
+        for status in [502, 503, 504] {
+            await assertThrows(.unreachable, status: status, body: "Bad Gateway")
+        }
+    }
+
     func test_plainText_decodesEntitiesOnce() {
         XCTAssertEqual(EmbyClient.plainText(Data("a &#39;b&#39; &#x27;c&#x27; &quot;d&quot; &lt;e&gt; &amp;#39; &amp; f".utf8)),
                        "a 'b' 'c' \"d\" <e> &#39; & f")

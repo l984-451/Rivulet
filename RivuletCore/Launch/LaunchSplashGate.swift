@@ -82,6 +82,11 @@ final class LaunchSplashGate: ObservableObject {
         evaluate()
     }
 
+    /// The first-run landing is showing instead of Home: nothing behind the splash is worth waiting for.
+    func landingIsUp() {
+        finish("setup landing")
+    }
+
     private func evaluate() {
         guard !isFinished else { return }
         let signals = Signals(hasServers: !browse.allProviders.isEmpty,

@@ -155,6 +155,10 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.4.2 (149)", [
+            "## Fixes",
+            "Fixed a rare freeze of a few seconds while browsing",
+        ]),
         ("1.4.2 (147)", [
             "Versions list each file's name and details, and Home's hero has them too",
             "The Skip button fades after 8 seconds and stays in the player's controls",

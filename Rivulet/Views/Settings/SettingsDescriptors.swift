@@ -302,7 +302,7 @@ enum SettingsDescriptorStore {
         ),
         UniversalPlayerViewModel.hidePlaybackControlsOnStartKey: SettingDescriptor(
             icon: "play.rectangle",
-            description: "Choose whether the playback controls appear when a video starts."
+            description: "Choose whether the playback controls appear when a video starts or resumes."
         ),
         "skipLength": SettingDescriptor(
             icon: "forward.fill",

@@ -14,6 +14,9 @@ struct IOSLibrarySettingsView: View {
     @AppStorage(IOSSecondTab.titleKey) private var secondTabTitle = ""
     @AppStorage(IOSSecondTab.iconKey) private var secondTabIcon = ""
 
+    /// Default Sort (#736). Never chosen, it reads as this app's own default, Title A-Z.
+    @AppStorage(LibraryDefaultSort.key) private var defaultSort = LibrarySortOption.titleAsc.rawValue
+
     static let showPlaylistsKey = "iosShowPlaylists"
 
     /// The libraries not hidden, music included, in the Library tab's order.
@@ -49,6 +52,13 @@ struct IOSLibrarySettingsView: View {
                 }
             } footer: {
                 Text("The tab next to Home: Discover, your Watchlist, or any of your libraries.")
+            }
+            Section {
+                Picker("Default Sort", selection: $defaultSort) {
+                    ForEach(LibraryDefaultSort.choices, id: \.self) { Text($0.displayName).tag($0.rawValue) }
+                }
+            } footer: {
+                Text("The order a library opens in until you sort it yourself. A library that can't sort this way keeps Title A-Z.")
             }
             Section {
                 Toggle("Playlists", isOn: $showPlaylists)

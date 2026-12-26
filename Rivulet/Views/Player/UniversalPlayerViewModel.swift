@@ -82,7 +82,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         set { SettingsStore.setBool(hidePlaybackControlsOnStartKey, newValue) }
     }
 
-    private let startsWithControlsHidden: Bool
+    let startsWithControlsHidden: Bool
 
     @Published var showControls: Bool {
         didSet {
@@ -4604,13 +4604,19 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
     /// Resume playback (used by remote commands)
     func resume() {
+        // Startup Controls Hidden also clears the controls a pause brought up.
+        let hidesControls = startsWithControlsHidden && !isPlaying && !isRailPanelOpen
         pausedDueToAppInactive = false
         hidePausedPoster()
         if plexStopDelivery?.allowsReplay == true {
             reopenPlexTimeline(at: currentTime)
         }
         requestPlay()
-        showControlsTemporarily()
+        if hidesControls {
+            showControls = false
+        } else {
+            showControlsTemporarily()
+        }
     }
 
     /// Pause playback (used by remote commands)

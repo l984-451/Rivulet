@@ -39,6 +39,8 @@ protocol PlayerRemoteInputHost: AnyObject {
     var playbackFailed: Bool { get }
     var descriptionUp: Bool { get }
     var controlsVisible: Bool { get }
+    /// Startup Controls is Hidden: the touch half of a click must not bring the controls up.
+    var startsWithControlsHidden: Bool { get }
     /// The rail's buttons own focus, so seek input belongs to the focus engine.
     var controlsFocusActive: Bool { get }
     /// Controls focus or a panel open: the ring jog and GameController seeks stand down.
@@ -92,6 +94,7 @@ protocol PlayerRemoteInputHost: AnyObject {
 }
 
 extension PlayerRemoteInputHost {
+    var startsWithControlsHidden: Bool { false }
     var pauseInsightsUp: Bool { false }
     var skipPillOwnsFocus: Bool { false }
     var swipeOpensSideList: Bool { false }
@@ -682,6 +685,8 @@ final class PlayerRemoteInput: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func handleTouchSurfaceTap() {
         guard let host, touchSurfaceTapAllowed else { return }
+        // The click decided about the controls itself; this tap arrives after it.
+        if host.startsWithControlsHidden, tapWasClick { return }
 
         // With the controls up, a bare tap (not a click) cycles the bar
         // between play time and the clock.

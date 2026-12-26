@@ -2032,6 +2032,7 @@ extension PlayerContainerViewController: PlayerRemoteInputHost {
     var playbackFailed: Bool { viewModel?.playbackState.isFailed ?? true }
     var descriptionUp: Bool { descriptionOverlay != nil }
     var controlsVisible: Bool { viewModel?.showControls ?? false }
+    var startsWithControlsHidden: Bool { viewModel?.startsWithControlsHidden ?? false }
     var controlsFocusActive: Bool { viewModel?.controlsFocusActive ?? false }
     var controlsOwnFocus: Bool { viewModel.map { $0.controlsFocusActive || $0.isRailPanelOpen } ?? false }
     var scrubberFocused: Bool { scrubberProxy?.isFocused == true }

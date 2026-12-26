@@ -450,6 +450,15 @@ final class InfoColumnsView: UIView {
         if !detail.studios.isEmpty { info.append((String(localized: "Studio"), detail.studios.prefix(2).joined(separator: ", "))) }
         if let ratio = detail.primarySource?.aspectRatioLabel { info.append((String(localized: "Aspect Ratio"), ratio)) }
         information.configure(title: String(localized: "Information"), rows: info, style: style)
+        // A title not in the library has no file, so no tracks to describe.
+        // Keep the sibling columns in the .fillEqually stack (invisible & non-focusable) so
+        // Information stays 1/3 width instead of stretching across the entire screen.
+        let hideTracks = detail.item.isMetadataOnly
+        languages.alpha = hideTracks ? 0 : 1
+        languages.isUserInteractionEnabled = !hideTracks
+        accessibility.alpha = hideTracks ? 0 : 1
+        accessibility.isUserInteractionEnabled = !hideTracks
+        if hideTracks { return }
 
         // Languages — from the first media source's tracks.
         let source = detail.primarySource

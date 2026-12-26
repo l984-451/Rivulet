@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ (Default)" : {
+
+    },
+    "%@ · 4K" : {
+
+    },
     "%lld albums" : {
       "localizations" : {
         "de" : {
@@ -591,6 +597,28 @@
         }
       }
     },
+    "Advanced" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erweitert"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Για προχωρημένους"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avancé"
+          }
+        }
+      }
+    },
     "Album" : {
       "localizations" : {
         "de" : {
@@ -828,6 +856,9 @@
           }
         }
       }
+    },
+    "API Key" : {
+
     },
     "Artist" : {
       "localizations" : {
@@ -1149,6 +1180,9 @@
         }
       }
     },
+    "Available" : {
+
+    },
     "Avg Bitrate" : {
       "localizations" : {
         "de" : {
@@ -1429,6 +1463,9 @@
         }
       }
     },
+    "Check Connection" : {
+
+    },
     "Codec" : {
       "localizations" : {
         "de" : {
@@ -1616,6 +1653,12 @@
           }
         }
       }
+    },
+    "Couldn’t update Seerr settings in Keychain." : {
+
+    },
+    "Couldn’t Request" : {
+
     },
     "DECODE / STREAM" : {
       "localizations" : {
@@ -2215,6 +2258,75 @@
         }
       }
     },
+    "Enter Seerr’s address first, such as 192.168.1.10:5055." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib zuerst die Adresse von Seerr ein, zum Beispiel 192.168.1.10:5055."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισάγε πρώτα τη διεύθυνση του Seerr, π.χ. 192.168.1.10:5055."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis d’abord l’adresse de Seerr, par exemple 192.168.1.10:5055."
+          }
+        }
+      }
+    },
+    "Enter the server address and an API key first." : {
+
+    },
+    "Enter the server address, then sign in or add an API key." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib die Serveradresse ein und melde dich dann an oder füge einen API-Schlüssel hinzu."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εισάγε τη διεύθυνση του διακομιστή και μετά συνδέσου ή πρόσθεσε κλειδί API."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis l’adresse du serveur, puis connecte-toi ou ajoute une clé d’API."
+          }
+        }
+      }
+    },
+    "Enter this code in Jellyfin > Settings > Quick Connect on a device that’s already signed in." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib diesen Code in Jellyfin unter Einstellungen > Quick Connect auf einem bereits angemeldeten Gerät ein."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Πληκτρολόγησε αυτόν τον κωδικό στο Jellyfin > Ρυθμίσεις > Quick Connect σε μια συσκευή που είναι ήδη συνδεδεμένη."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisis ce code dans Jellyfin > Réglages > Quick Connect sur un appareil déjà connecté."
+          }
+        }
+      }
+    },
     "Favorite Albums" : {
       "localizations" : {
         "de" : {
@@ -2360,6 +2472,9 @@
           }
         }
       }
+    },
+    "Find the API key in Seerr under Settings > General. Requests are made as Seerr's admin and approved automatically. Restricted profiles can't request." : {
+
     },
     "Format" : {
       "localizations" : {
@@ -2885,6 +3000,9 @@
         }
       }
     },
+    "Partially Available" : {
+
+    },
     "Photos from %@" : {
       "localizations" : {
         "de" : {
@@ -3066,6 +3184,9 @@
           }
         }
       }
+    },
+    "Processing" : {
+
     },
     "Producer Restarts" : {
       "localizations" : {
@@ -3255,6 +3376,28 @@
         }
       }
     },
+    "Quick Connect timed out. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeitüberschreitung bei Quick Connect. Versuche es erneut."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το χρονικό όριο του Quick Connect έληξε. Δοκίμασε ξανά."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le délai de Quick Connect a expiré. Réessaie."
+          }
+        }
+      }
+    },
     "Recording in Progress" : {
       "localizations" : {
         "de" : {
@@ -3282,6 +3425,18 @@
           }
         }
       }
+    },
+    "Remove Seerr" : {
+
+    },
+    "Request" : {
+
+    },
+    "Request All Seasons" : {
+
+    },
+    "Requested" : {
+
     },
     "Resolution" : {
       "localizations" : {
@@ -3363,6 +3518,78 @@
         }
       }
     },
+    "Search then shows titles you can request, and their pages a Request button." : {
+
+    },
+    "Seerr" : {
+
+    },
+    "Seerr %@, signed in as %@. Search now shows titles you can request." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Seerr %1$@, signed in as %2$@. Search now shows titles you can request."
+          }
+        }
+      }
+    },
+    "Seerr accepted the sign-in but didn’t start a session." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seerr hat die Anmeldung angenommen, aber keine Sitzung gestartet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Seerr δέχτηκε τη σύνδεση αλλά δεν ξεκίνησε συνεδρία."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seerr a accepté la connexion mais n’a pas ouvert de session."
+          }
+        }
+      }
+    },
+    "Seerr answered with an error (%lld)." : {
+
+    },
+    "Seerr didn’t accept the API key." : {
+
+    },
+    "Seerr didn’t accept those credentials." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seerr hat die Anmeldedaten abgelehnt."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Seerr δεν δέχτηκε αυτά τα στοιχεία σύνδεσης."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seerr a refusé ces identifiants."
+          }
+        }
+      }
+    },
+    "Seerr Isn’t Set Up" : {
+
+    },
+    "Seerr isn’t set up. Add it in Settings > Servers." : {
+
+    },
     "Send Diagnostics" : {
       "localizations" : {
         "de" : {
@@ -3402,6 +3629,9 @@
           }
         }
       }
+    },
+    "Server Address" : {
+
     },
     "Server Can't Play This" : {
       "localizations" : {
@@ -3559,6 +3789,94 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "伺服器已傳送"
+          }
+        }
+      }
+    },
+    "Sign In to Seerr Again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut bei Seerr anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνδέσου ξανά στο Seerr"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnecte-toi à Seerr"
+          }
+        }
+      }
+    },
+    "Sign In with Jellyfin or Emby" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Jellyfin oder Emby anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση με Jellyfin ή Emby"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter avec Jellyfin ou Emby"
+          }
+        }
+      }
+    },
+    "Sign In with Jellyfin Quick Connect" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Jellyfin Quick Connect anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση με Jellyfin Quick Connect"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter avec Jellyfin Quick Connect"
+          }
+        }
+      }
+    },
+    "Sign In with Plex" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Plex anmelden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση με Plex"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter avec Plex"
           }
         }
       }
@@ -3914,6 +4232,9 @@
           }
         }
       }
+    },
+    "That address didn’t answer like a Seerr server." : {
+
     },
     "The App Store couldn't be reached. Try again later." : {
       "localizations" : {
@@ -4629,6 +4950,28 @@
         }
       }
     },
+    "This Seerr server doesn’t offer Quick Connect. Sign in with your user name and password instead." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Seerr-Server bietet kein Quick Connect. Melde dich stattdessen mit Benutzername und Passwort an."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αυτός ο διακομιστής Seerr δεν προσφέρει Quick Connect. Συνδέσου με το όνομα χρήστη και τον κωδικό σου."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce serveur Seerr ne propose pas Quick Connect. Connecte-toi plutôt avec ton nom d’utilisateur et ton mot de passe."
+          }
+        }
+      }
+    },
     "Throughput" : {
       "localizations" : {
         "de" : {
@@ -4749,6 +5092,9 @@
         }
       }
     },
+    "Unavailable" : {
+
+    },
     "Unfavorite" : {
       "localizations" : {
         "de" : {
@@ -4859,6 +5205,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "放大"
+          }
+        }
+      }
+    },
+    "User Name" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benutzername"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όνομα χρήστη"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nom d’utilisateur"
           }
         }
       }
@@ -5292,6 +5660,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的代碼是 %@。請在 GitHub issue 或訊息中附上它，以便找到這份報告。"
+          }
+        }
+      }
+    },
+    "Your request is waiting for approval in Seerr." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Anfrage wartet in Seerr auf Freigabe."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το αίτημά σου περιμένει έγκριση στο Seerr."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta demande attend une approbation dans Seerr."
+          }
+        }
+      }
+    },
+    "Your Seerr session has expired. Sign in again in Seerr settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Seerr-Sitzung ist abgelaufen. Melde dich in den Seerr-Einstellungen erneut an."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η συνεδρία σου στο Seerr έληξε. Συνδέσου ξανά από τις ρυθμίσεις του Seerr."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta session Seerr a expiré. Reconnecte-toi dans les réglages de Seerr."
           }
         }
       }
@@ -35117,6 +35529,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iCloud 中是另一個 Plex 帳號。"
+          }
+        }
+      }
+    },
+    "iCloud has a different Seerr account." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud hat ein anderes Seerr-Konto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud contient un autre compte Seerr."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В iCloud указана другая учётная запись Seerr."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 中是另一个 Seerr 账户。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 中是另一個 Seerr 帳號。"
           }
         }
       }

@@ -1092,7 +1092,7 @@ owner steps (developer portal, CloudKit schema deploy, profiles) are in
   it is unencrypted on disk, and a key that can embed access (a list source URL) stays out.
 - **Credentials ride one CloudKit record, encrypted with `encryptedValues`.**
   `AccountVault` holds the record, `AccountSyncCoordinator` runs a cycle, and the
-  kinds (`SyncedAccountKind`: Plex, Live TV, Jellyfin, Emby) live in RivuletCore beside
+  kinds (`SyncedAccountKind`: Plex, Live TV, Jellyfin, Emby, Seerr) live in RivuletCore beside
   their sessions. A new account type is one kind registered in `CloudSync.accountKinds`,
   not a per-app hook. Adoption verifies the token with one authenticated call first.
 - **Sign-out asks "this device only" or "all devices" when the account is shared**
@@ -1105,6 +1105,49 @@ owner steps (developer portal, CloudKit schema deploy, profiles) are in
   `PlexAuthManager.onAuthenticated`/`onSignedOut`, Jellyfin and Emby through the
   registry's `populateFromCurrentAuth` (iOS follows `onSecondaryProvidersChanged`).
   Do not add a second refresh route.
+
+### Seerr requests
+
+Request missing movies and shows through a Seerr server, on all three apps and for every server
+type (Seerr tracks Plex, Jellyfin and Emby libraries). Settings > Servers > Seerr (iOS: Account
+sheet, Mac Settings > Account) supports Plex, Jellyfin Quick Connect, or a Jellyfin or Emby
+username and password. Advanced also accepts an admin API key. The server address and one
+credential share a single Keychain item outside `SyncCatalog`. Signing in replaces the key with
+a session cookie. Changing the endpoint clears the draft credential. Only a complete connection
+replaces the saved one.
+
+With iCloud Sync enabled, `SyncedAccountKind.seerr` carries that pair in the encrypted account
+vault. A device without a Seerr connection checks the credential with `auth/me` before saving
+it. An existing connection stays in place. Sign-out and removal follow the same device-only
+and all-device choices as Plex. Passwords and Plex tokens used for Seerr sign-in stay out
+of the Seerr record.
+
+- **Shared, in `RivuletCore/Seerr/`**: `SeerrClient` (the REST calls), `SeerrModels` (states and
+  their rules), `SeerrCatalog` (on/off, search, a title's target, More Like This, the quality
+  profile cache) and `SeerrRequestModel` (a title's state and requests, for the SwiftUI apps).
+  The tvOS UIKit surfaces call the same pieces directly.
+- **Search adds a Request section**: titles Seerr can fetch, minus those it reports Available,
+  each with its state. tvOS: `SeerrSearchResults` in `PlexHomeViewController`'s search mode, Select
+  opens the detail page and a long press a quick request menu; iOS and Mac: a section in their
+  search lists.
+- **A title not in the library gets a Request button in Play's place** (tvOS `SeerrRequestPill`,
+  iOS `IOSSeerrRequestButton`, Mac `MacSeerrRequestButton`). A movie asks for a quality profile,
+  then requests; a show lists its seasons, then asks for quality. The quality list is every
+  Radarr or Sonarr profile returned by Seerr, cached for five minutes. Seerr's default comes first
+  and 4K servers last. A single profile is selected automatically, including its server and 4K flag.
+- **Signed-in requests follow the Seerr user's permissions.** Pending requests show an approval
+  notice. Expired sessions prompt for sign-in again. Only API key requests run as the admin.
+  Restricted profiles get neither the row nor the button. Permission is
+  checked again before each POST. Only a matching creation response updates the request badge.
+- **Seerr's `MediaStatus` follows its server code, not its published spec**: 6 is Blocklisted
+  and 7 Deleted (`SeerrMediaStatus`).
+- **Detail pages for titles not in the library** (Discover's too) read Plex Discover through
+  `getFullMetadata` + `PlexMediaMapper.detail` (`DiscoverDetailSource`, registered for the TMDB
+  id), then Seerr, then TMDB; Seerr's YouTube trailer rides `trailerURL`. Discover sends
+  `librarySectionID` and tag ids as strings, which `PlexMediaContainer` and `PlexTag` read
+  leniently. iOS and Mac load such a title in their detail views' `loadCatalogTitle`; tvOS fills
+  its lower rows from `MetadataOnlyBelowFold`. Languages, Accessibility, seasons and the More menu
+  are left out: there is no file and no server.
 
 ### Glass UI Style
 

@@ -149,10 +149,6 @@ struct GuideLayoutView: View {
     private let backdropSettleDelay = Duration.milliseconds(300)
     private let backdropFadeDuration = 0.35
 
-    /// How far the embedded preview box sits in from the top and trailing
-    /// screen edges, so it doesn't run full-bleed into the corners.
-    private static let previewInset: CGFloat = 20
-
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -168,20 +164,19 @@ struct GuideLayoutView: View {
                 // through. When artwork exists, `ambiance` paints it on top.
                 ambiance
 
-                // The embedded hover preview: the top half of the display,
-                // right-justified, 16:9, inset from the top and right screen
-                // edges. It sits under the guide's own layers, so the info bar
-                // floats over it.
+                // The embedded hover preview: the full top half of the display,
+                // right-justified, 16:9. It sits under the guide's own layers,
+                // so the info bar floats over it.
                 if let previewPlayer = embeddedPreview.player {
-                    let previewHeight = max(0, geo.size.height * EPGTheme.guideTopFraction
-                                              - Self.previewInset)
-                    // 10% edge fade: the picture melts into the backdrop over
-                    // the outer 10% of each axis instead of a hard rectangle.
-                    AetherVideoSurfaceView(player: previewPlayer, edgeFade: 0.10)
+                    let previewHeight = max(0, geo.size.height * EPGTheme.guideTopFraction)
+                    // 5% edge fade all around (fully transparent at the very
+                    // edge, ramping to opaque over the outer 5%), with the
+                    // same corner curvature as the guide grid's cells.
+                    AetherVideoSurfaceView(player: previewPlayer,
+                                           edgeFade: 0.05,
+                                           edgeFadeCornerRadius: EPGTheme.columnCorner)
                         .frame(width: previewHeight * 16.0 / 9.0, height: previewHeight)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .padding(.top, Self.previewInset)
-                        .padding(.trailing, Self.previewInset)
                         .allowsHitTesting(false)
                 }
 

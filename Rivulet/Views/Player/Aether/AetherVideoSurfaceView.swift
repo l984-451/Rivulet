@@ -19,10 +19,15 @@ struct AetherVideoSurfaceView: UIViewRepresentable {
     /// Edge fade: a fraction of the surface's width (left/right bands) and
     /// height (top/bottom bands) over which the picture fades from fully
     /// opaque to fully transparent towards each edge. 0 (the default) keeps
-    /// the surface hard-edged; the tvOS guide's embedded hover preview uses
-    /// a small value so the video melts into the backdrop instead of ending
-    /// on a hard rectangle.
+    /// the surface hard-edged; the tvOS guide's embedded hover preview uses a
+    /// small value so the video melts into the backdrop.
     var edgeFade: CGFloat = 0
+    /// Corner radius for the fade mask's rounded corners, in points — the
+    /// same continuous-curve squircle the guide grid's cells use. The fade
+    /// follows the rounded-rect boundary, so the fade band itself keeps the
+    /// squircle shape at the corners. Requires `edgeFade` > 0; 0 (the
+    /// default) keeps square corners.
+    var edgeFadeCornerRadius: CGFloat = 0
     var mover: VideoSurfaceMover?
 
     @MainActor
@@ -39,7 +44,8 @@ struct AetherVideoSurfaceView: UIViewRepresentable {
         context.coordinator.boundPlayer = player
         mover?.attach(surface)
         let container = VideoSurfaceContainerView(surface: surface)
-        return EdgeFadeHostView(inner: container, edgeFade: edgeFade)
+        return EdgeFadeHostView(inner: container, edgeFade: edgeFade,
+                                cornerRadius: edgeFadeCornerRadius)
     }
 
     func updateUIView(_ uiView: EdgeFadeHostView, context: Context) {
@@ -61,18 +67,24 @@ struct AetherVideoSurfaceView: UIViewRepresentable {
 /// host's bounds, so the fade bands stay proportional at any surface size.
 final class EdgeFadeHostView: UIView {
     let inner: VideoSurfaceContainerView<AetherPlayerView>
-    private let maskLayer = CALayer()
+    private let fadeMaskLayer = CALayer()
+    private let edgeFade: CGFloat
+    private let cornerRadius: CGFloat
 
-    init(inner: VideoSurfaceContainerView<AetherPlayerView>, edgeFade: CGFloat) {
+    init(inner: VideoSurfaceContainerView<AetherPlayerView>, edgeFade: CGFloat,
+         cornerRadius: CGFloat = 0) {
         self.inner = inner
+        self.edgeFade = edgeFade
+        self.cornerRadius = cornerRadius
         super.init(frame: .zero)
         inner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         inner.frame = bounds
         addSubview(inner)
-        if edgeFade > 0, let mask = Self.fadeMaskImage(xFraction: edgeFade, yFraction: edgeFade) {
-            maskLayer.contents = mask
-            maskLayer.frame = bounds
-            layer.mask = maskLayer
+        if edgeFade > 0 {
+            // One single fade mechanism: the SDF mask fades from the
+            // rounded-rect boundary inward, so the fade band keeps the
+            // squircle shape at the corners with no double fade.
+            inner.layer.mask = fadeMaskLayer
         }
     }
 
@@ -82,36 +94,55 @@ final class EdgeFadeHostView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         inner.frame = bounds
-        if layer.mask != nil { maskLayer.frame = bounds }
+        guard edgeFade > 0 else { return }
+        fadeMaskLayer.frame = bounds
+        // The mask is generated in point units; regenerate only on size change.
+        let w = max(1, Int(bounds.width.rounded()))
+        let h = max(1, Int(bounds.height.rounded()))
+        if let mask = Self.fadeMaskImage(xFraction: edgeFade, yFraction: edgeFade,
+                                         cornerRadius: cornerRadius, width: w, height: h) {
+            fadeMaskLayer.contents = mask
+        }
     }
 
-    /// Alpha ramps linearly from 0 at each edge to 1 across a band covering
-    /// `xFraction` of the width (left/right) and `yFraction` of the height
-    /// (top/bottom); the interior is fully opaque. Per-pixel alpha is the
-    /// min of the four edge ramps, so corners fade on both axes. Small and
-    /// static: generated once per fraction and scaled by CoreAnimation.
+    /// Alpha ramps linearly from 0 at the rounded-rect boundary to 1 over a
+    /// band of points inward from it, computed from the analytic signed
+    /// distance field of a rounded box. Because the fade follows the actual
+    /// rounded-rect boundary, the iso-alpha contours are squircles — the
+    /// corners read as rounded (same continuous curve as the guide grid's
+    /// cells) instead of square. Generated in point units and cached.
     private static var maskCache: [String: CGImage] = [:]
 
-    static func fadeMaskImage(xFraction: CGFloat, yFraction: CGFloat) -> CGImage? {
-        let key = "\(xFraction)x\(yFraction)"
+    static func fadeMaskImage(xFraction: CGFloat, yFraction: CGFloat, cornerRadius: CGFloat,
+                              width w: Int, height h: Int) -> CGImage? {
+        let key = "\(w)x\(h):\(xFraction)x\(yFraction):\(cornerRadius)"
         if let cached = maskCache[key] { return cached }
-        let w = 320, h = 180
+        guard w > 0, h > 0 else { return nil }
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
                                   bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        let bandX = max(1, xFraction * CGFloat(w))
-        let bandY = max(1, yFraction * CGFloat(h))
+        let r = min(max(cornerRadius, 0), min(CGFloat(w), CGFloat(h)) / 2)
+        // The fade band width, in points, measured inward from the boundary.
+        let band = max(1, min(xFraction * CGFloat(w), yFraction * CGFloat(h)))
+        // Core rect half-extents: the rounded box is the core rect dilated by r.
+        let coreX = CGFloat(w) / 2 - r
+        let coreY = CGFloat(h) / 2 - r
         let data = ctx.data!.assumingMemoryBound(to: UInt8.self)
         for y in 0..<h {
             // Premultiplied white: RGB stays 255, only alpha varies.
-            let fy = min(1, min(CGFloat(y), CGFloat(h - 1 - y)) / bandY)
+            let qy = abs(CGFloat(y) + 0.5 - CGFloat(h) / 2) - coreY
             for x in 0..<w {
-                let fx = min(1, min(CGFloat(x), CGFloat(w - 1 - x)) / bandX)
+                let qx = abs(CGFloat(x) + 0.5 - CGFloat(w) / 2) - coreX
+                // Signed distance to the rounded box (negative inside):
+                // min(max(qx, qy), 0) + length(max(q, 0)) - r.
+                let mx = max(qx, 0), my = max(qy, 0)
+                let sd = min(max(qx, qy), 0) + (mx * mx + my * my).squareRoot() - r
+                let a = min(1, max(0, -sd / band))
                 let i = (y * w + x) * 4
                 data[i] = 255
                 data[i + 1] = 255
                 data[i + 2] = 255
-                data[i + 3] = UInt8(max(0, min(1, min(fx, fy)) * 255))
+                data[i + 3] = UInt8(max(0, min(1, a) * 255))
             }
         }
         guard let image = ctx.makeImage() else { return nil }

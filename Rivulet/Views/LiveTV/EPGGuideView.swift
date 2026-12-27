@@ -35,10 +35,14 @@ enum EPGTheme {
     static let pointsPerMinute: CGFloat = 7.5
     /// Width of the sticky channel column on the left.
     static let channelColumnWidth: CGFloat = 129
-    /// Height of each channel row. One text line per cell (the guide shows
-    /// title only, mirroring the iOS app), but kept at the roomier height
-    /// for now.
-    static let rowHeight: CGFloat = 94
+    /// Pitch of each unfocused channel row (row top to row top). Unfocused rows
+    /// fill their slot edge-to-edge, leaving the shared `cellSpacing` gap
+    /// between rows — the same tight gap as between grid columns.
+    static let rowHeight: CGFloat = 78
+    /// Visual height of a focused (hovered) row. The grid is a push
+    /// (accordion): the hovered row's slot grows to this height and the rows
+    /// below shift down to make room — nothing overlaps its neighbours.
+    static let focusedRowHeight: CGFloat = 94
     /// Height of the sticky timeline header.
     static let timelineHeight: CGFloat = 54
     /// Height of the slim rounded boxes inside the timeline / date row.
@@ -410,15 +414,14 @@ struct EPGGuide: UIViewRepresentable {
             if deferredFocusChannelId != channel.id { deferredFocusChannelId = nil }
             parent.onFocus(channel, program)
 
-            // Row emphasis covers the entire hovered row: every cell in it goes
-            // to full height + artwork, all other rows stay text-only at ~80%
-            // height. Slots stay uniform, so rows remain aligned.
-            if let layout = cv.collectionViewLayout as? EPGLayout,
-               layout.highlightedSection != ip.section {
+            // Row emphasis is a push (accordion): assigning the highlighted
+            // section invalidates the layout, the hovered row's slot grows to
+            // `EPGTheme.focusedRowHeight` and every row below shifts down to
+            // make room. The regenerated attributes re-apply the highlight to
+            // the visible cells (and their logo tiles) via `apply(_:)`, so
+            // every cell of the hovered row grows identically.
+            if let layout = cv.collectionViewLayout as? EPGLayout {
                 layout.highlightedSection = ip.section
-                for case let cell as ProgramCellView in cv.visibleCells {
-                    cell.applyRowHighlight(cv.indexPath(for: cell)?.section == ip.section)
-                }
             }
 
             let prev = context.previouslyFocusedIndexPath
@@ -436,8 +439,11 @@ struct EPGGuide: UIViewRepresentable {
                     let inset = layout.rulerBottomInset
                     let rowH = EPGTheme.rowHeight
                     let margin = rowH
-                    let rowTop = CGFloat(ip.section) * rowH
-                    let rowBottom = rowTop + rowH
+                    // Accordion layout: row tops come from the layout itself,
+                    // not a uniform pitch — the hovered row is taller, so every
+                    // row below it sits lower than `section * rowHeight`.
+                    let rowTop = layout.rowTop(ip.section)
+                    let rowBottom = rowTop + layout.rowSlotHeight(ip.section)
                     let visibleTop = cv.contentOffset.y + inset
                     let visibleBottom = cv.contentOffset.y + cv.bounds.height - cv.contentInset.bottom
                     var targetY = cv.contentOffset.y
@@ -489,9 +495,10 @@ struct EPGGuide: UIViewRepresentable {
                 isHorizontalMove: Date() < freeScrollUntil)
             if let layout = collectionView?.collectionViewLayout as? EPGLayout {
                 let inset = layout.rulerBottomInset
-                let rowH = EPGTheme.rowHeight
                 let y = targetContentOffset.pointee.y
-                targetContentOffset.pointee.y = (((y + inset) / rowH).rounded() * rowH) - inset
+                // Snap to the nearest row top. The grid is an accordion, so row
+                // tops are no longer uniform multiples of the row pitch.
+                targetContentOffset.pointee.y = layout.snappedRowY(y + inset) - inset
             }
         }
 
@@ -679,11 +686,12 @@ struct EPGGuide: UIViewRepresentable {
             currentSection = section
 
             // Row a little below the top of the grid, timeline back at "now".
+            // Row tops come from the accordion layout, not a uniform pitch.
             let rowH = EPGTheme.rowHeight
             let inset = layout.rulerBottomInset
             let maxY = max(-cv.contentInset.top,
                            layout.collectionViewContentSize.height - cv.bounds.height + cv.contentInset.bottom)
-            let targetY = min(max(CGFloat(section) * rowH - inset - rowH, -cv.contentInset.top), maxY)
+            let targetY = min(max(layout.rowTop(section) - inset - rowH, -cv.contentInset.top), maxY)
             lockedX = -EPGTheme.channelColumnWidth
             cv.setContentOffset(CGPoint(x: lockedX, y: targetY), animated: false)
             cv.layoutIfNeeded()
@@ -1495,9 +1503,21 @@ final class EPGLayout: UICollectionViewLayout {
     private var totalMinutes = 0
     private var timelineStart = Date()
     var now = Date()
-    /// Section (channel row) whose focus is current; item attributes for that
-    /// row are stamped `rowHighlighted` so every cell in it highlights.
-    var highlightedSection: Int = -1
+    /// Section (channel row) whose focus is current. Changing it recomputes
+    /// the accordion row bases and invalidates the layout: the hovered row's
+    /// slot becomes `EPGTheme.focusedRowHeight` tall and the rows below shift
+    /// down to make room. Item attributes for that row are also stamped
+    /// `rowHighlighted` so every cell in it highlights.
+    var highlightedSection: Int = -1 {
+        didSet {
+            guard oldValue != highlightedSection else { return }
+            recomputeRowBases()
+            invalidateLayout()
+        }
+    }
+    /// Cumulative content-Y of each section's slot top, in the same coordinate
+    /// space the coordinator uses (`contentOffset.y + rulerBottomInset`).
+    private var rowBases: [CGFloat] = []
 
     private let colW = EPGTheme.channelColumnWidth
     private let rowH = EPGTheme.rowHeight
@@ -1521,11 +1541,65 @@ final class EPGLayout: UICollectionViewLayout {
         self.totalMinutes = totalMinutes
         self.timelineStart = timelineStart
         self.now = now
+        // A reload can shrink the section count out from under the highlight.
+        if highlightedSection >= channelCount { highlightedSection = -1 }
+        recomputeRowBases()
         invalidateLayout()
     }
 
+    /// Visual height of a section's slot: the hovered row grows, the rest stay
+    /// tight. This is what makes the grid an accordion — neighbouring rows are
+    /// pushed apart by the layout, they never overlap.
+    func rowSlotHeight(_ section: Int) -> CGFloat {
+        section == highlightedSection ? EPGTheme.focusedRowHeight : rowH - gap * 2
+    }
+
+    /// Content-Y of a section's slot top (accordion-aware). Callers add `gap`
+    /// for the item frame itself.
+    func rowTop(_ section: Int) -> CGFloat {
+        guard !rowBases.isEmpty else { return 0 }
+        return rowBases[min(max(section, 0), rowBases.count - 1)]
+    }
+
+    /// Snaps a base-space Y (the coordinator's `contentOffset.y + inset`) to
+    /// the nearest row top. With no hovered row the bases are uniform multiples
+    /// of `rowHeight`, matching a uniform-pitch snap exactly.
+    func snappedRowY(_ y: CGFloat) -> CGFloat {
+        guard !rowBases.isEmpty else { return y }
+        let idx = sectionIndex(forContentY: y)
+        let top = rowBases[idx]
+        let next = idx + 1 < rowBases.count ? rowBases[idx + 1] : top + rowSlotHeight(idx) + gap * 2
+        return abs(y - top) <= abs(y - next) ? top : next
+    }
+
+    /// Index of the section whose slot contains content-Y `y` (binary search
+    /// over the ascending row bases).
+    private func sectionIndex(forContentY y: CGFloat) -> Int {
+        guard !rowBases.isEmpty else { return 0 }
+        var lo = 0, hi = rowBases.count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if rowBases[mid] <= y { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
+
+    /// Recomputes the cumulative slot-top offsets of every section.
+    private func recomputeRowBases() {
+        rowBases.removeAll(keepingCapacity: true)
+        rowBases.reserveCapacity(max(channelCount, 0))
+        var y: CGFloat = 0
+        for s in 0..<channelCount {
+            rowBases.append(y)
+            y += rowSlotHeight(s) + gap * 2
+        }
+    }
+
     private var contentWidth: CGFloat { CGFloat(totalMinutes) * ppm }
-    private var contentHeight: CGFloat { CGFloat(channelCount) * rowH }
+    private var contentHeight: CGFloat {
+        guard channelCount > 0 else { return 0 }
+        return (rowBases.last ?? 0) + rowSlotHeight(channelCount - 1) + gap * 2
+    }
 
     override var collectionViewContentSize: CGSize {
         CGSize(width: contentWidth, height: contentHeight)
@@ -1536,9 +1610,9 @@ final class EPGLayout: UICollectionViewLayout {
     override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         guard let span = rows[safe: indexPath.section]?[safe: indexPath.item] else { return nil }
         let frameX = span.x + gap
-        let frameY = CGFloat(indexPath.section) * rowH + gap
+        let frameY = rowTop(indexPath.section) + gap
         let width = max(span.width - gap * 2, 1)
-        let height = rowH - gap * 2
+        let height = rowSlotHeight(indexPath.section)
         let a = EPGCellAttributes(forCellWith: indexPath)
         a.frame = CGRect(x: frameX, y: frameY, width: width, height: height)
         a.zIndex = 0
@@ -1566,9 +1640,10 @@ final class EPGLayout: UICollectionViewLayout {
             // the row inset in layout attributes (rather than applying it later
             // inside the supplementary view) avoids a subtle top-row rounding /
             // clipping mismatch at the pinned ruler edge.
-            let frameY = CGFloat(indexPath.section) * rowH + gap
-            a.frame = CGRect(x: off.x, y: frameY, width: colW, height: rowH - gap * 2)
+            let frameY = rowTop(indexPath.section) + gap
+            a.frame = CGRect(x: off.x, y: frameY, width: colW, height: rowSlotHeight(indexPath.section))
             a.zIndex = 10
+            a.rowHighlighted = indexPath.section == highlightedSection
             let visibleTop = off.y + rulerTop + headerH + gap
             a.topClip = min(max(0, visibleTop - frameY), a.frame.height)
         case Self.kindTime:
@@ -1588,8 +1663,8 @@ final class EPGLayout: UICollectionViewLayout {
         guard channelCount > 0 else { return nil }
         var result: [UICollectionViewLayoutAttributes] = []
 
-        let first = max(0, Int(rect.minY / rowH))
-        let last = min(channelCount - 1, Int(rect.maxY / rowH))
+        let first = max(0, sectionIndex(forContentY: rect.minY))
+        let last = min(channelCount - 1, sectionIndex(forContentY: rect.maxY))
         if last >= first {
             for s in first...last {
                 for (i, span) in (rows[safe: s] ?? []).enumerated() where span.x <= rect.maxX && (span.x + span.width) >= rect.minX {
@@ -1625,10 +1700,6 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
     /// Current in-cell artwork aspect (width/height), mirrored from the width
     /// constraint so the title leading can follow it.
     private var thumbAspectMultiplier: CGFloat = 4.0 / 3.0
-    /// The card's vertical insets: unfocused rows shrink to ~80% of the focused
-    /// row's height by insetting 10% of the cell height top and bottom.
-    private var cardTopInset: NSLayoutConstraint!
-    private var cardBottomInset: NSLayoutConstraint!
     /// Leading inset the layout asks for so content clears the pinned channel
     /// column (programme cells that began before the timeline start extend
     /// under it). Applied in both `apply` and `configureThumb`, whichever
@@ -1649,17 +1720,11 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
     /// Hide text below this width so short programmes stay blank (no overlap).
     private let minTextWidth: CGFloat = 96
 
-    /// Height of the in-cell artwork: the row height minus the 1pt top/bottom
-    /// bleed insets.
+    /// Height of the in-cell artwork: the focused row's height minus the 1pt
+    /// top/bottom bleed insets. Artwork only ever shows on a focused row, so
+    /// it tracks `focusedRowHeight`, not the tighter unfocused slot.
     private static var thumbHeight: CGFloat {
-        EPGTheme.rowHeight - EPGTheme.cellSpacing * 2 - 2
-    }
-
-    /// Unfocused rows are about 80% of the focused row's height: the card is
-    /// inset this far top and bottom (10% of the cell height per side), so the
-    /// hovered row visibly stands taller.
-    private static var unfocusedCardInset: CGFloat {
-        (EPGTheme.rowHeight - EPGTheme.cellSpacing * 2) * 0.1
+        EPGTheme.focusedRowHeight - 2
     }
 
     /// The title leading follows the row state: a focused row clears its
@@ -1746,19 +1811,14 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         card.addSubview(stack)
 
         stackLeading = stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: baseLeading)
-        // The card's vertical insets shrink unfocused rows to ~80% height; the
-        // constants live in `cardTopInset` / `cardBottomInset`. Start unfocused:
-        // `applyRowHighlight` no-ops when the state is unchanged, so the initial
-        // unfocused inset has to be baked in here.
-        cardTopInset = card.topAnchor.constraint(equalTo: contentView.topAnchor)
-        cardBottomInset = card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
-        cardTopInset.constant = Self.unfocusedCardInset
-        cardBottomInset.constant = -Self.unfocusedCardInset
+        // The card fills its cell exactly; the cell's own height comes from the
+        // accordion layout attributes (the hovered row's slot is taller and the
+        // neighbouring rows are pushed apart), so no in-cell inset tricks.
         NSLayoutConstraint.activate([
             card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            cardTopInset,
+            card.topAnchor.constraint(equalTo: contentView.topAnchor),
             card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            cardBottomInset,
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             stackLeading,
             stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: card.centerYAnchor),
@@ -1960,21 +2020,18 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         titleLabel.textColor = focused ? UIColor(white: 0.08, alpha: 1) : .white
     }
 
-    /// Row state, applied to every cell of the hovered row by the data source
-    /// and the layout's `rowHighlighted` attribute stamp: the hovered row fills
-    /// its slot and shows artwork, all other rows stay text-only at ~80%
-    /// height. Layout slots themselves stay uniform, so rows never misalign.
+    /// Row state, applied to every cell of the hovered row by the layout's
+    /// `rowHighlighted` attribute stamp: the hovered row's slot is taller (the
+    /// accordion layout pushes the neighbouring rows apart) and shows artwork;
+    /// all other rows stay text-only and tighter. The height itself comes from
+    /// the layout attributes, never from in-cell inset tricks, so every cell of
+    /// the hovered row grows identically.
     func applyRowHighlight(_ on: Bool) {
         guard on != rowFocused else { return }
         rowFocused = on
         // Artwork belongs to the hovered row alone: every other row is text
         // only, so the hovered row reads as the odd one out at a glance.
         thumbView.isHidden = !(on && thumbView.image != nil)
-        // The hovered row fills its slot; the others shrink to ~80% height,
-        // which reinforces which row focus is on even before the art loads.
-        let inset = on ? 0 : Self.unfocusedCardInset
-        cardTopInset.constant = inset
-        cardBottomInset.constant = -inset
         updateTextLeading()
     }
 }
@@ -2045,6 +2102,9 @@ final class ChannelColumnView: UICollectionReusableView {
             occluder.leadingAnchor.constraint(equalTo: leadingAnchor),
             occluder.trailingAnchor.constraint(equalTo: trailingAnchor),
 
+            // The box fills the view exactly; the view's own height comes from
+            // the accordion layout attributes (the hovered row's slot is
+            // taller), so the logo tiles stay aligned with their rows.
             box.topAnchor.constraint(equalTo: topAnchor),
             box.bottomAnchor.constraint(equalTo: bottomAnchor),
             box.leadingAnchor.constraint(equalTo: leadingAnchor, constant: gap),

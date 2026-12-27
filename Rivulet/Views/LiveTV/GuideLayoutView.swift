@@ -7,7 +7,7 @@
 //
 //  UHF-style Live TV guide host. Three layers: the UIKit-backed EPG grid
 //  (bottom, virtualized, with its own pinned channel column + time ruler +
-//  now-line), the info bar on top, and the corner player after Back.
+//  now-line), the info bar on top, and the embedded hover preview after Back.
 //  The grid is `EPGGuide` (see EPGGuideView.swift), ported from PlexGuide and
 //  fed by Rivulet's `LiveTVDataStore`.
 //
@@ -127,10 +127,15 @@ struct GuideLayoutView: View {
     /// was playing (issue #317).
     @State private var gridFocusRequest: EPGFocusRequest?
 
-    /// The channel still playing, with sound, in the corner after Back
-    /// (issue #318). Owned here until it is handed back full screen, replaced,
-    /// or the guide goes away.
+    /// Legacy picture-in-picture corner channel (issue #318). Back now adopts
+    /// into the embedded preview instead, so this stays nil on this flow; the
+    /// plumbing remains for any surface that still offers a corner player.
     @State private var miniSession: LiveTVSessionHandoff?
+
+    /// The embedded hover preview: the top half of the screen plays whatever
+    /// channel the guide's focus rests on. Selecting that channel hands the
+    /// session to the full-screen player instead of tuning twice.
+    @StateObject private var embeddedPreview = GuideEmbeddedPreview()
 
     // Backdrop transition state. Each image is one layer (wash plus crisp
     // artwork), and the incoming layer fades in over the outgoing one.
@@ -143,6 +148,10 @@ struct GuideLayoutView: View {
     /// a transition per channel.
     private let backdropSettleDelay = Duration.milliseconds(300)
     private let backdropFadeDuration = 0.35
+
+    /// How far the embedded preview box sits in from the top and trailing
+    /// screen edges, so it doesn't run full-bleed into the corners.
+    private static let previewInset: CGFloat = 20
 
     private let tick = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -158,6 +167,23 @@ struct GuideLayoutView: View {
                 // stock system background (the same one Settings uses) shows
                 // through. When artwork exists, `ambiance` paints it on top.
                 ambiance
+
+                // The embedded hover preview: the top half of the display,
+                // right-justified, 16:9, inset from the top and right screen
+                // edges. It sits under the guide's own layers, so the info bar
+                // floats over it.
+                if let previewPlayer = embeddedPreview.player {
+                    let previewHeight = max(0, geo.size.height * EPGTheme.guideTopFraction
+                                              - Self.previewInset)
+                    // 10% edge fade: the picture melts into the backdrop over
+                    // the outer 10% of each axis instead of a hard rectangle.
+                    AetherVideoSurfaceView(player: previewPlayer, edgeFade: 0.10)
+                        .frame(width: previewHeight * 16.0 / 9.0, height: previewHeight)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.top, Self.previewInset)
+                        .padding(.trailing, Self.previewInset)
+                        .allowsHitTesting(false)
+                }
 
                 if visibleChannels.isEmpty {
                     ProgressView()
@@ -207,6 +233,7 @@ struct GuideLayoutView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             miniSession?.stop()
             miniSession = nil
+            embeddedPreview.stop()
         }
         .onDisappear {
             // Leaving the guide (another tab, a full-screen page) ends the
@@ -214,6 +241,7 @@ struct GuideLayoutView: View {
             // this never stops a channel that is being handed back.
             miniSession?.stop()
             miniSession = nil
+            embeddedPreview.stop()
         }
     }
 
@@ -248,6 +276,10 @@ struct GuideLayoutView: View {
                     focusedChannel = channel
                     // nil from the corner player: what that channel airs now.
                     focusedProgram = program ?? channel.flatMap { dataStore.getCurrentProgram(for: $0) }
+                    // The channel already playing in the corner is not tuned a
+                    // second time by the hover preview.
+                    embeddedPreview.focusMoved(to: channel,
+                                              suppressedChannelID: miniSession?.channel.id)
                 },
                 onSelect: { channel, _ in selectChannel(channel) },
                 transparent: true,                 // dark see-through boxes + rounded clipping
@@ -308,9 +340,11 @@ struct GuideLayoutView: View {
     }
 
     /// The wash with the crisp artwork over it, crossfaded as one layer so the
-    /// artwork never blinks out ahead of the wash.
+    /// artwork never blinks out ahead of the wash. The crisp layer hugs the
+    /// top-leading corner: the top-trailing corner belongs to the embedded
+    /// preview video box.
     private func backdropLayer(_ image: UIImage, size: CGSize) -> some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topLeading) {
             blurredBackdrop(image, size: size)
             crispArtwork(image, size: size)
         }
@@ -336,12 +370,18 @@ struct GuideLayoutView: View {
     }
 
     private func crispArtwork(_ image: UIImage, size: CGSize) -> some View {
-        // Existing main-branch image size and masks are intentionally unchanged.
-        backdropImage(image)
-            .frame(width: size.width * 0.5, height: size.height * 0.55)
+        // The crisp layer spans from the top of the screen down to the guide's
+        // top edge (the 50% mark), left-justified: the top-right corner shows
+        // the embedded preview video. Its height is fixed there and its width
+        // follows the image's own aspect ratio, so nothing is cropped. The
+        // horizontal fade blends the artwork's far edge toward the video box.
+        let height = size.height * EPGTheme.guideTopFraction
+        let width = image.size.height > 0 ? height * image.size.width / image.size.height : height
+        return backdropImage(image)
+            .frame(width: width, height: height)
             .clipped()
             .mask(
-                LinearGradient(colors: [.clear, .white],
+                LinearGradient(colors: [.white, .clear],
                                startPoint: .leading, endPoint: .trailing)
             )
             .mask(
@@ -431,6 +471,15 @@ struct GuideLayoutView: View {
             }
         }
 
+        // The hover preview's session rides into full screen the same way,
+        // when it is previewing exactly this channel; otherwise it is ended.
+        // `takeHandoff` keeps the guide's keepalive idle afterwards, so the
+        // unconditional `stop()` below can never end a handed-off session.
+        if adopting == nil, let handoff = embeddedPreview.takeHandoff(for: channel) {
+            adopting = handoff
+        }
+        embeddedPreview.stop()
+
         presentPlayer(LiveTVAetherPlayerViewController(channel: channel, adopting: adopting), from: top)
     }
 
@@ -440,7 +489,9 @@ struct GuideLayoutView: View {
                                animated: Bool = true) {
         vc.modalPresentationStyle = .fullScreen
         vc.onMinimize = { session in
-            miniSession = session
+            // Back in the full-screen player resumes the session in the guide's
+            // embedded preview box — no re-tune, no picture-in-picture corner.
+            embeddedPreview.adopt(session)
         }
         vc.onOpenMultiview = { session in
             presentMultiview(adopting: session, adding: nil, fromPlayer: true)
@@ -465,6 +516,8 @@ struct GuideLayoutView: View {
     /// multiview takes over its picture (see `entersFromFullScreen`).
     private func presentMultiview(adopting session: LiveTVSessionHandoff?, adding channel: UnifiedChannel?,
                                   fromPlayer: Bool = false, scores: Bool = false) {
+        // Multiview opens its own tuners; the hover preview yields.
+        embeddedPreview.stop()
         guard let top = LiveProgramMenu.topViewController() else {
             session?.stop()
             return
@@ -507,6 +560,7 @@ struct GuideLayoutView: View {
         guard let top = LiveProgramMenu.topViewController() else { return }
         miniSession?.stop()
         miniSession = nil
+        embeddedPreview.stop()
         let recordings = LiveRecordingsViewController()
         recordings.modalPresentationStyle = .fullScreen
         top.present(recordings, animated: true)

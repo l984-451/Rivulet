@@ -35,7 +35,9 @@ enum EPGTheme {
     static let pointsPerMinute: CGFloat = 7.5
     /// Width of the sticky channel column on the left.
     static let channelColumnWidth: CGFloat = 129
-    /// Height of each channel row.
+    /// Height of each channel row. One text line per cell (the guide shows
+    /// title only, mirroring the iOS app), but kept at the roomier height
+    /// for now.
     static let rowHeight: CGFloat = 94
     /// Height of the sticky timeline header.
     static let timelineHeight: CGFloat = 54
@@ -52,6 +54,9 @@ enum EPGTheme {
     static let infoBarHeight: CGFloat = pageMargin + miniPlayerSize.height + 11
     /// Height of the UIKit category pills between the info bar and time ruler.
     static let categoryBarHeight: CGFloat = 64
+    /// Where the guide block (category pills, time ruler, rows) begins, as a
+    /// fraction of the display height: the guide lives in the bottom half.
+    static let guideTopFraction: CGFloat = 0.5
     /// Gap between the info bar and the time ruler.
     static let rulerGap: CGFloat = 0
     /// Extra gap between the time ruler and the first row.
@@ -404,6 +409,17 @@ struct EPGGuide: UIViewRepresentable {
             lastFocusedChannelId = channel.id
             if deferredFocusChannelId != channel.id { deferredFocusChannelId = nil }
             parent.onFocus(channel, program)
+
+            // Row emphasis covers the entire hovered row: every cell in it goes
+            // to full height + artwork, all other rows stay text-only at ~80%
+            // height. Slots stay uniform, so rows remain aligned.
+            if let layout = cv.collectionViewLayout as? EPGLayout,
+               layout.highlightedSection != ip.section {
+                layout.highlightedSection = ip.section
+                for case let cell as ProgramCellView in cv.visibleCells {
+                    cell.applyRowHighlight(cv.indexPath(for: cell)?.section == ip.section)
+                }
+            }
 
             let prev = context.previouslyFocusedIndexPath
             let sameChannel = (prev != nil && prev!.section == ip.section)
@@ -1015,19 +1031,23 @@ final class EPGContainerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let clockWidth: CGFloat = 170
+        // The guide block hugs the bottom of the display: it occupies the
+        // bottom `EPGTheme.guideTopFraction` (a half), with the info bar /
+        // backdrop band left above it.
+        let blockTop = (bounds.height * EPGTheme.guideTopFraction).rounded()
         categoryBar.frame = CGRect(
             x: 0,
-            y: EPGTheme.infoBarHeight,
+            y: blockTop,
             width: max(bounds.width - clockWidth, 0),
             height: EPGTheme.categoryBarHeight)
         clockLabel.frame = CGRect(
             x: bounds.width - clockWidth,
-            y: EPGTheme.infoBarHeight,
+            y: blockTop,
             width: clockWidth - EPGTheme.pageMargin,
             height: EPGTheme.categoryBarHeight)
-        collectionView?.frame = CGRect(x: 0, y: contentTopInset,
+        collectionView?.frame = CGRect(x: 0, y: blockTop + EPGTheme.categoryBarHeight,
                                        width: bounds.width,
-                                       height: max(bounds.height - contentTopInset, 0))
+                                       height: max(bounds.height - blockTop - EPGTheme.categoryBarHeight, 0))
         // `bounds`/`center`, not `frame`: the focused corner player is scaled.
         miniPlayer.bounds = CGRect(origin: .zero, size: EPGTheme.miniPlayerSize)
         miniPlayer.center = CGPoint(x: bounds.width - EPGTheme.pageMargin - EPGTheme.miniPlayerSize.width / 2,
@@ -1440,6 +1460,9 @@ final class EPGCellAttributes: UICollectionViewLayoutAttributes {
     var leftClip: CGFloat = 0
     var topClip: CGFloat = 0
     var pastWidth: CGFloat = 0
+    /// True for attributes whose section (channel row) currently holds focus;
+    /// the whole focused row shows artwork at full height this way.
+    var rowHighlighted: Bool = false
 
     override func copy(with zone: NSZone? = nil) -> Any {
         let c = super.copy(with: zone) as! EPGCellAttributes
@@ -1447,13 +1470,14 @@ final class EPGCellAttributes: UICollectionViewLayoutAttributes {
         c.leftClip = leftClip
         c.topClip = topClip
         c.pastWidth = pastWidth
+        c.rowHighlighted = rowHighlighted
         return c
     }
     override func isEqual(_ object: Any?) -> Bool {
         guard let o = object as? EPGCellAttributes else { return false }
         return super.isEqual(object) && o.titleInset == titleInset
             && o.leftClip == leftClip && o.topClip == topClip
-            && o.pastWidth == pastWidth
+            && o.pastWidth == pastWidth && o.rowHighlighted == rowHighlighted
     }
 }
 
@@ -1471,6 +1495,9 @@ final class EPGLayout: UICollectionViewLayout {
     private var totalMinutes = 0
     private var timelineStart = Date()
     var now = Date()
+    /// Section (channel row) whose focus is current; item attributes for that
+    /// row are stamped `rowHighlighted` so every cell in it highlights.
+    var highlightedSection: Int = -1
 
     private let colW = EPGTheme.channelColumnWidth
     private let rowH = EPGTheme.rowHeight
@@ -1515,6 +1542,7 @@ final class EPGLayout: UICollectionViewLayout {
         let a = EPGCellAttributes(forCellWith: indexPath)
         a.frame = CGRect(x: frameX, y: frameY, width: width, height: height)
         a.zIndex = 0
+        a.rowHighlighted = indexPath.section == highlightedSection
         let nowX = CGFloat(now.timeIntervalSince(timelineStart) / 60) * ppm
         a.pastWidth = min(max(nowX - frameX, 0), width)
         if let off = collectionView?.contentOffset {
@@ -1583,17 +1611,87 @@ final class EPGLayout: UICollectionViewLayout {
 final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
     static let reuseID = "ProgramCellView"
     private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
-    /// "NEW" or "LIVE" after the second line (#429).
-    private let tagLabel = PaddingLabel()
-    private lazy var detailRow = UIStackView(arrangedSubviews: [subtitleLabel, tagLabel])
+    /// Small in-cell artwork ahead of the title (Plex-style), loaded async.
+    private let thumbView = UIImageView()
+    private let textRow = UIStackView()
+    private var thumbLoadTask: Task<Void, Never>?
+    private var currentThumbURL: URL?
+    /// Whether this cell's programme has in-cell artwork at all. Only the
+    /// focused row shows it; every other row is text-only, which is what makes
+    /// the hovered row easy to pick out.
+    private var hasThumbArt = false
+    /// Whether this cell's row currently holds focus.
+    private var rowFocused = false
+    /// Current in-cell artwork aspect (width/height), mirrored from the width
+    /// constraint so the title leading can follow it.
+    private var thumbAspectMultiplier: CGFloat = 4.0 / 3.0
+    /// The card's vertical insets: unfocused rows shrink to ~80% of the focused
+    /// row's height by insetting 10% of the cell height top and bottom.
+    private var cardTopInset: NSLayoutConstraint!
+    private var cardBottomInset: NSLayoutConstraint!
+    /// Leading inset the layout asks for so content clears the pinned channel
+    /// column (programme cells that began before the timeline start extend
+    /// under it). Applied in both `apply` and `configureThumb`, whichever
+    /// runs last, so the title and artwork stay in step.
+    private var titleInsetFromLayout: CGFloat = 0
+    private var thumbLeading: NSLayoutConstraint!
+    /// Width of the in-cell artwork box; its multiplier follows the loaded
+    /// image so portrait posters hug the box (touching the 1pt left edge)
+    /// instead of being pillarboxed inside a fixed 4:3 frame.
+    private var thumbWidthConstraint: NSLayoutConstraint!
     private let stack = UIStackView()
     private let card = UIView()
     private var stackLeading: NSLayoutConstraint!
     private let baseLeading: CGFloat = 14
+    /// Leading inset for the title stack; pushed past the in-cell artwork.
+    private var textLeadingBase: CGFloat = 14
 
     /// Hide text below this width so short programmes stay blank (no overlap).
     private let minTextWidth: CGFloat = 96
+
+    /// Height of the in-cell artwork: the row height minus the 1pt top/bottom
+    /// bleed insets.
+    private static var thumbHeight: CGFloat {
+        EPGTheme.rowHeight - EPGTheme.cellSpacing * 2 - 2
+    }
+
+    /// Unfocused rows are about 80% of the focused row's height: the card is
+    /// inset this far top and bottom (10% of the cell height per side), so the
+    /// hovered row visibly stands taller.
+    private static var unfocusedCardInset: CGFloat {
+        (EPGTheme.rowHeight - EPGTheme.cellSpacing * 2) * 0.1
+    }
+
+    /// The title leading follows the row state: a focused row clears its
+    /// artwork box (1pt inset + thumb width + 12pt gap), an unfocused row lays
+    /// its text out full width.
+    private func updateTextLeading() {
+        textLeadingBase = (rowFocused && hasThumbArt)
+            ? 1 + Self.thumbHeight * thumbAspectMultiplier + 12
+            : baseLeading
+        stackLeading.constant = textLeadingBase + titleInsetFromLayout
+    }
+
+    /// Size the artwork box to an image's aspect (clamped at 4:3 landscape).
+    /// Portrait posters therefore exactly fill the box and sit 1pt from the
+    /// cell's left edge; the title stack's leading follows the new width.
+    private func applyThumbAspect(_ aspect: CGFloat?) {
+        let multiplier: CGFloat
+        if let aspect, aspect > 0, aspect.isFinite {
+            multiplier = min(aspect, 4.0 / 3.0)
+        } else {
+            multiplier = 4.0 / 3.0
+        }
+        thumbAspectMultiplier = multiplier
+        // NSLayoutConstraint.multiplier is read-only once created, so swap the
+        // constraint object when the ratio changes.
+        if abs(thumbWidthConstraint.multiplier - multiplier) > 0.0005 {
+            thumbWidthConstraint.isActive = false
+            thumbWidthConstraint = thumbView.widthAnchor.constraint(equalTo: thumbView.heightAnchor, multiplier: multiplier)
+            thumbWidthConstraint.isActive = true
+        }
+        updateTextLeading()
+    }
 
     /// When true (overlay), cells are see-through over the video.
     var transparent = false
@@ -1615,34 +1713,52 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         titleLabel.textColor = UIColor(EPGTheme.textPrimary)
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.font = .systemFont(ofSize: 19, weight: .regular)
-        subtitleLabel.textColor = UIColor(EPGTheme.textSecondary)
-        subtitleLabel.numberOfLines = 1
-        subtitleLabel.lineBreakMode = .byTruncatingTail
 
-        tagLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        tagLabel.insets = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
-        tagLabel.layer.cornerRadius = 5
-        tagLabel.layer.cornerCurve = .continuous
-        tagLabel.clipsToBounds = true
-        tagLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        detailRow.spacing = 8
-        detailRow.alignment = .center
+        // The thumbnail keeps its size while the title truncates around it.
+        thumbView.contentMode = .scaleAspectFit
+        thumbView.clipsToBounds = true
+        thumbView.layer.cornerRadius = 10
+        thumbView.layer.cornerCurve = .continuous
+        thumbView.isHidden = true
+
+        textRow.spacing = 12
+        textRow.alignment = .center
+        textRow.addArrangedSubview(titleLabel)
+        // The thumbnail bleeds to a 1pt inset from the cell's left, top and
+        // bottom edges, filling the row height; its width follows a landscape
+        // 4:3 ratio of its height (4 wide, 3 tall) — the native art ratio,
+        // so images fit entirely without cropping (fit, not fill).
+        thumbView.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(thumbView)
+        thumbLeading = thumbView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 1)
+        thumbWidthConstraint = thumbView.widthAnchor.constraint(equalTo: thumbView.heightAnchor, multiplier: 4.0 / 3.0)
+        NSLayoutConstraint.activate([
+            thumbLeading,
+            thumbView.topAnchor.constraint(equalTo: card.topAnchor, constant: 1),
+            thumbView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -1),
+            thumbWidthConstraint,
+        ])
 
         stack.axis = .vertical
-        stack.spacing = 2
         stack.alignment = .leading
-        stack.addArrangedSubview(titleLabel)
-        stack.addArrangedSubview(detailRow)
+        stack.addArrangedSubview(textRow)
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
 
         stackLeading = stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: baseLeading)
+        // The card's vertical insets shrink unfocused rows to ~80% height; the
+        // constants live in `cardTopInset` / `cardBottomInset`. Start unfocused:
+        // `applyRowHighlight` no-ops when the state is unchanged, so the initial
+        // unfocused inset has to be baked in here.
+        cardTopInset = card.topAnchor.constraint(equalTo: contentView.topAnchor)
+        cardBottomInset = card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+        cardTopInset.constant = Self.unfocusedCardInset
+        cardBottomInset.constant = -Self.unfocusedCardInset
         NSLayoutConstraint.activate([
             card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardTopInset,
             card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            cardBottomInset,
             stackLeading,
             stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: card.centerYAnchor),
@@ -1656,10 +1772,13 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
     override func apply(_ layoutAttributes: UICollectionViewLayoutAttributes) {
         super.apply(layoutAttributes)
         let attrs = layoutAttributes as? EPGCellAttributes
-        stackLeading.constant = baseLeading + (attrs?.titleInset ?? 0)
+        titleInsetFromLayout = attrs?.titleInset ?? 0
+        stackLeading.constant = textLeadingBase + titleInsetFromLayout
+        thumbLeading.constant = 1 + titleInsetFromLayout
         leftClip = attrs?.leftClip ?? 0
         topClip = attrs?.topClip ?? 0
         pastWidth = attrs?.pastWidth ?? 0
+        applyRowHighlight(attrs?.rowHighlighted ?? false)
         applyClip()
         applyElapsed()
     }
@@ -1694,13 +1813,71 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
 
     func configure(_ program: UnifiedProgram, isRecording: Bool = false) {
         titleLabel.text = program.displayTitle
-        subtitleLabel.text = program.guideDetail
-        subtitleLabel.isHidden = program.guideDetail == nil
-        tagLabel.text = program.guideTag
-        tagLabel.isHidden = program.guideTag == nil
-        detailRow.isHidden = subtitleLabel.isHidden && tagLabel.isHidden
+        configureThumb(for: program)
         setRecording(isRecording)
         applyFocus(false)
+    }
+
+    /// Plex-style in-cell artwork: the widest art the EPG offers for the
+    /// programme, aspect-filled into the thumbnail. Reused cells get
+    /// reconfigured rapidly; the load is tracked by URL and cancelled on
+    /// change so a slow response can never land on the wrong cell.
+    private func configureThumb(for program: UnifiedProgram) {
+        let nextURL = program.landscapeURL ?? program.posterURL ?? program.iconURL
+        currentThumbURL = nextURL
+        hasThumbArt = nextURL != nil
+        thumbView.image = nil
+        thumbView.isHidden = true
+        thumbLoadTask?.cancel()
+        thumbLoadTask = nil
+        // Only the focused row shows the artwork, and its title stack clears
+        // it: 1pt inset + the thumb width + 12pt gap (see updateTextLeading).
+        // configure() may run after apply(), so update the constraints here as
+        // well, keeping the layout's channel-column inset so cells under the
+        // column still show art. The box ratio resets to 4:3 until the image
+        // loads and reports its own aspect (see applyThumbAspect).
+        if abs(thumbWidthConstraint.multiplier - 4.0 / 3.0) > 0.0005 {
+            thumbWidthConstraint.isActive = false
+            thumbWidthConstraint = thumbView.widthAnchor.constraint(equalTo: thumbView.heightAnchor, multiplier: 4.0 / 3.0)
+            thumbWidthConstraint.isActive = true
+        }
+        thumbAspectMultiplier = 4.0 / 3.0
+        updateTextLeading()
+        thumbLeading.constant = 1 + titleInsetFromLayout
+        guard let url = nextURL else { return }
+        thumbLoadTask = Task { [weak self] in
+            let image = await ImageCacheManager.shared.image(for: url, quality: .thumb)
+            guard let self,
+                  !Task.isCancelled,
+                  self.currentThumbURL == url
+            else { return }
+            self.thumbView.image = image
+            // Artwork shows only on the focused row; an unfocused row is text-only.
+            self.thumbView.isHidden = image == nil || !self.rowFocused
+            if let image, image.size.height > 0 {
+                self.applyThumbAspect(image.size.width / image.size.height)
+            }
+            self.thumbLoadTask = nil
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        thumbLoadTask?.cancel()
+        thumbLoadTask = nil
+        currentThumbURL = nil
+        thumbView.image = nil
+        thumbView.isHidden = true
+        if abs(thumbWidthConstraint.multiplier - 4.0 / 3.0) > 0.0005 {
+            thumbWidthConstraint.isActive = false
+            thumbWidthConstraint = thumbView.widthAnchor.constraint(equalTo: thumbView.heightAnchor, multiplier: 4.0 / 3.0)
+            thumbWidthConstraint.isActive = true
+        }
+        textLeadingBase = baseLeading
+        titleInsetFromLayout = 0
+        thumbLeading.constant = 1
+        rowFocused = false
+        hasThumbArt = false
     }
 
     /// A red dot in the top-right corner while the programme is set to record.
@@ -1772,6 +1949,8 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
     }
 
     private func applyFocus(_ focused: Bool) {
+        // Focus colours only — row state (height, artwork) lives in
+        // applyRowHighlight so it can cover the whole hovered row.
         // Unfocused: the app's glass row tint (faint white fill, hairline
         // edge), not a live UIGlassEffect per cell, which would re-sample the
         // backdrop under ~50 scrolling cells every frame.
@@ -1779,9 +1958,24 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         card.layer.borderWidth = focused ? 0 : 1
         card.layer.borderColor = UIColor(white: 1, alpha: 0.1).cgColor
         titleLabel.textColor = focused ? UIColor(white: 0.08, alpha: 1) : .white
-        subtitleLabel.textColor = focused ? UIColor(white: 0.08, alpha: 0.6) : UIColor(white: 1, alpha: 0.7)
-        tagLabel.textColor = focused ? UIColor(white: 0.08, alpha: 0.8) : .white
-        tagLabel.backgroundColor = focused ? UIColor(white: 0, alpha: 0.1) : UIColor(white: 1, alpha: 0.2)
+    }
+
+    /// Row state, applied to every cell of the hovered row by the data source
+    /// and the layout's `rowHighlighted` attribute stamp: the hovered row fills
+    /// its slot and shows artwork, all other rows stay text-only at ~80%
+    /// height. Layout slots themselves stay uniform, so rows never misalign.
+    func applyRowHighlight(_ on: Bool) {
+        guard on != rowFocused else { return }
+        rowFocused = on
+        // Artwork belongs to the hovered row alone: every other row is text
+        // only, so the hovered row reads as the odd one out at a glance.
+        thumbView.isHidden = !(on && thumbView.image != nil)
+        // The hovered row fills its slot; the others shrink to ~80% height,
+        // which reinforces which row focus is on even before the art loads.
+        let inset = on ? 0 : Self.unfocusedCardInset
+        cardTopInset.constant = inset
+        cardBottomInset.constant = -inset
+        updateTextLeading()
     }
 }
 

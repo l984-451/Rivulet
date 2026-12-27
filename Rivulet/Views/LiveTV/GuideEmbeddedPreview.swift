@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (C) 2025-2026 Bain Gurley
+
+//
+//  GuideEmbeddedPreview.swift
+//  Rivulet
+//
+//  Embedded hover preview for the tvOS Live TV guide: while the guide's focus
+//  rests on a channel, that channel's live stream plays in a right-justified,
+//  16:9 box occupying the top half of the screen. Focus moves are debounced
+//  (the same settle delay the backdrop uses) so scrolling the grid tunes only
+//  the channel the user lingers on, through one reused `AetherPlayer`.
+//
+//  When the viewer Selects the channel that is previewing, the session is
+//  handed to the full-screen player via `takeHandoff` instead of tuning a
+//  second time — no double tuner grab, no audio stutter. Rendering goes
+//  through `AetherVideoSurfaceView` only (CLAUDE.md rule).
+//
+
+import SwiftUI
+import Combine
+
+@MainActor
+final class GuideEmbeddedPreview: ObservableObject {
+
+    /// The playing surface, non-nil once a tune has produced a load. Drives
+    /// whether the guide shows the embedded video box at all.
+    @Published private(set) var player: AetherPlayer?
+
+    /// How long focus must rest on a channel before the preview tunes it.
+    /// Matches the backdrop settle delay: crossing the grid with the remote
+    /// must not fire a tune per row.
+    private let settleDelay = Duration.milliseconds(300)
+
+    /// The engine player behind `player`. Kept across re-tunes: an in-place
+    /// `loadLive` on the same player is exactly what the full-screen player
+    /// does when switching channels.
+    private var enginePlayer: AetherPlayer?
+    /// The channel the engine player is (or was last asked to be) tuned to.
+    private var tunedChannelID: String?
+    /// Plex tuner keepalive for the current tune. Replaced with a fresh
+    /// instance on handoff, so the guide's `stop()` never ends a session it
+    /// gave away.
+    private var keepalive = PlexLiveTimelineKeepalive()
+    private var tuneTask: Task<Void, Never>?
+
+    // MARK: - Focus
+
+    /// Called on every guide focus move. Schedules a tune for `channel` once
+    /// focus rests; any pending tune is replaced. When `suppressedChannelID`
+    /// is set (the corner player is already playing a channel with sound),
+    /// focus on that channel does not tune a second copy of it.
+    func focusMoved(to channel: UnifiedChannel?, suppressedChannelID: String?) {
+        tuneTask?.cancel()
+        tuneTask = nil
+        guard let channel else { return }
+        if let suppressedChannelID, channel.id == suppressedChannelID { return }
+        tuneTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: self?.settleDelay ?? .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.tune(to: channel)
+        }
+    }
+
+    private func tune(to channel: UnifiedChannel) {
+        // Already on this channel: nothing to do, and re-tuning would drop
+        // the picture the user is watching.
+        guard channel.id != tunedChannelID else { return }
+        tunedChannelID = channel.id
+        let player = enginePlayer ?? AetherPlayer()
+        enginePlayer = player
+
+        Task { @MainActor [weak self, weak player] in
+            guard let self, let player else { return }
+            let resolved: URL?
+            do {
+                // Resolve performs the Plex tune step for cloud-EPG/DVB channels;
+                // other sources pass straight through.
+                resolved = try await LiveTVDataStore.shared.resolveStreamURL(for: channel)
+            } catch {
+                // A failed tune must not latch: a later focus revisit retries.
+                if self.tunedChannelID == channel.id { self.tunedChannelID = nil }
+                return
+            }
+            guard !Task.isCancelled, self.tunedChannelID == channel.id else {
+                // Superseded mid-resolve: release whatever it tuned.
+                if let resolved {
+                    PlexLiveTimelineKeepalive.release(resolved, sourceID: channel.sourceId)
+                }
+                return
+            }
+            guard let url = resolved else { return }
+
+            // Start the keepalive before the load, or a failed load leaves a
+            // Plex grab held for 300s (same order as the multiview slots).
+            self.keepalive.start(url: url, sourceID: channel.sourceId)
+            // A Plex direct-play grant is a playlist, which the raw live path
+            // refuses; force the engine demuxer for those.
+            let forceEngineDemux = url.path.hasPrefix("/livetv/sessions/")
+            do {
+                try await player.loadLive(url: url,
+                                          headers: LiveTVClientIdentity.streamHeaders(for: channel),
+                                          forceEngineDemux: forceEngineDemux,
+                                          role: .multiviewSlot)
+            } catch {
+                self.keepalive.stop()
+                if self.tunedChannelID == channel.id { self.tunedChannelID = nil }
+                return
+            }
+            guard self.tunedChannelID == channel.id else {
+                // Replaced by a newer tune while loading.
+                player.stop()
+                return
+            }
+            player.setMuted(false)
+            player.play()
+            self.player = player
+        }
+    }
+
+    // MARK: - Handoff
+
+    /// Hands the previewing session to the full-screen player when it is
+    /// playing exactly `channel`; returns nil otherwise. The keepalive is
+    /// replaced with a fresh idle instance, so the guide may still call
+    /// `stop()` afterwards without ending the handed-off session.
+    func takeHandoff(for channel: UnifiedChannel) -> LiveTVSessionHandoff? {
+        tuneTask?.cancel()
+        tuneTask = nil
+        guard let enginePlayer, tunedChannelID == channel.id else { return nil }
+        let handoff = LiveTVSessionHandoff(channel: channel,
+                                           player: enginePlayer,
+                                           keepalive: keepalive,
+                                           isNativeHLSRoute: enginePlayer.isOnNativeLiveRoute)
+        // Give the session away: the full-screen player owns it now.
+        self.enginePlayer = nil
+        self.tunedChannelID = nil
+        self.player = nil
+        self.keepalive = PlexLiveTimelineKeepalive()
+        return handoff
+    }
+
+    // MARK: - Adoption
+
+    /// Takes over a running session — e.g. the one a full-screen player hands
+    /// back when the viewer presses Back — and keeps it playing in the
+    /// embedded preview box. No re-tune, no gap in the picture, and no
+    /// picture-in-picture corner player: the Back destination is this box.
+    func adopt(_ session: LiveTVSessionHandoff) {
+        tuneTask?.cancel()
+        tuneTask = nil
+        // Only one tuner at a time: whatever was previewing before yields.
+        enginePlayer?.stop()
+        keepalive.stop()
+        enginePlayer = session.player
+        tunedChannelID = session.channel.id
+        keepalive = session.keepalive
+        player = session.player
+    }
+
+    // MARK: - Teardown
+
+    /// End the preview session: leaving the guide, backgrounding, or opening
+    /// a full-screen player. Idempotent, and safe right after a handoff.
+    func stop() {
+        tuneTask?.cancel()
+        tuneTask = nil
+        keepalive.stop()
+        enginePlayer?.stop()
+        enginePlayer = nil
+        tunedChannelID = nil
+        player = nil
+    }
+}

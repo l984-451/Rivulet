@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Bain Gurley
 
-import AVFoundation
+@preconcurrency import AVFoundation
 
 /// A title's theme song as its file. `id` names the song, so a show, its season and its
 /// episode (which share one) keep playing across pages.
@@ -19,8 +19,10 @@ final class ThemeMusic {
     static let key = "themeMusic"
     static var isEnabled: Bool { SettingsStore.bool(key, default: false) }
 
-    static let volume: Float = 0.5
-    static let fade: TimeInterval = 1
+    nonisolated static let volume: Float = 0.5
+    nonisolated static let fade: TimeInterval = 1
+    /// Player calls wait on the audio server, seconds at worst, so none run on main.
+    private nonisolated static let audioQueue = DispatchQueue(label: "com.gstudios.rivulet.theme-music")
 
     typealias Resolver = @MainActor @Sendable (MediaItemRef) async throws -> ThemeSong?
 
@@ -84,26 +86,28 @@ final class ThemeMusic {
     }
 
     private func play(_ song: ThemeSong) {
-        if song.id == songID, let player {
+        if song.id == songID, player != nil {
             // The same show's next page: carry on, back up if it was fading out.
             stopping?.cancel()
             stopping = nil
-            if player.isPlaying { player.setVolume(Self.volume, fadeDuration: Self.fade) }
+            onAudioQueue { if $0.isPlaying { $0.setVolume(Self.volume, fadeDuration: Self.fade) } }
             return
         }
         stop()
         songID = song.id
         guard let player = try? AVAudioPlayer(data: song.data) else { return }
         self.player = player
-        player.volume = 0
-        player.play()
-        player.setVolume(Self.volume, fadeDuration: Self.fade)
+        onAudioQueue {
+            $0.volume = 0
+            $0.play()
+            $0.setVolume(Self.volume, fadeDuration: Self.fade)
+        }
     }
 
     private func fadeOut() {
-        guard let player else { return stop() }
+        guard player != nil else { return stop() }
         guard stopping == nil else { return }
-        player.setVolume(0, fadeDuration: Self.fade)
+        onAudioQueue { $0.setVolume(0, fadeDuration: Self.fade) }
         stopping = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(Self.fade)) } catch { return }
             self?.stopping = nil
@@ -114,8 +118,14 @@ final class ThemeMusic {
     private func stop() {
         stopping?.cancel()
         stopping = nil
-        player?.stop()
+        onAudioQueue { $0.stop() }
         player = nil
         songID = nil
+    }
+
+    /// Serial, so a stop can't overtake the play before it.
+    private func onAudioQueue(_ work: @escaping @Sendable (AVAudioPlayer) -> Void) {
+        guard let player else { return }
+        Self.audioQueue.async { work(player) }
     }
 }

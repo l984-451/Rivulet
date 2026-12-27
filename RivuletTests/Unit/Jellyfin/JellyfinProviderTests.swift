@@ -377,6 +377,37 @@ final class JellyfinProviderTests: XCTestCase {
                       "a half-watched episode is already in Resume; Next Up must not list it again")
     }
 
+    func test_continueWatching_ranksNextUpBySeriesWatchDateBeforeLimiting() async throws {
+        server.respond("/UserItems/Resume", body: """
+            {"Items":[
+              {"Id":"movie","Type":"Movie","UserData":{"LastPlayedDate":"2026-09-03T12:00:00.000Z"}},
+              {"Id":"old","Type":"Episode","SeriesId":"a","UserData":{"LastPlayedDate":"2026-08-01T12:00:00.000Z"}}
+            ]}
+            """)
+        server.respond("/Shows/NextUp", body: """
+            {"Items":[{"Id":"next","Type":"Episode","SeriesId":"b"}]}
+            """)
+        server.respond("/Items", query: ["filters": "IsPlayed"], body: """
+            {"Items":[{"SeriesId":"b","UserData":{"LastPlayedDate":"2026-09-02T12:00:00.000Z"}}]}
+            """)
+
+        let items = try await provider().continueWatching(limit: 2)
+        XCTAssertEqual(items.map(\.ref.itemID), ["movie", "next"])
+    }
+
+    func test_continueWatching_watchDateKeepsTiesStableAndUndatedItemsLast() async throws {
+        server.respond("/UserItems/Resume", body: """
+            {"Items":[{"Id":"undated","Type":"Movie"},
+              {"Id":"first","Type":"Movie","UserData":{"LastPlayedDate":"2026-09-01T12:00:00.000Z"}},
+              {"Id":"second","Type":"Movie","UserData":{"LastPlayedDate":"2026-09-01T12:00:00.000Z"}}]}
+            """)
+        server.respond("/Shows/NextUp", body: #"{"Items":[{"Id":"next","Type":"Episode","SeriesId":"b"}]}"#)
+        server.respond("/Items", status: 500)
+
+        let items = try await provider().continueWatching(limit: 20)
+        XCTAssertEqual(items.map(\.ref.itemID), ["first", "second", "undated", "next"])
+    }
+
     func test_continueWatching_nextUpFailure_stillReturnsResume() async throws {
         server.respond("/UserItems/Resume",
                        body: #"{"Items":[{"Id":"m1","Name":"American Made","Type":"Movie"}],"TotalRecordCount":1}"#)

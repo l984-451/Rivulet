@@ -989,6 +989,13 @@ which never names a backend.
   a title over gray lines (`VersionPicker.rows`). `Placeholder` sources are never files: when
   it doesn't search on open, the one named "Load versions" is an item id whose detail lists the
   versions (`MediaItemDetail.versionLoader`).
+- **A Jellyfin or Emby movie split into files (pt1, pt2) plays as one stack** (#789,
+  `ProviderPlayback+Stack.swift`), as a Plex stack does. The parts belong to a version, not the
+  title (`additionalParts(of:source:)`). The server keeps one position on the first file's length and
+  marks the title watched at 90% of it, so reports go through `SplitTitleClock`: true time for the first
+  80% of part one, the rest of the title squeezed in after. Use `progressReporter()` and
+  `titleTime(_:)`, never the provider's reporter or a raw server offset. A stack never transcodes:
+  when a part will not direct play, only the first file plays.
 - **Emby is a separate `Emby*` stack beside Jellyfin**, copied and diverged, never
   parameterized: the two share no client, mapper or session. Floor 4.8.11
   (`EmbySession.minimumVersion`), measured on 4.10.2. Sign-in is username and

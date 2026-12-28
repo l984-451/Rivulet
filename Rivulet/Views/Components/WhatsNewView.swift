@@ -166,6 +166,7 @@ struct WhatsNewView: View {
             "Fixed rare freezes while browsing and when theme music plays",
             "Skip works while a trailer or pre-roll is still loading",
             "Dolby Vision films your Plex server converts play in HDR10 instead of failing",
+            "The player no longer shows an error while it switches to a converted stream",
             "Play no longer picks a Plex version you deleted",
             "When a video can't start, Rivulet says if your server is unreachable",
             "Holding Left on a row stops at the first title. @danieldjupvik",

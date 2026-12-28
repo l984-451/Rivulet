@@ -14,6 +14,7 @@ enum IOSChangelog {
             "Jellyfin and Emby list Recently Added shows by their newest episode",
             "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
             "New Startup Controls setting starts videos with the controls hidden. @askthedads",
+            "New Before Movies setting plays your Plex trailers and pre-rolls. @askthedads",
             "Updated AetherEngine to 7.86.0",
             "## Fixes",
             "Rivulet no longer quits at launch if you left it on Live TV",

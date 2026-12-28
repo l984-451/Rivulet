@@ -39,6 +39,14 @@ struct NativePlaybackLoadingTests {
         func release() { released.continuation.finish() }
     }
 
+    @Test("An online trailer's address keeps the query in its key")
+    func directPlayURLKeepsKeyQuery() throws {
+        let url = try #require(PlexSession.directPlayURL(
+            serverURL: "http://10.0.0.2:32400", token: "t", partKey: "/services/iva/assets/1/video.mp4?fmt=4&bitrate=1500"))
+        #expect(url.path == "/services/iva/assets/1/video.mp4")
+        #expect(url.query()?.hasPrefix("fmt=4&bitrate=1500&X-Plex-Token=t") == true)
+    }
+
     @Test(arguments: Suspension.allCases, Interruption.allCases)
     func interruptedLoadCannotAdvanceOrRetireTheReplacement(_ suspension: Suspension, _ interruption: Interruption) async throws {
         let original = try request(key: "first", session: "old-session")

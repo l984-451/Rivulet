@@ -850,6 +850,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private var directPlayProbeStatus: Int?
     /// One-shot: the enriched HLS asset failed and we rebuilt on the plain URL.
     private var hasRetriedWithoutEnrichment = false
+    private var hasRetriedWithoutDolbyVision = false
     private var isAttemptingRivuletHLSFallback = false
     /// The play session's decision refused the file: the Aether load gives way to the transcode.
     private var directPlayRefused = false
@@ -1954,6 +1955,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                             print("[Player] AVPlayerItem failed with cancellation — ignoring")
                             break
                         }
+                        // Not reported: a retry that fails too is, with this step in its timeline.
+                        if self.retryWithoutDolbyVision() { break }
                         // A transcode quality chose is the server's to fail: the file plays instead (logged, not captured).
                         var playsOriginal = false
                         if case .hls = self.activeRoute { playsOriginal = self.canPlayOriginalAfterTranscodeFailure }
@@ -2225,6 +2228,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         hasAttemptedRivuletHLSFallback = false
         directPlayProbeStatus = nil
         hasRetriedWithoutEnrichment = false
+        hasRetriedWithoutDolbyVision = false
         isAttemptingRivuletHLSFallback = false
 
         // Stop existing player before retrying
@@ -2304,6 +2308,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         hasAttemptedRivuletHLSFallback = false
         directPlayProbeStatus = nil
         hasRetriedWithoutEnrichment = false
+        hasRetriedWithoutDolbyVision = false
         isAttemptingRivuletHLSFallback = false
 
         addPlaybackSelectionBreadcrumb(reason: "startAVPlayerPlayback")
@@ -2478,6 +2483,30 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         }
     }
 
+    /// Reloads a refused Dolby Vision copy as its HDR10, SDR or HLG base, which profile 5 lacks.
+    /// Ahead of the plain URL, whose I-frame variant AVPlayer plays as a black picture.
+    /// Returns true when it took over. Once per title.
+    private func retryWithoutDolbyVision() -> Bool {
+        guard case .plex = source, case .hls = activeRoute, metadata.hasDolbyVision,
+              metadata.primaryVideoStream?.DOVIProfile != 5, !hasRetriedWithoutDolbyVision, let url = streamURL else { return false }
+        hasRetriedWithoutDolbyVision = true
+        let stops = stopCount, generation = itemGeneration, resumeTime = playheadForReload
+        updatePlaybackState(.loading)
+        Task {
+            let relay = await HLSTrustRelay.start(for: url, hidesDolbyVision: true)
+            guard stops == stopCount, generation == itemGeneration, streamURL == url else { return }
+            diagnostics.step("hls_retry_base_layer", detail: relay == nil ? "relay failed to start" : nil)
+            // Without a relay this is the plain reload, which can still play.
+            if let relay { hlsRelay = relay }
+            do {
+                try reloadAVPlayer(url: url, allowEnrichment: relay != nil, at: resumeTime)
+            } catch {
+                updatePlaybackState(.failed(.loadFailed(error.localizedDescription)))
+            }
+        }
+        return true
+    }
+
     /// Rebuild the current item on the plain URL after an enriched HLS asset
     /// failed. Returns true when it took over, so the caller stops.
     ///
@@ -2491,18 +2520,21 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
             "hls_enricher_retry_plain",
             detail: enricher.lastFailure ?? "item failed with enriched asset active"
         )
-        // A new item starts at 0 and the playlist covers the whole title, so seek back.
-        let resumeTime = playheadForReload
         do {
-            try loadAVPlayer(url: url, headers: streamHeaders, allowEnrichment: false, initialTime: resumeTime)
-            if resumeTime > 0 { player?.seek(to: CMTime(seconds: resumeTime, preferredTimescale: 600)) }
-            player?.play()
+            try reloadAVPlayer(url: url, allowEnrichment: false, at: playheadForReload)
             return true
         } catch {
             // Nothing recoverable left; fall through to the normal failure path.
             hlsManifestEnricher = nil
             return false
         }
+    }
+
+    /// A new item starts at 0 and the playlist covers the whole title, so seek back.
+    private func reloadAVPlayer(url: URL, allowEnrichment: Bool, at time: TimeInterval) throws {
+        try loadAVPlayer(url: url, headers: streamHeaders, allowEnrichment: allowEnrichment, initialTime: time)
+        if time > 0 { player?.seek(to: CMTime(seconds: time, preferredTimescale: 600)) }
+        player?.play()
     }
 
     private func shouldAttemptRivuletFallbackOnItemFailure() -> Bool {
@@ -3170,8 +3202,10 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                       initialTime: TimeInterval? = nil) throws {
         // A preflight of this exact URL already holds its master playlist; hand
         // it to the enricher instead of letting it refetch (RIVULET-6F, RIVULET-6G).
-        let preflightedMaster = preflightMaster?.url == url ? preflightMaster : nil
+        let preflight = preflightMaster?.url == url ? preflightMaster : nil
         let url = avPlayerURL(url)
+        // Under the relay's address when there is one, or the enricher would not know it.
+        let preflightedMaster = preflight.map { PreflightedMaster(url: url, content: $0.content, contentType: $0.contentType) }
         teardownAVPlayerObservers()
         player?.pause()
         hlsManifestEnricher = nil
@@ -3188,7 +3222,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
            url.path.contains("start.m3u8") || url.pathExtension == "m3u8",
            let headers = headers {
             let enricher = HLSManifestEnricher(metadata: metadata, headers: headers, originalURL: url,
-                                               preflightedMaster: preflightedMaster)
+                                               preflightedMaster: preflightedMaster,
+                                               hidesDolbyVision: hlsRelay?.hidesDolbyVision == true)
             if let enrichedURL = enricher.enrichedURL(from: url) {
                 hlsManifestEnricher = enricher
                 asset = AVURLAsset(url: enrichedURL)
@@ -4334,7 +4369,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// AVPlayer and the preflight use system trust, so an origin the Plex API
     /// session accepts on its own rule is reached through a loopback relay (#337).
     private func prepareHLSRelay(for url: URL) async {
-        if hlsRelay?.localURL(for: url) != nil { return }
+        // One that hides Dolby Vision serves only the title that needed it.
+        if let hlsRelay, hlsRelay.localURL(for: url) != nil, !hlsRelay.hidesDolbyVision || hasRetriedWithoutDolbyVision { return }
         hlsRelay = nil
         guard await HLSTrustRelay.systemTrustRefuses(url) else { return }
         hlsRelay = await HLSTrustRelay.start(for: url)

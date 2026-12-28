@@ -26,10 +26,11 @@ final class HLSManifestEnricherTests: XCTestCase {
     private let originalURL = URL(string:
         "http://192.168.1.140:32400/video/:/transcode/universal/start.m3u8?protocol=hls&session=abc")!
 
-    private func makeEnricher(token: String? = "TESTTOKEN") -> HLSManifestEnricher {
+    private func makeEnricher(token: String? = "TESTTOKEN", hidesDolbyVision: Bool = false) -> HLSManifestEnricher {
         var headers = ["X-Plex-Client-Identifier": "tests"]
         if let token { headers["X-Plex-Token"] = token }
-        return HLSManifestEnricher(metadata: PlexMetadata(), headers: headers, originalURL: originalURL)
+        return HLSManifestEnricher(metadata: PlexMetadata(), headers: headers, originalURL: originalURL,
+                                   hidesDolbyVision: hidesDolbyVision)
     }
 
     // MARK: - Scheme swap
@@ -88,6 +89,15 @@ final class HLSManifestEnricherTests: XCTestCase {
         let patched = makeEnricher().patchMasterPlaylist(hdrMaster)
         XCTAssertFalse(patched.contains("EXT-X-I-FRAME-STREAM-INF"), "an I-frame variant with no VIDEO-RANGE can be picked and plays black")
         XCTAssertTrue(patched.contains("session/s/base/index.m3u8"))
+    }
+
+    func test_onlyADolbyVisionCodecIsHidden() {
+        let dolby = hdrMaster.replacingOccurrences(of: "hvc1.2.4.L153.b0", with: "dvh1.08.06")
+        XCTAssertTrue(makeEnricher().patchMasterPlaylist(dolby).contains("dvh1"))
+        let hidden = makeEnricher(hidesDolbyVision: true).patchMasterPlaylist(dolby)
+        XCTAssertFalse(hidden.contains("CODECS"))
+        XCTAssertTrue(hidden.contains("VIDEO-RANGE=PQ"))
+        XCTAssertTrue(makeEnricher(hidesDolbyVision: true).patchMasterPlaylist(hdrMaster).contains("hvc1"))
     }
 
     func test_sdrMasterKeepsTheIFrameVariant() {

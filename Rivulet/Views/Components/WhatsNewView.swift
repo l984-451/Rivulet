@@ -161,7 +161,7 @@ struct WhatsNewView: View {
             "Jellyfin and Emby Recently Added rows load as you scroll. @droplet-gag-saint",
             "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
             "Startup Controls Hidden also applies when you resume a paused video. @DIYtechie",
-            "Updated AetherEngine to 7.86.0",
+            "Updated AetherEngine to 7.87.0",
             "## Fixes",
             "Fixed rare freezes while browsing and when theme music plays",
             "Skip works while a trailer or pre-roll is still loading",

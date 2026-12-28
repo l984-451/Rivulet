@@ -301,18 +301,15 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
 
     // MARK: - Home rails
 
-    /// Plex's Continue Watching is one row: in-progress items plus the next
-    /// episode of shows being watched. Jellyfin splits that into Resume and
-    /// Next Up, so this asks both, Resume first.
-    /// Resume then Next Up, with what the cross-server merge needs: a movie's ids,
-    /// and for a never-played next episode its show's last watch as its date.
+    /// Rank Resume and Next Up together before trimming so a full Resume list
+    /// can't crowd out newer shows. Unplayed episodes use their show's last watch.
     func continueWatching(limit: Int) async throws -> [MediaItem] {
         async let resumed = resumeItems(parentID: nil, limit: limit, fields: Self.continueWatchingFields)
         async let upNext = nextUpEpisodes(parentID: nil, limit: limit, fields: Self.continueWatchingFields)
         async let lastWatched = lastWatchedBySeries()
-        let dtos = Array((try await resumed + (await upNext)).prefix(limit))
+        let dtos = try await resumed + (await upNext)
         let showDates = await lastWatched
-        return zip(dtos, map(dtos)).map { dto, mapped in
+        let items = zip(dtos, map(dtos)).map { dto, mapped in
             var item = mapped
             if item.kind == .movie {
                 item.identity = ContinueWatchingMerge.providerIDKeys(dto.providerIds ?? [:], scope: "m")
@@ -322,6 +319,10 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
             }
             return item
         }
+        // Stable sorting keeps the original order for ties and missing dates.
+        return Array(items.sorted {
+            ($0.userState.lastViewedAt ?? .distantPast) > ($1.userState.lastViewedAt ?? .distantPast)
+        }.prefix(limit))
     }
 
     private static let continueWatchingFields = URLQueryItem(

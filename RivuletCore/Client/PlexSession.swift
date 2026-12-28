@@ -55,6 +55,7 @@ final class PlexSession: ObservableObject {
             MusicQueue.shared.clear()
             PlexExtraServers.shared.clear()
             self?.clearContent()
+            self?.browse.forgetSavedHome()
             // The registry drops the Plex servers, and Home shows whatever else is signed in.
             Task { await self?.authChanged() }
         }

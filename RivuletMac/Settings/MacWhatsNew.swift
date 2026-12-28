@@ -14,6 +14,7 @@ enum MacChangelog {
             "Jellyfin and Emby list Recently Added shows by their newest episode",
             "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
             "New Before Movies settings turn trailers and pre-rolls on separately",
+            "Home shows right away at launch, even before your servers answer",
             "Updated AetherEngine to 7.86.0",
             "## Fixes",
             "Fixed rare freezes while browsing and when theme music plays",

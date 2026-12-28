@@ -19,6 +19,7 @@ struct IOSPlexDetailView: View {
     @State private var episodesSeasonKey: MediaItemRef?
     /// The picked season's own extras, shown with the show's.
     @State private var seasonExtras: [MediaItemDetail.Extra] = []
+    @State private var upcoming: [UpcomingEpisode] = []
     @State private var related: [MediaItem] = []
     @State private var error: String?
     @State private var loadedRevision: Int?
@@ -67,6 +68,10 @@ struct IOSPlexDetailView: View {
         }
         .task(id: seasonKey) { await loadEpisodes() }
         .task(id: seasonKey) { await loadSeasonExtras() }
+        .task(id: detail?.item.ref) {
+            guard let detail, !item.isMetadataOnly else { return }
+            upcoming = await UpcomingEpisode.load(for: detail)
+        }
     }
 
     @ViewBuilder
@@ -125,22 +130,42 @@ struct IOSPlexDetailView: View {
         return (episodes.first(where: \.isInProgress) ?? episodes.first(where: { !$0.countsAsWatched }))?.id
     }
 
+    /// Dated episodes that follow the season showing.
+    private var seasonUpcoming: [UpcomingEpisode] {
+        upcoming.excluding(episodes)
+            .following(season: currentSeason?.seasonNumber, of: seasons.compactMap(\.seasonNumber))
+    }
+
     private func episodesSection(leading: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let next = seasonUpcoming
+        return VStack(alignment: .leading, spacing: 14) {
             seasonPicker.padding(.horizontal, leading)
             if episodesSeasonKey != seasonKey {
                 ProgressView().frame(maxWidth: .infinity).padding()
             } else if regular {
-                IOSShelfRow(kind: .landscape, items: episodes, initialID: nextUpID) {
+                let entries = episodes.map(IOSPlexEpisodeEntry.episode)
+                    + (next.isEmpty ? [] : [.divider] + next.map(IOSPlexEpisodeEntry.upcoming))
+                IOSShelfRow(kind: .landscape, items: entries, initialID: nextUpID.map(AnyHashable.init)) {
                     EmptyView()
-                } tile: { episode, width in
-                    IOSPlexEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, layout: .card(width))
+                } tile: { entry, width in
+                    switch entry {
+                    case .episode(let episode):
+                        IOSPlexEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, layout: .card(width))
+                    case .divider:
+                        IOSPlexUpcomingDivider(layout: .card(width))
+                    case .upcoming(let episode):
+                        IOSPlexUpcomingCell(show: shown, episode: episode, layout: .card(width))
+                    }
                 }
             } else {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     ForEach(episodes) { episode in
                         IOSPlexEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, layout: .row)
                             .transition(.opacity)
+                    }
+                    if !next.isEmpty {
+                        IOSPlexUpcomingDivider(layout: .row)
+                        ForEach(next) { IOSPlexUpcomingCell(show: shown, episode: $0, layout: .row) }
                     }
                 }
                 .padding(.horizontal, leading)

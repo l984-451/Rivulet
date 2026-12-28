@@ -104,7 +104,7 @@ Rivulet/                # The tvOS app — everything below.
 │   │       └── Subtitles/    # LibassRenderer + ASSCompositor (the libass layer), SubtitleCue,
 │   │                          #   VTT/SRT/ASS parsers (content-filter only; captions are not app-parsed)
 │   ├── LiveTV/         # LiveTVSessionHandoff (store + providers live in RivuletCore/LiveTV)
-│   ├── Insights/       # InsightsTriviaClient, InsightsShowIDResolver (in-player cast/trivia panel)
+│   ├── Insights/       # InsightsTriviaClient (in-player cast/trivia panel)
 │   ├── Cache/          # CacheManager, ImageCacheManager, TopShelfComposer,
 │   │                   #   TopShelfImageCompositor (Top Shelf artwork and logo placement)
 │   └── Focus/          # FocusMemory (tvOS section focus restoration)
@@ -961,6 +961,9 @@ which never names a backend.
 
 - **One GUI for every server.** No Jellyfin-only or Emby-only surface. A Plex-only feature
   is simply absent on a Jellyfin or Emby item.
+- **The upcoming episodes at the end of a show's episode rail are TMDB's, not a server's** (`UpcomingEpisode`,
+  RivuletCore/TMDB): the season holding `next_episode_to_air`, dated today or later, minus those the
+  server has. They load after the page and are never `MediaItem`s, so nothing can try to play one.
 - **Never merge across servers, except Continue Watching.** Each server's
   libraries and Home rows show on their own, labelled by server. With more than
   one server signed in, Continue Watching is ONE row (`ContinueWatchingRow`,

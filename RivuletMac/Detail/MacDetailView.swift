@@ -17,6 +17,7 @@ struct MacDetailView: View {
     @State private var episodesSeasonKey: MediaItemRef?
     /// The picked season's own extras, shown with the show's.
     @State private var seasonExtras: [MediaItemDetail.Extra] = []
+    @State private var upcoming: [UpcomingEpisode] = []
     @State private var related: [MediaItem] = []
     @State private var members: [MediaItem] = []
     @State private var error: String?
@@ -63,6 +64,10 @@ struct MacDetailView: View {
         }
         .task(id: seasonKey) { await loadEpisodes() }
         .task(id: seasonKey) { await loadSeasonExtras() }
+        .task(id: detail?.item.ref) {
+            guard let detail, !item.isMetadataOnly else { return }
+            upcoming = await UpcomingEpisode.load(for: detail)
+        }
     }
 
     @ViewBuilder
@@ -132,8 +137,15 @@ struct MacDetailView: View {
         return (episodes.first(where: \.isInProgress) ?? episodes.first(where: { !$0.countsAsWatched }))?.id
     }
 
+    /// Dated episodes that follow the season showing.
+    private var seasonUpcoming: [UpcomingEpisode] {
+        upcoming.excluding(episodes)
+            .following(season: currentSeason?.seasonNumber, of: seasons.compactMap(\.seasonNumber))
+    }
+
     private var episodesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let next = seasonUpcoming
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 seasonPicker
                 if let season = currentSeason, browse.canDownload(season) {
@@ -156,6 +168,10 @@ struct MacDetailView: View {
                                 MacEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, width: 300)
                                     .id(episode.id)
                                     .transition(.opacity)
+                            }
+                            if !next.isEmpty {
+                                MacUpcomingDivider(height: 300 * 9 / 16)
+                                ForEach(next) { MacUpcomingCell(show: shown, episode: $0, width: 300) }
                             }
                         }
                     }

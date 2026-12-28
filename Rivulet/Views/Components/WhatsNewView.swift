@@ -156,6 +156,7 @@ struct WhatsNewView: View {
 
     static let changelogs: [(version: String, features: [String])] = [
         ("1.4.2 (149)", [
+            "TV shows list upcoming episodes after the latest one, with their air dates",
             "Jellyfin and Emby movies split into parts play all the way through",
             "Jellyfin and Emby Recently Added rows load as you scroll. @droplet-gag-saint",
             "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",

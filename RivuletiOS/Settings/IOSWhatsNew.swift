@@ -9,6 +9,7 @@ import SwiftUI
 enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
         ("1.4.2 (149)", [
+            "TV shows list upcoming episodes after the latest one, with their air dates",
             "Jellyfin and Emby movies split into parts play all the way through",
             "Jellyfin and Emby list Recently Added shows by their newest episode",
             "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",

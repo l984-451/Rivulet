@@ -83,6 +83,7 @@ final class TMDBTransportTests: XCTestCase {
         XCTAssertEqual(route("tmdb/credits/1399", [q("type", "tv")]), Route(path: "/tv/1399/credits", query: []))
         XCTAssertEqual(route("tmdb/episode_credits/1399", [q("season", "2"), q("episode", "5")]),
                        Route(path: "/tv/1399/season/2/episode/5/credits", query: []))
+        XCTAssertEqual(route("tmdb/season/1399", [q("season", "2")]), Route(path: "/tv/1399/season/2", query: []))
         XCTAssertEqual(route("tmdb/person/6384", []), Route(path: "/person/6384", query: []))
         XCTAssertEqual(route("tmdb/images/603", [q("type", "movie")]), Route(path: "/movie/603/images", query: []))
         XCTAssertEqual(route("tmdb/find/tt0944947", [q("source", "imdb_id")]),

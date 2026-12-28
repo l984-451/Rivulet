@@ -52,6 +52,10 @@ final class EpisodeCollectionCell: UICollectionViewCell {
         episodeView.configure(searchResult: item)
     }
 
+    func configure(upcoming: UpcomingEpisode, fallbackArt: URL?) {
+        episodeView.configure(upcoming: upcoming, fallbackArt: fallbackArt)
+    }
+
     /// Search's row focuses this cell as one target; the detail rail focuses the card's parts.
     private var isSearchTile = false
 
@@ -351,12 +355,14 @@ final class BelowFoldSectionHeader: UICollectionReusableView {
 
 // MARK: - Season divider
 
-/// An unfocusable season boundary in the episode rail: a broken hairline with a chip ("S3", "SP").
+/// An unfocusable boundary in the episode rail: a broken hairline with a chip ("S3", "SP"), or a
+/// calendar where the episodes that have not aired begin.
 final class SeasonDividerCell: UICollectionViewCell {
     static let reuseID = "SeasonDividerCell"
     /// Wide enough that the chip is fully off screen when the next season's
     /// first episode rests on the 80 pt margin.
     static let cardWidth: CGFloat = 140
+    static let upcomingWidth: CGFloat = 40
 
     private let topLine = UIView()
     private let bottomLine = UIView()
@@ -398,6 +404,12 @@ final class SeasonDividerCell: UICollectionViewCell {
 
     func configure(label: String) {
         chip.text = label
+    }
+
+    func configureUpcoming() {
+        let icon = UIImage(systemName: "calendar", withConfiguration: UIImage.SymbolConfiguration(font: chip.font))?
+            .withTintColor(.white, renderingMode: .alwaysOriginal)
+        chip.attributedText = icon.map { NSAttributedString(attachment: NSTextAttachment(image: $0)) }
     }
 }
 

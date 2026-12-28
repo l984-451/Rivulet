@@ -517,6 +517,23 @@ final class EpisodeCell: UIView {
         dateLabel.isHidden = footer.isEmpty
     }
 
+    /// An episode that has not aired: the rail's card, with its air date where the play status goes.
+    func configure(upcoming: UpcomingEpisode, fallbackArt: URL?) {
+        setTrailerLayout(false)
+        subtypeIcon.isHidden = true
+        splitFocus = true
+        descriptionBlock.isFocusEligible = false
+        descriptionFocusGuide.isEnabled = layout == .stacked
+        episodeLabel.text = upcoming.cardLabel.uppercased()
+        titleLabel.text = upcoming.title
+        summaryLabel.attributedText = upcoming.overview.map { Self.summaryText($0) }
+        summaryLabel.isHidden = upcoming.overview == nil
+        dateLabel.isHidden = true
+        ratingBadge.isHidden = true
+        playbackStatus.state = .upcoming(upcoming.airDay())
+        loadThumbnail(upcoming.stillURL ?? fallbackArt)
+    }
+
     /// Search's row focuses the whole cell, not the thumb, so the cell drives the focused look.
     /// The panel widens with the thumb's focus growth, so the two read as one card.
     func setWholeCardFocused(_ focused: Bool, coordinator: UIFocusAnimationCoordinator) {
@@ -818,6 +835,8 @@ private final class EpisodePlaybackStatusView: UIStackView {
         case unwatched(String)
         case inProgress(Double, remaining: String?)
         case watched(String)
+        /// Its air date, behind a calendar and bright at rest.
+        case upcoming(String)
     }
 
     private let glyph = UIImageView()
@@ -878,6 +897,11 @@ private final class EpisodePlaybackStatusView: UIStackView {
             label.text = time
             label.isHidden = false
             track.isHidden = true
+        case .upcoming(let date):
+            glyph.image = UIImage(systemName: "calendar")
+            label.text = date
+            label.isHidden = false
+            track.isHidden = true
         case .inProgress(let fraction, let remaining):
             glyph.image = UIImage(systemName: "play.fill")
             label.text = remaining
@@ -888,10 +912,12 @@ private final class EpisodePlaybackStatusView: UIStackView {
         case nil:
             break
         }
+        applyTint()
     }
 
     private func applyTint() {
-        let color = showsFocused ? UIColor.white : UIColor.white.withAlphaComponent(0.55)
+        let isUpcoming = if case .upcoming = state { true } else { false }
+        let color = showsFocused || isUpcoming ? UIColor.white : UIColor.white.withAlphaComponent(0.55)
         glyph.tintColor = color
         label.textColor = color
         track.backgroundColor = UIColor.white.withAlphaComponent(showsFocused ? 0.35 : 0.25)

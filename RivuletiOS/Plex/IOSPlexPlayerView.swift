@@ -1084,6 +1084,7 @@ private struct IOSPlexPlayerScreen: View {
             failure: failure,
             isMuted: player.isMuted,
             canPictureInPicture: controller.isPictureInPicturePossible,
+            isCovered: showsChapters || subtitleSearch != nil || showsDetails || showsWatchTogether || showsPlaylist,
             actions: playerActions(isCinemaClip: clip != nil)
         ) { osdTop in
             ZStack {

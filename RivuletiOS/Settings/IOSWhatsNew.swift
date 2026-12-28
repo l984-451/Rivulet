@@ -19,6 +19,7 @@ enum IOSChangelog {
             "## Fixes",
             "Rivulet no longer quits at launch if you left it on Live TV",
             "Fixed a crash on iPad with the Library menu open",
+            "Fixed a freeze on iPad when you drag a panel such as Details over a video",
             "Fixed rare freezes while browsing and when theme music plays",
             "Play no longer picks a Plex version you deleted",
             "The title on Home's hero always matches its artwork",

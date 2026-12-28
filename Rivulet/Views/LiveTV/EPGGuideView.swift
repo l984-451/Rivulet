@@ -2049,6 +2049,17 @@ final class ChannelColumnView: UICollectionReusableView {
     private var logoLoadTask: Task<Void, Never>?
     private var currentLogoURL: URL?
     private var logoHeight: NSLayoutConstraint!
+    private var logoTopCons: NSLayoutConstraint!
+    private var numberBottomCons: NSLayoutConstraint!
+    private var nameOnLogoCons: NSLayoutConstraint!
+    /// Row state, stamped by the layout's `rowHighlighted` attribute in
+    /// `apply(_:)`: the logo always shows in the grid, but only the hovered
+    /// row's tile carries the channel number under it — the tighter rows
+    /// never squeeze both into the same space.
+    private var rowFocused = false
+    /// Whether this channel has a channel number at all; decides the fixed
+    /// logo height (room for the number or not), independent of focus.
+    private var hasNumber = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2089,14 +2100,16 @@ final class ChannelColumnView: UICollectionReusableView {
         box.addSubview(nameLabel)
 
         logoHeight = logo.heightAnchor.constraint(equalToConstant: 62)
+        logoTopCons = logo.topAnchor.constraint(equalTo: box.topAnchor, constant: 8)
+        numberBottomCons = numberLabel.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6)
+        nameOnLogoCons = nameLabel.centerYAnchor.constraint(equalTo: logo.centerYAnchor)
         let gap = EPGTheme.cellSpacing
         NSLayoutConstraint.activate([
             numberLabel.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 4),
             numberLabel.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -4),
-            numberLabel.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
             nameLabel.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
             nameLabel.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8),
-            nameLabel.centerYAnchor.constraint(equalTo: logo.centerYAnchor),
+            nameOnLogoCons,
             occluder.topAnchor.constraint(equalTo: topAnchor),
             occluder.bottomAnchor.constraint(equalTo: bottomAnchor),
             occluder.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -2111,25 +2124,48 @@ final class ChannelColumnView: UICollectionReusableView {
             box.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -gap),
 
             logo.centerXAnchor.constraint(equalTo: box.centerXAnchor),
-            logo.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
+            logoTopCons,
             logo.widthAnchor.constraint(equalToConstant: 86),
             logoHeight,
         ])
+        updateRowVisuals()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Row state, applied by the layout's `rowHighlighted` stamp: the logo
+    /// always shows in the grid; only the hovered row's tile carries the
+    /// channel number under it, so the tighter rows never squeeze both into
+    /// the same space.
+    func applyRowHighlight(_ on: Bool) {
+        guard on != rowFocused else { return }
+        rowFocused = on
+        updateRowVisuals()
+    }
+
+    private func updateRowVisuals() {
+        // The logo shows on every row at a fixed size per channel (room for
+        // the number below it, or not); only the focused row — which the
+        // accordion layout makes taller — shows the number as well.
+        logoHeight.constant = hasNumber ? 52 : 70
+        numberLabel.isHidden = !rowFocused || !hasNumber
+        numberBottomCons.isActive = rowFocused && hasNumber
+        // The name stands in for a logo the source never provided (or that
+        // failed to load); it is independent of row focus.
+        nameLabel.isHidden = currentLogoURL != nil && (logo.image != nil || logoLoadTask != nil)
+    }
 
     func configure(_ channel: UnifiedChannel, transparent: Bool = false) {
         occluder.backgroundColor = transparent ? .clear : UIColor(EPGTheme.background)
         box.backgroundColor = transparent ? UIColor(white: 0, alpha: 0.28) : UIColor(EPGTheme.columnFill)
 
         // Number under the logo when the source has one; the logo takes the
-        // whole box when it does not.
+        // whole box when it does not. Only the focused row shows the number
+        // (see updateRowVisuals).
         let number = channel.channelNumber.map(String.init)
+        hasNumber = number != nil
         numberLabel.text = number
-        numberLabel.isHidden = number == nil
-        logoHeight.constant = number == nil ? 70 : 52
+        numberLabel.isHidden = true
         nameLabel.text = channel.name
-        nameLabel.isHidden = channel.logoURL != nil
 
         // Reused cells get reconfigured rapidly during fast guide scrolling.
         // Track the URL each in-flight load belongs to and cancel on change,
@@ -2138,6 +2174,7 @@ final class ChannelColumnView: UICollectionReusableView {
         if let nextLogoURL,
            currentLogoURL == nextLogoURL,
            logo.image != nil || logoLoadTask != nil {
+            updateRowVisuals()
             return
         }
 
@@ -2145,6 +2182,9 @@ final class ChannelColumnView: UICollectionReusableView {
         logoLoadTask = nil
         logo.image = nil
         currentLogoURL = nextLogoURL
+        // Set the row state only after the logo load state is current, so
+        // the name fallback never flashes while a logo is loading.
+        updateRowVisuals()
         guard let url = currentLogoURL else { return }
 
         logoLoadTask = Task { [weak self] in
@@ -2155,7 +2195,7 @@ final class ChannelColumnView: UICollectionReusableView {
             else { return }
             self.logo.image = image
             // A logo that failed to load identifies nothing; show the name.
-            self.nameLabel.isHidden = image != nil
+            self.updateRowVisuals()
             self.logoLoadTask = nil
         }
     }
@@ -2172,7 +2212,9 @@ final class ChannelColumnView: UICollectionReusableView {
     private let clipMask = CAShapeLayer()
     override func apply(_ layoutAttributes: UICollectionViewLayoutAttributes) {
         super.apply(layoutAttributes)
-        topClip = (layoutAttributes as? EPGCellAttributes)?.topClip ?? 0
+        let attrs = layoutAttributes as? EPGCellAttributes
+        topClip = attrs?.topClip ?? 0
+        applyRowHighlight(attrs?.rowHighlighted ?? false)
         applyClip()
     }
     override func layoutSubviews() {
@@ -2304,6 +2346,12 @@ final class CornerView: UICollectionReusableView {
 struct GuideInfoBar: View {
     let channel: UnifiedChannel?
     let program: UnifiedProgram?
+    /// Height of the whole canvas (the display), passed in by the layout's
+    /// GeometryReader: the title is pinned to its 25% mark.
+    var canvasHeight: CGFloat = 0
+    /// Width of the whole canvas: long text wraps at 40% of it, never out to
+    /// the 50% edge of the embedded player.
+    var canvasWidth: CGFloat = 0
 
     /// Programme artwork for the poster, prioritising a 2:3 portrait image.
     /// Landscape images are NEVER shown in the 2:3 poster slot — they route
@@ -2326,11 +2374,39 @@ struct GuideInfoBar: View {
     }
 
     @State private var loadedPoster: (url: URL, image: UIImage)?
+    /// Push applied above the title so its top edge lands on the 25% mark of
+    /// the whole canvas (the mid-height of the embedded player's band).
+    @State private var titlePush: CGFloat = 0
+
+    /// Horizontal wrap width for long text: 40% of the canvas.
+    private var wrapWidth: CGFloat { canvasWidth > 0 ? canvasWidth * 0.40 : 820 }
+
+    /// Two lines of the title font: the block the title always occupies, so
+    /// the description's position never shifts with the title's length.
+    private var titleBlockHeight: CGFloat {
+        UIFont.systemFont(ofSize: 44, weight: .bold).lineHeight * 2
+    }
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .task(id: programImageURL) { await loadPoster(programImageURL) }
+        GeometryReader { geo in
+            content
+                // The zone is the display's width left of the preview box (the
+                // top-half 16:9, trailing-justified). No vertical clip: the
+                // description's two/three rows must stay visible even when they
+                // run past the band. Horizontal containment comes from the
+                // 40%-of-canvas wrap widths on the text itself.
+                .frame(width: Self.textZoneWidth(in: geo.size),
+                       height: geo.size.height,
+                       alignment: .topLeading)
+        }
+        .task(id: programImageURL) { await loadPoster(programImageURL) }
+    }
+
+    /// Width of the band left of the embedded preview box — the info bar's
+    /// text zone. Shares the box's geometry (`GuideLayoutView`'s
+    /// `embeddedPreviewSize`: the top half's 16:9, trailing-justified).
+    static func textZoneWidth(in container: CGSize) -> CGFloat {
+        max(0, container.width - GuideLayoutView.embeddedPreviewSize(in: container).width)
     }
 
     /// Fixed poster height; width follows the image's own aspect ratio so a
@@ -2341,27 +2417,54 @@ struct GuideInfoBar: View {
         HStack(alignment: .top, spacing: 30) {
             poster
 
-            VStack(alignment: .leading, spacing: 10) {
-                if let channel {
-                    Text(channelLine(channel))
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(EPGTheme.textSecondary)
+            // Element order: channel line, event time, title, description.
+            // The channel line and time stay at the top; a measured push moves
+            // the title down to the 25% mark of the canvas.
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 18) {
+                    if let channel {
+                        Text(channelLine(channel))
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(EPGTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: wrapWidth, alignment: .leading)
+                    }
+                    if let program {
+                        Text(timeRange(program) + (program.year.map { " · \($0)" } ?? ""))
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(EPGTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: wrapWidth, alignment: .leading)
+                    }
                 }
+                .background(
+                    GeometryReader { g in
+                        Color.clear
+                            .onAppear { updateTitlePush(headerHeight: g.size.height) }
+                            .onChange(of: g.size.height) { _, h in updateTitlePush(headerHeight: h) }
+                    }
+                )
+                Color.clear.frame(height: titlePush)
+                // Long titles wrap over two rows. `fixedSize` is essential:
+                // the bar's stack is height-constrained, and without it
+                // SwiftUI vertically compresses every Text in here to a
+                // single truncated line (the mystery "…").
                 Text(program?.title ?? String(localized: "Select a programme"))
                     .font(.system(size: 44, weight: .bold))
                     .foregroundStyle(EPGTheme.textPrimary)
-                    .lineLimit(1)
-                if let program {
-                    Text(timeRange(program) + (program.year.map { " · \($0)" } ?? ""))
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(EPGTheme.textSecondary)
-                }
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: wrapWidth, alignment: .leading)
+                    // Reserve a full two lines' height: the description below
+                    // starts at the same Y whether the title is one line or two.
+                    .frame(height: titleBlockHeight, alignment: .top)
                 if let desc = program?.description, !desc.isEmpty {
                     Text(desc)
                         .font(.system(size: 22))
-                        .foregroundStyle(EPGTheme.textSecondary)
+                        .foregroundStyle(EPGTheme.textPrimary)
                         .lineLimit(3)
-                        .frame(maxWidth: 820, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: wrapWidth, alignment: .leading)
                 }
                 Spacer(minLength: 0)
             }
@@ -2410,6 +2513,16 @@ struct GuideInfoBar: View {
         }
         guard !Task.isCancelled, next?.url != loadedPoster?.url else { return }
         withAnimation(.easeInOut(duration: 0.35)) { loadedPoster = next }
+    }
+
+    /// Moves the title's top edge to 25% of the whole canvas: everything above
+    /// it (page margin, the channel/time block, the two VStack spacings) is
+    /// accounted for, and the push spacer makes up the difference.
+    private func updateTitlePush(headerHeight: CGFloat) {
+        guard canvasHeight > 0 else { return }
+        let naturalTop = EPGTheme.pageMargin + headerHeight + 36
+        let push = max(0, canvasHeight * 0.18 - naturalTop)
+        if push != titlePush { titlePush = push }
     }
 
     private func channelLine(_ channel: UnifiedChannel) -> String {

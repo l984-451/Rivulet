@@ -279,6 +279,16 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// The Scores pane's leading "Watch with Scores" card; hidden while nil.
     var onWatchWithScores: (() -> Void)?
 
+    /// The guide's embedded preview box, in window coordinates, when the
+    /// player was opened from the Live TV guide. The entry transition grows
+    /// the player out of this rect; Back collapses it back into it, so the
+    /// picture lands exactly where the guide's box is. Nil for other hosts
+    /// (browse page, multiview), which keep their stock presentation.
+    var entryZoomRect: CGRect?
+    /// Guards the Back path so a second Menu press mid-zoom cannot run the
+    /// exit twice.
+    private var isLeavingPlayer = false
+
     /// The scoreboard game the programme on screen shows, kept by `updateRailContent`.
     private(set) var matchedGame: (league: League, game: ScoreGame)?
     private var scoresObservation: AnyCancellable?
@@ -576,11 +586,41 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         dismissPlayer(animated: false)
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // Start collapsed over the guide's embedded preview box; viewDidAppear
+        // grows it full screen. Set before the view is on screen, so the grow
+        // never flashes its untransformed state.
+        if let rect = entryZoomRect {
+            view.transform = Self.zoomTransform(for: view, into: rect)
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // Multiview's full-screen hand-off left a cover behind this screen.
         LiveHandoffCover.hide(in: view.window)
         remoteInput.start()
+        if entryZoomRect != nil {
+            // Grow out of the guide's embedded preview box into full screen.
+            UIView.animate(withDuration: 0.45, delay: 0, options: .curveEaseOut) {
+                self.view.transform = .identity
+            } completion: { _ in
+                self.view.transform = .identity
+            }
+        }
+    }
+
+    /// The transform that lays the view's untransformed frame over `rect`
+    /// (window coordinates) — the same mapping `PostVideoOverlayView.fitting`
+    /// uses for its grow/shrink morphs.
+    private static func zoomTransform(for view: UIView, into rect: CGRect) -> CGAffineTransform {
+        guard view.bounds.width > 0, view.bounds.height > 0,
+              rect.width > 0, rect.height > 0 else { return .identity }
+        return CGAffineTransform(translationX: rect.midX - view.center.x,
+                                y: rect.midY - view.center.y)
+            .scaledBy(x: rect.width / view.bounds.width,
+                      y: rect.height / view.bounds.height)
     }
 
     // Safety net: a dismissal the guard below misses must not leave Music stood down.
@@ -2152,8 +2192,26 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     }
 
     /// Leaving: hand the channel to the host's corner player when it keeps
-    /// one (issue #318), so it goes on playing with its audio.
+    /// one (issue #318), so it goes on playing with its audio. When the guide
+    /// gave us an `entryZoomRect`, the exit is the entry's opposite: the
+    /// player collapses back into the embedded preview box first, so the
+    /// picture lands exactly where the box is when the engine re-binds.
     private func leavePlayer(animated: Bool = true, completion: (() -> Void)? = nil) {
+        guard !isLeavingPlayer else { completion?(); return }
+        isLeavingPlayer = true
+        if let rect = entryZoomRect {
+            UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseIn, animations: {
+                self.view.transform = Self.zoomTransform(for: self.view, into: rect)
+            }, completion: { [weak self] _ in
+                self?.view.transform = .identity
+                self?.leavePlayerNow(animated: false, completion: completion)
+            })
+            return
+        }
+        leavePlayerNow(animated: animated, completion: completion)
+    }
+
+    private func leavePlayerNow(animated: Bool = true, completion: (() -> Void)? = nil) {
         if let onMinimize, let session = detachSession() {
             onMinimize(session)
         }

@@ -168,16 +168,32 @@ struct GuideLayoutView: View {
                 // right-justified, 16:9. It sits under the guide's own layers,
                 // so the info bar floats over it.
                 if let previewPlayer = embeddedPreview.player {
-                    let previewHeight = max(0, geo.size.height * EPGTheme.guideTopFraction)
+                    let previewSize = Self.embeddedPreviewSize(in: geo.size)
                     // 5% edge fade all around (fully transparent at the very
                     // edge, ramping to opaque over the outer 5%), with the
                     // same corner curvature as the guide grid's cells.
-                    AetherVideoSurfaceView(player: previewPlayer,
-                                           edgeFade: 0.05,
-                                           edgeFadeCornerRadius: EPGTheme.columnCorner)
-                        .frame(width: previewHeight * 16.0 / 9.0, height: previewHeight)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .allowsHitTesting(false)
+                    ZStack {
+                        AetherVideoSurfaceView(player: previewPlayer,
+                                               edgeFade: 0.05,
+                                               edgeFadeCornerRadius: EPGTheme.columnCorner)
+                            .frame(width: previewSize.width, height: previewSize.height)
+                        // The focused programme's artwork while its stream
+                        // loads: a focus move swaps art for video, never a
+                        // flash of black.
+                        if let artworkURL = embeddedPreview.loadingArtworkURL {
+                            PreviewArtworkOverlay(url: artworkURL, size: previewSize)
+                        }
+                        // The platform spinner over the loading artwork, so
+                        // the viewer knows the frame is live, not frozen.
+                        if embeddedPreview.loadingArtworkURL != nil {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .shadow(radius: 6)
+                        }
+                    }
+                    .frame(width: previewSize.width, height: previewSize.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .allowsHitTesting(false)
                 }
 
                 if visibleChannels.isEmpty {
@@ -186,7 +202,7 @@ struct GuideLayoutView: View {
                 } else {
                     // The info bar, category pills and channel column all start
                     // `cellSpacing` into this, so they line up on the page margin.
-                    guideContent(channels: visibleChannels, categories: categories)
+                    guideContent(channels: visibleChannels, categories: categories, containerSize: geo.size)
                         .padding(.leading, EPGTheme.pageMargin - EPGTheme.cellSpacing)
                 }
 
@@ -199,6 +215,7 @@ struct GuideLayoutView: View {
                         .frame(maxWidth: .infinity, alignment: .top)
                         .allowsHitTesting(false)
                 }
+
             }
         }
         // Margins come from `EPGTheme.pageMargin`, like the rest of the app,
@@ -211,9 +228,25 @@ struct GuideLayoutView: View {
                 await dataStore.loadEPG(startDate: timelineStart, hours: EPGTheme.initialGuideHours)
             }
             seedFocus()
+            // Open with the first channel selected and its stream already
+            // playing: request the grid's focus on that channel's live
+            // programme (focus ring, info bar and preview tune follow the
+            // normal focus path), and tune the preview directly as well, in
+            // case the focus engine considers the cell already focused and
+            // fires no transition.
+            if let first = focusedChannel {
+                gridFocusRequest = EPGFocusRequest(channelId: first.id, token: UUID())
+                embeddedPreview.focusMoved(to: first,
+                                          suppressedChannelID: miniSession?.channel.id,
+                                          artworkURL: Self.backdropURL(for: dataStore.getCurrentProgram(for: first)))
+            }
             await dataStore.refreshScheduledRecordings()
         }
         .onChange(of: visibleChannels.count) { _, _ in seedFocus(channels: visibleChannels) }
+        // The EPG lands after the channels (and often after the first seed):
+        // re-derive the focused channel's programme the moment it arrives, so
+        // the info bar never sits on its "Select a programme" placeholder.
+        .onChange(of: dataStore.epg.count) { _, _ in seedFocus(channels: visibleChannels) }
         .onChange(of: categories) { _, titles in
             // The tab went away (its last favorite removed): All Channels,
             // focus kept on the channel that was focused.
@@ -242,12 +275,22 @@ struct GuideLayoutView: View {
 
     // MARK: - Guide (grid + info bar)
 
-    private func guideContent(channels: [UnifiedChannel], categories: [String]) -> some View {
+    /// The embedded preview box's size: top-justified, trailing-justified,
+    /// 16:9, `EPGTheme.guideTopFraction` of the container's height. Shared
+    /// with the full-screen player's zoom transition (`entryZoomRect`) so
+    /// both agree on the geometry.
+    static func embeddedPreviewSize(in container: CGSize) -> CGSize {
+        let height = max(0, container.height * EPGTheme.guideTopFraction)
+        return CGSize(width: height * 16.0 / 9.0, height: height)
+    }
+
+    private func guideContent(channels: [UnifiedChannel], categories: [String], containerSize: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
             // Under the grid's container, which draws nothing in this band
             // except the corner player: above it, the bar would make that
             // player unfocusable.
-            GuideInfoBar(channel: focusedChannel, program: focusedProgram)
+            GuideInfoBar(channel: focusedChannel, program: focusedProgram,
+                        canvasHeight: containerSize.height, canvasWidth: containerSize.width)
                 .frame(height: EPGTheme.infoBarHeight)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .allowsHitTesting(false)
@@ -272,11 +315,15 @@ struct GuideLayoutView: View {
                     // nil from the corner player: what that channel airs now.
                     focusedProgram = program ?? channel.flatMap { dataStore.getCurrentProgram(for: $0) }
                     // The channel already playing in the corner is not tuned a
-                    // second time by the hover preview.
+                    // second time by the hover preview. The currently-airing
+                    // event's art (never the focused cell, which may be a
+                    // future programme after a timeline scroll) covers the
+                    // embedded box while the new stream loads.
                     embeddedPreview.focusMoved(to: channel,
-                                              suppressedChannelID: miniSession?.channel.id)
+                                              suppressedChannelID: miniSession?.channel.id,
+                                              artworkURL: channel.flatMap { Self.backdropURL(for: dataStore.getCurrentProgram(for: $0)) })
                 },
-                onSelect: { channel, _ in selectChannel(channel) },
+                onSelect: { channel, _ in selectChannel(channel, containerSize: containerSize) },
                 transparent: true,                 // dark see-through boxes + rounded clipping
                 // Reserve the info bar + category bar above the ruler.
                 topInset: EPGTheme.infoBarHeight + EPGTheme.categoryBarHeight,
@@ -288,7 +335,7 @@ struct GuideLayoutView: View {
                 categoryActionTitle: dataStore.hasRecordingSources ? String(localized: "Recordings") : nil,
                 onCategoryAction: { presentRecordings() },
                 miniSession: miniSession,
-                onMiniPlayerSelect: { miniSession.map { selectChannel($0.channel) } }
+                onMiniPlayerSelect: { miniSession.map { selectChannel($0.channel, containerSize: containerSize) } }
             )
         }
     }
@@ -366,15 +413,26 @@ struct GuideLayoutView: View {
 
     private func crispArtwork(_ image: UIImage, size: CGSize) -> some View {
         // The crisp layer spans from the top of the screen down to the guide's
-        // top edge (the 50% mark), left-justified: the top-right corner shows
-        // the embedded preview video. Its height is fixed there and its width
-        // follows the image's own aspect ratio, so nothing is cropped. The
-        // horizontal fade blends the artwork's far edge toward the video box.
+        // top edge (the 50% mark), centred in the top-left info zone: the
+        // top-right corner shows the embedded preview video. Its height is
+        // fixed there and its width follows the image's own aspect ratio, so
+        // nothing is cropped. The horizontal fade blends the artwork's far
+        // edge toward the video box.
         let height = size.height * EPGTheme.guideTopFraction
         let width = image.size.height > 0 ? height * image.size.width / image.size.height : height
+        // Centre the artwork within the top-left info zone (the band left of
+        // the embedded preview box); clip so a wide image never reaches past
+        // the zone into the video box.
+        let zoneWidth = GuideInfoBar.textZoneWidth(in: size)
         return backdropImage(image)
             .frame(width: width, height: height)
             .clipped()
+            .frame(width: zoneWidth, height: height, alignment: .center)
+            .clipped()
+            // Liquid-glass wash: a light blur melts artwork that carries its
+            // own text (logos, titles) into the backdrop so the info text
+            // stays readable on top of it.
+            .blur(radius: 5, opaque: false)
             .mask(
                 LinearGradient(colors: [.white, .clear],
                                startPoint: .leading, endPoint: .trailing)
@@ -447,7 +505,7 @@ struct GuideLayoutView: View {
 
     // MARK: - Selection
 
-    private func selectChannel(_ channel: UnifiedChannel) {
+    private func selectChannel(_ channel: UnifiedChannel, containerSize: CGSize = .zero) {
         // Live TV plays through Aether (same OSD as Aether VOD): HLS goes
         // straight to AVPlayer, everything else is remuxed by the engine.
         // Presented as a full-screen modal so it escapes the guide's
@@ -475,7 +533,16 @@ struct GuideLayoutView: View {
         }
         embeddedPreview.stop()
 
-        presentPlayer(LiveTVAetherPlayerViewController(channel: channel, adopting: adopting), from: top)
+        let player = LiveTVAetherPlayerViewController(channel: channel, adopting: adopting)
+        if containerSize.width > 0 {
+            // The zoom transition grows the player out of the embedded preview
+            // box on entry and collapses Back into it (see the player's
+            // `entryZoomRect`).
+            let size = Self.embeddedPreviewSize(in: containerSize)
+            player.entryZoomRect = CGRect(x: containerSize.width - size.width, y: 0,
+                                          width: size.width, height: size.height)
+        }
+        presentPlayer(player, from: top)
     }
 
     /// The same player and multiview What's On opens, wired the same way.
@@ -502,7 +569,9 @@ struct GuideLayoutView: View {
             }
             gridFocusRequest = EPGFocusRequest(channelId: lastChannel.id, token: UUID())
         }
-        top.present(vc, animated: animated)
+        // The zoom transition supplies its own animation; the system's modal
+        // animation would double up on it.
+        top.present(vc, animated: vc.entryZoomRect != nil ? false : animated)
     }
 
     /// Multiview with `session` (the player's channel, or the corner one) and
@@ -585,8 +654,64 @@ struct GuideLayoutView: View {
         }
         if focusedChannel == nil {
             focusedChannel = first
-            focusedProgram = dataStore.getCurrentProgram(for: first)
-                ?? dataStore.epg[first.id]?.first { $0.endTime > timelineStart }
+        }
+        // Always (re)derive the focused channel's programme: the EPG can
+        // land after the seed, and a stale nil left the info bar on its
+        // "Select a programme" placeholder until focus moved.
+        if let channel = focusedChannel {
+            focusedProgram = dataStore.getCurrentProgram(for: channel)
+                ?? dataStore.epg[channel.id]?.first { $0.endTime > timelineStart }
+        }
+    }
+}
+
+// MARK: - Embedded preview loading artwork
+
+/// The focused programme's artwork shown in the embedded preview box while
+/// its stream loads, so moving focus never flashes black: the art holds until
+/// the engine's first frames replace it. Masked with the same edge-fade and
+/// squircle curvature as the video surface (`EdgeFadeHostView`'s cached mask
+/// generator), so the art → video swap is seamless.
+private struct PreviewArtworkOverlay: View {
+    let url: URL
+    let size: CGSize
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .mask(edgeFadeMask)
+            } else {
+                Color.clear
+                    .frame(width: size.width, height: size.height)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .task(id: url) {
+            image = nil
+            image = await ImageCacheManager.shared.image(for: url)
+        }
+    }
+
+    /// The same 5%-all-around fade with the grid cells' corner curvature that
+    /// the video surface wears — generated by the engine host's cached mask,
+    /// so both layers agree pixel for pixel.
+    @ViewBuilder
+    private var edgeFadeMask: some View {
+        if let mask = EdgeFadeHostView.fadeMaskImage(xFraction: 0.05,
+                                                     yFraction: 0.05,
+                                                     cornerRadius: EPGTheme.columnCorner,
+                                                     width: Int(size.width.rounded()),
+                                                     height: Int(size.height.rounded())) {
+            Image(decorative: mask, scale: 1)
+                .resizable()
+                .frame(width: size.width, height: size.height)
         }
     }
 }

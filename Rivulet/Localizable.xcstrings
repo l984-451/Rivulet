@@ -8597,12 +8597,12 @@
         }
       }
     },
-    "Choose whether the playback controls appear when a video starts." : {
+    "Choose whether the playback controls appear when a video starts or resumes." : {
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выберите, показывать ли элементы управления в начале воспроизведения."
+            "value" : "Выберите, показывать ли элементы управления в начале воспроизведения и после паузы."
           }
         }
       }

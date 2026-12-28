@@ -43,6 +43,31 @@ final class PlaybackOptionsCardTests: XCTestCase {
         fullscreenPlayer.updatePlaybackState(.idle)
     }
 
+    func test_resumingAfterAPauseFollowsStartupControls() {
+        let defaults = UserDefaults.standard
+        let key = UniversalPlayerViewModel.hidePlaybackControlsOnStartKey
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+
+        for hidden in [false, true] {
+            defaults.set(hidden, forKey: key)
+            let player = UniversalPlayerViewModel(metadata: PlexMetadata(ratingKey: "movie", type: "movie"),
+                                                  serverURL: "https://plex.invalid", authToken: "test")
+            player.pause()
+            XCTAssertTrue(player.showControls, "A pause shows the controls either way")
+            player.resume()
+            XCTAssertEqual(player.showControls, !hidden)
+
+            // An open panel keeps the controls it hangs from.
+            player.pause()
+            player.isRailPanelOpen = true
+            player.togglePlayPause()
+            XCTAssertTrue(player.showControls)
+            player.isRailPanelOpen = false
+            player.updatePlaybackState(.idle)
+        }
+    }
+
     func test_playbackSettingsReadsAndChangesThePlayersStartupControlsChoice() throws {
         let defaults = UserDefaults.standard
         let key = UniversalPlayerViewModel.hidePlaybackControlsOnStartKey

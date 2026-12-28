@@ -9,8 +9,19 @@ import SwiftUI
 enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
         ("1.4.2 (149)", [
+            "Jellyfin and Emby movies split into parts play all the way through",
+            "Jellyfin and Emby list Recently Added shows by their newest episode",
+            "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
+            "New Startup Controls setting starts videos with the controls hidden. @askthedads",
+            "Updated AetherEngine to 7.86.0",
             "## Fixes",
-            "Fixed a rare freeze of a few seconds while browsing",
+            "Rivulet no longer quits at launch if you left it on Live TV",
+            "Fixed a crash on iPad with the Library menu open",
+            "Fixed rare freezes while browsing and when theme music plays",
+            "Play no longer picks a Plex version you deleted",
+            "The title on Home's hero always matches its artwork",
+            "Home's hero artwork reaches the edge of the screen on iPhone Duo",
+            "Rivulet no longer mixes up Plex servers with the same name. @priyanshuppal",
         ]),
         ("1.4.2 (147)", [
             "Search your music lists, and swipe a song to queue or download it",

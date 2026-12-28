@@ -9,8 +9,15 @@ import SwiftUI
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
         ("1.4.2 (149)", [
+            "Jellyfin and Emby movies split into parts play all the way through",
+            "Jellyfin and Emby list Recently Added shows by their newest episode",
+            "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
+            "Updated AetherEngine to 7.86.0",
             "## Fixes",
-            "Fixed a rare freeze of a few seconds while browsing",
+            "Fixed rare freezes while browsing and when theme music plays",
+            "Play no longer picks a Plex version you deleted",
+            "The title on Home's hero always matches its artwork",
+            "Rivulet no longer mixes up Plex servers with the same name. @priyanshuppal",
         ]),
         ("1.4.2 (147)", [
             "Search your artists, albums and songs from the top of each music list",

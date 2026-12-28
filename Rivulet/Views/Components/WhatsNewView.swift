@@ -156,8 +156,21 @@ struct WhatsNewView: View {
 
     static let changelogs: [(version: String, features: [String])] = [
         ("1.4.2 (149)", [
+            "Jellyfin and Emby movies split into parts play all the way through",
+            "Jellyfin and Emby Recently Added rows load as you scroll. @droplet-gag-saint",
+            "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
+            "Startup Controls Hidden also applies when you resume a paused video. @DIYtechie",
+            "Updated AetherEngine to 7.86.0",
             "## Fixes",
-            "Fixed a rare freeze of a few seconds while browsing",
+            "Fixed rare freezes while browsing and when theme music plays",
+            "Play no longer picks a Plex version you deleted",
+            "When a video can't start, Rivulet says if your server is unreachable",
+            "Holding Left on a row stops at the first title. @danieldjupvik",
+            "Artwork corners and focus shine draw correctly on older Apple TVs. @DIYtechie",
+            "Posters no longer flash a missing-artwork card. @268htvgzs6-art",
+            "Rivulet no longer mixes up Plex servers with the same name. @priyanshuppal",
+            "Fixed a crash on a show's page when a server lists an episode twice",
+            "Who's Watching offers Try Again when your Plex profiles can't load",
         ]),
         ("1.4.2 (147)", [
             "Versions list each file's name and details, and Home's hero has them too",

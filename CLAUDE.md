@@ -964,6 +964,7 @@ which never names a backend.
 - **The upcoming episodes at the end of a show's episode rail are TMDB's, not a server's** (`UpcomingEpisode`,
   RivuletCore/TMDB): the season holding `next_episode_to_air`, dated today or later, minus those the
   server has. They load after the page and are never `MediaItem`s, so nothing can try to play one.
+  Settings > Upcoming Episodes (on by default) is checked in `UpcomingEpisode.load`.
 - **Never merge across servers, except Continue Watching.** Each server's
   libraries and Home rows show on their own, labelled by server. With more than
   one server signed in, Continue Watching is ONE row (`ContinueWatchingRow`,

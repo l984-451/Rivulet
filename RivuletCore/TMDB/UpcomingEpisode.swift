@@ -6,6 +6,9 @@
 import Foundation
 
 nonisolated struct UpcomingEpisode: Identifiable, Hashable, Sendable {
+    /// Settings > Upcoming Episodes, on by default.
+    static let key = "showUpcomingEpisodes"
+
     let season: Int
     let number: Int
     let title: String
@@ -27,9 +30,9 @@ nonisolated struct UpcomingEpisode: Identifiable, Hashable, Sendable {
 
     var airLabel: String { String(localized: "S\(season) E\(number) · \(airDay())") }
 
-    /// `show`'s upcoming episodes, soonest first; empty when it has ended, has nothing dated, or TMDB doesn't answer.
+    /// `show`'s upcoming episodes, soonest first; empty when the setting is off, it has ended, has nothing dated, or TMDB doesn't answer.
     static func load(for show: MediaItemDetail) async -> [UpcomingEpisode] {
-        guard show.item.kind == .show else { return [] }
+        guard SettingsStore.bool(key, default: true), show.item.kind == .show else { return [] }
         let ids = ShowExternalIDs(tmdb: show.externalIDs["tmdb"].flatMap { Int($0) },
                                   tvdb: show.externalIDs["tvdb"].flatMap { Int($0) },
                                   imdb: show.externalIDs["imdb"])

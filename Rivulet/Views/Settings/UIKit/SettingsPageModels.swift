@@ -538,6 +538,7 @@ enum SettingsContent {
             .header("Details"),
             SettingsRowItem(id: "detailRating", title: "Rating",
                             kind: .navigationValue(.detailRatingPicker, value: { MediaRating.detailSource.name })),
+            toggle("upcomingEpisodes", "Upcoming Episodes", key: UpcomingEpisode.key, default: true),
             toggle("themeMusic", "Theme Music", key: ThemeMusic.key, default: false),
 
             .header("Live TV"),

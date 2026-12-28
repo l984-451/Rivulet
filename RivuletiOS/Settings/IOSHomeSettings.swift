@@ -9,6 +9,7 @@ struct IOSHomeSettingsView: View {
     @State private var confirmingReset = false
     @AppStorage(EasterEggs.key) private var easterEggs = true
     @AppStorage(ThemeMusic.key) private var themeMusic = false
+    @AppStorage(UpcomingEpisode.key) private var showsUpcoming = true
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -46,6 +47,12 @@ struct IOSHomeSettingsView: View {
 
             Section {
                 NavigationLink("Rows") { IOSHomeRowsSettingsView() }
+            }
+
+            Section {
+                Toggle("Upcoming Episodes", isOn: $showsUpcoming)
+            } footer: {
+                Text("Lists a TV show's next episodes, with their air dates, after the ones you have.")
             }
 
             Section {

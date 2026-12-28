@@ -20,6 +20,7 @@ struct IOSPlexDetailView: View {
     /// The picked season's own extras, shown with the show's.
     @State private var seasonExtras: [MediaItemDetail.Extra] = []
     @State private var upcoming: [UpcomingEpisode] = []
+    @AppStorage(UpcomingEpisode.key) private var showsUpcoming = true
     @State private var related: [MediaItem] = []
     @State private var error: String?
     @State private var loadedRevision: Int?
@@ -68,7 +69,8 @@ struct IOSPlexDetailView: View {
         }
         .task(id: seasonKey) { await loadEpisodes() }
         .task(id: seasonKey) { await loadSeasonExtras() }
-        .task(id: detail?.item.ref) {
+        // Turning the setting off runs it again, and the load answers with none.
+        .task(id: showsUpcoming ? detail?.item.ref : nil) {
             guard let detail, !item.isMetadataOnly else { return }
             upcoming = await UpcomingEpisode.load(for: detail)
         }

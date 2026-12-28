@@ -360,10 +360,17 @@ final class PosterCell: UICollectionViewCell {
             posterWidthConstraint.constant = host.width
             posterHeightConstraint.constant = host.height
             // TVPosterView sizes its image from the last layout's growth, so a square cover would
-            // rest 12 pt too large. A layout with no image clears that.
+            // rest 12 pt too large. A layout with no image clears that. The focus mask keeps the
+            // old shape's placement too (on a square cover the shine sat 20 pt down and right), so
+            // it is off for the change and back on once the new shape has been laid out.
+            let masksFocusEffect = posterView.imageView.masksFocusEffectToContents
+            posterView.imageView.masksFocusEffectToContents = false
             posterView.image = nil
             hasArtwork = false
             contentView.layoutIfNeeded()
+            posterView.image = tileBlankArtwork
+            contentView.layoutIfNeeded()
+            posterView.imageView.masksFocusEffectToContents = masksFocusEffect
         }
         if !hasArtwork { posterView.image = tileBlankArtwork }
     }

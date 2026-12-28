@@ -124,6 +124,16 @@ final class VersionRankingTests: XCTestCase {
         XCTAssertEqual(VersionRanking.select(.source("1"), in: media).media.first?.id, 2)
     }
 
+    func test_select_skipsATrashedVersionWithoutCheckFiles() throws {
+        // Hub and list answers carry `deletedAt` but no `exists` (measured on PMS 1.43.5, #1037).
+        let media = try plexMedia("""
+        [{"id":1,"videoResolution":"4k","bitrate":9000,"deletedAt":1798464000,"Part":[{"id":1,"key":"/a"}]},
+         {"id":2,"videoResolution":"1080","bitrate":2000,"Part":[{"id":2,"key":"/b"}]}]
+        """)
+        XCTAssertEqual(VersionRanking.select(.best, in: media).media.first?.id, 2)
+        XCTAssertEqual(VersionRanking.select(.source("1"), in: media).media.first?.id, 2)
+    }
+
     func test_select_emptyMedia_isANoOp() {
         let selection = VersionRanking.select(.best, in: [])
         XCTAssertTrue(selection.media.isEmpty)

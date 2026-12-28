@@ -285,6 +285,9 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// picture lands exactly where the guide's box is. Nil for other hosts
     /// (browse page, multiview), which keep their stock presentation.
     var entryZoomRect: CGRect?
+    /// Guards the entry collapse so the zoom transform is applied exactly
+    /// once, after the view has real bounds (see `collapseForEntryZoom`).
+    private var hasCollapsedForEntry = false
     /// Guards the Back path so a second Menu press mid-zoom cannot run the
     /// exit twice.
     private var isLeavingPlayer = false
@@ -589,11 +592,18 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // Start collapsed over the guide's embedded preview box; viewDidAppear
-        // grows it full screen. Set before the view is on screen, so the grow
+        // grows it full screen. Applied as early as possible, so the grow
         // never flashes its untransformed state.
-        if let rect = entryZoomRect {
-            view.transform = Self.zoomTransform(for: view, into: rect)
-        }
+        collapseForEntryZoom()
+    }
+
+    /// Applies the entry's collapsed zoom transform exactly once, as soon as
+    /// the view has bounds worth measuring against.
+    private func collapseForEntryZoom() {
+        guard entryZoomRect != nil, !hasCollapsedForEntry,
+              view.bounds.width > 0, view.bounds.height > 0 else { return }
+        hasCollapsedForEntry = true
+        view.transform = Self.zoomTransform(for: view, into: entryZoomRect!)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -2203,7 +2213,11 @@ final class LiveTVAetherPlayerViewController: UIViewController {
             UIView.animate(withDuration: 0.3, delay: 0, options: .curveEaseIn, animations: {
                 self.view.transform = Self.zoomTransform(for: self.view, into: rect)
             }, completion: { [weak self] _ in
-                self?.view.transform = .identity
+                // Stay collapsed while dismissing: resetting the transform to
+                // identity first snaps the player full screen for a frame
+                // before the dismissal lands — that flash is the exit's
+                // flicker. The collapsed state is already exactly where the
+                // embedded box is, so dismiss from here directly.
                 self?.leavePlayerNow(animated: false, completion: completion)
             })
             return
@@ -2650,6 +2664,12 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         lastResortLayer?.frame = view.bounds
+        // The entry collapse needs a laid-out view; viewWillAppear can run
+        // while the presented view still has zero bounds — then the zoom
+        // transform collapses to identity and the entry grow animation is a
+        // silent no-op. The first layout pass is the earliest point with real
+        // bounds that is still off screen, so apply the collapse here too.
+        collapseForEntryZoom()
     }
 
     // MARK: - Live session keepalive (Plex tuner grabs)

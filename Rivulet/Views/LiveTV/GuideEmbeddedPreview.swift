@@ -34,6 +34,13 @@ final class GuideEmbeddedPreview: ObservableObject {
     /// the stream starts, and on every teardown path.
     @Published private(set) var loadingArtworkURL: URL?
 
+    /// The hovered tile's artwork when the tile is NOT the currently-airing
+    /// programme on its channel. Past/future tiles never tune a stream — the
+    /// preview box simply holds their artwork (same size, fade and curvature
+    /// as the video surface) until focus returns to a live tile, which tunes
+    /// again and clears this.
+    @Published private(set) var staticArtworkURL: URL?
+
     /// How long focus must rest on a channel before the preview tunes it.
     /// Matches the backdrop settle delay: crossing the grid with the remote
     /// must not fire a tune per row.
@@ -56,11 +63,12 @@ final class GuideEmbeddedPreview: ObservableObject {
     /// Called on every guide focus move. Schedules a tune for `channel` once
     /// focus rests; any pending tune is replaced. When `suppressedChannelID`
     /// is set (the corner player is already playing a channel with sound),
-    /// focus on that channel does not tune a second copy of it. `artworkURL`
-    /// is the focused programme's art — shown in the embedded box while the
-    /// stream loads (see `loadingArtworkURL`).
-    func focusMoved(to channel: UnifiedChannel?, suppressedChannelID: String?,
-                    artworkURL: URL? = nil) {
+    /// focus on that channel does not tune a second copy of it. `program` is
+    /// the focused tile's programme: a tile airing right now tunes the live
+    /// stream, while a past/future tile never tunes — the preview box holds
+    /// that tile's `artworkURL` instead (see `staticArtworkURL`).
+    func focusMoved(to channel: UnifiedChannel?, program: UnifiedProgram?,
+                    suppressedChannelID: String?, artworkURL: URL? = nil) {
         tuneTask?.cancel()
         tuneTask = nil
         guard let channel else { return }
@@ -68,8 +76,32 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: self?.settleDelay ?? .milliseconds(300))
             guard !Task.isCancelled else { return }
+            // Liveness is judged against the wall clock at settle time: only a
+            // tile airing right now can be played, since the preview can only
+            // tune the live edge of the stream.
+            let now = Date()
+            if let program, !(program.startTime <= now && program.endTime > now) {
+                self?.showStaticArtwork(artworkURL)
+                return
+            }
             self?.tune(to: channel, artworkURL: artworkURL)
         }
+    }
+
+    /// The hovered tile is a past or future programme: no tune. Any preview
+    /// session ends and the box holds the tile's artwork instead. Returning
+    /// focus to a live tile runs the normal tune path again (the tuner state
+    /// was released here, so the revisit re-tunes cleanly).
+    private func showStaticArtwork(_ url: URL?) {
+        tuneTask?.cancel()
+        tuneTask = nil
+        keepalive.stop()
+        enginePlayer?.stop()
+        enginePlayer = nil
+        tunedChannelID = nil
+        player = nil
+        loadingArtworkURL = nil
+        staticArtworkURL = url
     }
 
     private func tune(to channel: UnifiedChannel, artworkURL: URL?) {
@@ -77,8 +109,10 @@ final class GuideEmbeddedPreview: ObservableObject {
         // the picture the user is watching.
         guard channel.id != tunedChannelID else { return }
         tunedChannelID = channel.id
-        // Show the programme's art in the box for the duration of the tune:
-        // the engine surface is black until the first frames arrive.
+        // A live tile is back: any held artwork (past/future hover) gives way
+        // to the tune. The programme's art covers the box while the engine
+        // loads — black until the first frames arrive.
+        staticArtworkURL = nil
         loadingArtworkURL = artworkURL
         let player = enginePlayer ?? AetherPlayer()
         enginePlayer = player
@@ -158,6 +192,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         self.tunedChannelID = nil
         self.player = nil
         self.loadingArtworkURL = nil
+        self.staticArtworkURL = nil
         self.keepalive = PlexLiveTimelineKeepalive()
         return handoff
     }
@@ -178,8 +213,9 @@ final class GuideEmbeddedPreview: ObservableObject {
         tunedChannelID = session.channel.id
         keepalive = session.keepalive
         player = session.player
-        // A handed-back session is already playing: no loading art needed.
+        // A handed-back session is already playing: no artwork needed.
         loadingArtworkURL = nil
+        staticArtworkURL = nil
     }
 
     // MARK: - Teardown
@@ -195,5 +231,6 @@ final class GuideEmbeddedPreview: ObservableObject {
         tunedChannelID = nil
         player = nil
         loadingArtworkURL = nil
+        staticArtworkURL = nil
     }
 }

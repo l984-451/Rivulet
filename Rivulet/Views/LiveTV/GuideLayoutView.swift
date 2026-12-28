@@ -167,6 +167,15 @@ struct GuideLayoutView: View {
                 // The embedded hover preview: the full top half of the display,
                 // right-justified, 16:9. It sits under the guide's own layers,
                 // so the info bar floats over it.
+                // The hovered tile is a past/future programme (not airing):
+                // nothing tunes — the box holds that tile's artwork instead,
+                // same geometry, fade and corner curvature as the video box.
+                if embeddedPreview.player == nil, let staticArtworkURL = embeddedPreview.staticArtworkURL {
+                    let previewSize = Self.embeddedPreviewSize(in: geo.size)
+                    PreviewArtworkOverlay(url: staticArtworkURL, size: previewSize)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .allowsHitTesting(false)
+                }
                 if let previewPlayer = embeddedPreview.player {
                     let previewSize = Self.embeddedPreviewSize(in: geo.size)
                     // 5% edge fade all around (fully transparent at the very
@@ -236,9 +245,11 @@ struct GuideLayoutView: View {
             // fires no transition.
             if let first = focusedChannel {
                 gridFocusRequest = EPGFocusRequest(channelId: first.id, token: UUID())
+                let liveProgram = dataStore.getCurrentProgram(for: first)
                 embeddedPreview.focusMoved(to: first,
+                                          program: liveProgram,
                                           suppressedChannelID: miniSession?.channel.id,
-                                          artworkURL: Self.backdropURL(for: dataStore.getCurrentProgram(for: first)))
+                                          artworkURL: Self.backdropURL(for: liveProgram))
             }
             await dataStore.refreshScheduledRecordings()
         }
@@ -313,15 +324,17 @@ struct GuideLayoutView: View {
                 onFocus: { channel, program in
                     focusedChannel = channel
                     // nil from the corner player: what that channel airs now.
-                    focusedProgram = program ?? channel.flatMap { dataStore.getCurrentProgram(for: $0) }
+                    let tileProgram = program ?? channel.flatMap { dataStore.getCurrentProgram(for: $0) }
+                    focusedProgram = tileProgram
                     // The channel already playing in the corner is not tuned a
-                    // second time by the hover preview. The currently-airing
-                    // event's art (never the focused cell, which may be a
-                    // future programme after a timeline scroll) covers the
-                    // embedded box while the new stream loads.
+                    // second time by the hover preview. A tile airing right now
+                    // tunes the live stream (its art covers the box while the
+                    // engine loads); a past/future tile never tunes — the box
+                    // simply holds that tile's artwork.
                     embeddedPreview.focusMoved(to: channel,
+                                              program: tileProgram,
                                               suppressedChannelID: miniSession?.channel.id,
-                                              artworkURL: channel.flatMap { Self.backdropURL(for: dataStore.getCurrentProgram(for: $0)) })
+                                              artworkURL: Self.backdropURL(for: tileProgram))
                 },
                 onSelect: { channel, _ in selectChannel(channel, containerSize: containerSize) },
                 transparent: true,                 // dark see-through boxes + rounded clipping

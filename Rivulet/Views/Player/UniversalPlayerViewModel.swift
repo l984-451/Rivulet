@@ -420,6 +420,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private let subtitleImageReader = SubtitleImageReader()
     /// False until the engine's load returns: its default-subtitle pick runs last and must not be pre-empted.
     private var aetherLoadReturned = false
+    /// The load in flight has a transcode to fall back to.
+    private var aetherLoadFallsBack = false
 
     // MARK: - Subtitle delay (OSD stepper, sticky per item)
 
@@ -2636,6 +2638,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 aetherSubtitleModel.update(cues: [])
                 silentSubtitleTrackId = nil
                 aetherLoadReturned = false
+                aetherLoadFallsBack = canFallBack && !isPlayingCinemaExtra
                 bindAetherPublishers(ap)
                 // Feed title/artwork/description to Aether's internal AVPlayerItem
                 // (it makes its own item, so our native-path externalMetadata never
@@ -2658,6 +2661,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                     throw CancellationError()
                 }
                 aetherLoadReturned = true
+                // Held back while loading; a load that returns failed anyway still says so.
+                if case .failed = ap.playbackState { updatePlaybackState(ap.playbackState) }
                 // An item with no subtitles publishes nothing to replace the last item's list.
                 if ap.subtitleTracks.isEmpty { subtitleTracks = [] }
                 // Adopts the engine's own selection, then starts the unseen read if there is none.
@@ -2971,6 +2976,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                     self.recoverFromOriginalFailure(reason: "aether_runtime_failure")
                     return
                 }
+                // The load's catch falls back to the transcode: no error screen (and Try Again) over it.
+                if case .failed = state, !self.aetherLoadReturned, self.aetherLoadFallsBack { return }
                 if (state == .playing || state == .loading), player.isBuffering {
                     self.updatePlaybackState(.buffering)
                 } else {

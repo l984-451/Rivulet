@@ -195,6 +195,8 @@ nonisolated final class EmbyClient: Sendable {
             throw MediaProviderError.unauthorized
         case 404:
             throw MediaProviderError.notFound
+        case 502, 503, 504:   // a proxy with no server behind it, or one still starting
+            throw MediaProviderError.unreachable
         default:
             throw MediaProviderError.backendSpecific(underlying: failure(status, path: path, data: data))
         }

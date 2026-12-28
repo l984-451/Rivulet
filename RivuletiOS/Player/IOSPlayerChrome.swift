@@ -33,6 +33,7 @@ struct IOSPlayerContextualAction {
     var cancel: (() -> Void)?
     /// A Skip leaves the picture after a while; the controls still offer it (#768).
     var fades = false
+    var requiresControls = false
 }
 
 struct IOSPlayerFailure: Equatable {
@@ -218,7 +219,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                 ProgressView().controlSize(.large)
             }
 
-            if let contextualAction, failure == nil, chromeVisible || hiddenAction != contextualAction.title {
+            if let contextualAction, failure == nil,
+               chromeVisible || !contextualAction.requiresControls && hiddenAction != contextualAction.title {
                 contextualCapsule(contextualAction)
             }
 

@@ -96,6 +96,80 @@ struct NativePlaybackLoadingTests {
         }
     }
 
+    #if os(iOS)
+    @Test(arguments: [false, true])
+    func preRollsKeepThePreparedMovieAcrossFailureSkipAndExit(_ closesDuringClip: Bool) async throws {
+        let defaults = UserDefaults.standard
+        let keys = [CinemaExtras.countKey, CinemaExtras.preRollsKey]
+        let previousValues = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previousValues) { defaults.set(value, forKey: key) }
+        }
+        defaults.set(0, forKey: CinemaExtras.countKey)
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
+
+        var movie = try request(key: "feature", session: "movie-session")
+        movie.item.type = "movie"
+        let backend = Backend(replacement: movie)
+        let clips = try JSONDecoder().decode([PlexMetadata].self, from: Data("""
+            [
+              {"ratingKey":"unusable","type":"clip","title":"Unusable","Media":[{"id":1,"Part":[{"id":1,"key":"/unusable.mp4"}]}]},
+              {"ratingKey":"first","type":"clip","title":"First","Media":[{"id":2,"Part":[{"id":2,"key":"/first.mp4"}]}]},
+              {"ratingKey":"second","type":"clip","title":"Second","Media":[{"id":3,"Part":[{"id":3,"key":"/second.mp4"}]}]}
+            ]
+            """.utf8))
+        let clipLoaded = AsyncStream<String>.makeStream()
+        var movieLoads: [String] = []
+        var movieSessions: [String] = []
+        backend.open = { movieSessions.append($0.id) }
+        let playback = Playback(request: movie, plex: backend) { _, request, _, _ in
+            movieLoads.append(request.id)
+        }
+        playback.fetchCinemaClips = { request, count, playPreRolls in
+            #expect(request.id == movie.id)
+            #expect(count == 0)
+            #expect(playPreRolls)
+            return clips
+        }
+        playback.loadCinemaClip = { _, url, _ in
+            if url.lastPathComponent == "unusable.mp4" { throw URLError(.cannotDecodeContentData) }
+            clipLoaded.continuation.yield(url.lastPathComponent)
+        }
+        let playing = Task { await playback.begin() }
+        defer {
+            playback.end()
+            playing.cancel()
+            clipLoaded.continuation.finish()
+        }
+
+        var loaded = clipLoaded.stream.makeAsyncIterator()
+        #expect(await loaded.next() == "first.mp4")
+        #expect(playback.cinemaClip?.ratingKey == "first")
+        #expect(movieSessions.isEmpty)
+        if closesDuringClip {
+            playback.end()
+            await playing.value
+            #expect(movieLoads.isEmpty)
+            #expect(movieSessions.isEmpty)
+            return
+        }
+
+        let skipFirst = try #require(playback.cinemaSkipAction)
+        skipFirst.action()
+        #expect(await loaded.next() == "second.mp4")
+        skipFirst.action()
+        await Task.yield()
+        #expect(playback.cinemaClip?.ratingKey == "second")
+        try #require(playback.cinemaSkipAction).action()
+        await playing.value
+
+        #expect(playback.cinemaClip == nil)
+        #expect(movieLoads == [movie.id])
+        #expect(movieSessions == [movie.id])
+        #expect(playback.request.transcodeSessionID == movie.transcodeSessionID)
+    }
+    #endif
+
     private func request(key: String, session: String) throws -> PlexPlaybackRequest {
         let json = """
         {"ratingKey":"\(key)","type":"episode","title":"Test","duration":100000,

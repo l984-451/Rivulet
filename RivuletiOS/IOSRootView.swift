@@ -326,15 +326,24 @@ struct IOSRootView: View {
         }
     }
 
+    /// The selected tab, or Home while that one is hidden: selecting a hidden tab crashes UIKit,
+    /// at launch too (RIVULET-FN). `selectedTab` keeps it, so a tab still loading comes back.
+    private var shownTab: String {
+        let hidden = selectedTab == "live-tv" && !showsLiveTV || selectedTab == "discover" && !showsSecondTab
+        return hidden ? "home" : selectedTab
+    }
+
     /// The tab view's selection. Only a tap in the tab bar or sidebar writes through it; the
     /// root's own switches set `selectedTab`. Under the top bar, a tap on Library, from another
     /// tab or on Library itself, also opens the library menu. That item is the whole section and
     /// selects whichever of its tabs was picked last, so any of them counts.
     private var tabSelection: Binding<String> {
-        Binding(get: { selectedTab }, set: { tab in
+        Binding(get: { shownTab }, set: { tab in
             // The tab view reports its starting selection once, unchanged, on first appearance.
-            let startup = !tabViewReported && tab == selectedTab
+            let startup = !tabViewReported && tab == shownTab
             tabViewReported = true
+            // Home standing in for a hidden tab is not a pick.
+            if startup, tab != selectedTab { return }
             // As the portrait sidebar closes on a pick, the tab view writes back the library just left,
             // then the new one again (#983). Neither is a tap.
             if let leftTab, Self.isSidebarTab(leftTab.tab), Self.isSidebarTab(selectedTab),

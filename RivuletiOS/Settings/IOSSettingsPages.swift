@@ -69,6 +69,7 @@ struct IOSLibrarySettingsView: View {
 
 /// Account > Playback: streaming quality, skip buttons, automatic skips and the markers they use.
 struct IOSPlaybackSettingsView: View {
+    @AppStorage(IOSPlexPlayback.hidePlaybackControlsOnStartKey) private var hidesStartupControls = false
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30
     /// Observed so the skip pickers redraw (and Credits); read and written through `MarkerSkipMode`.
@@ -92,6 +93,17 @@ struct IOSPlaybackSettingsView: View {
     var body: some View {
         Form {
             audioAndSubtitles
+
+            Section {
+                Picker("Startup Controls", selection: $hidesStartupControls) {
+                    Text("Shown").tag(false)
+                    Text("Hidden").tag(true)
+                }
+            } header: {
+                Text("Start & Pause")
+            } footer: {
+                Text("Hidden starts playback with the controls out of view. Tap the video to show them.")
+            }
 
             Section {
                 Picker(String(localized: "streaming.home", defaultValue: "Home"), selection: $homeQuality) { qualityOptions }

@@ -89,6 +89,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     private let isPlaying: Bool
     private let isBusy: Bool
     private let timeline: IOSPlayerTimeline
+    private let startupItemID: String?
+    private let startsWithControlsHidden: Bool
+    private let showsControlsWhileStopped: Bool
     private let rate: Float?
     private let quality: IOSPlayerQuality?
     private let audioTracks: [AetherPlayer.Track]
@@ -107,7 +110,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @State private var chromeVisible = true
+    @State private var chromeVisible: Bool
     /// The capsule its close button hid; it still shows with the controls (#556).
     @State private var hiddenAction: String?
     @State private var hideTask: Task<Void, Never>?
@@ -139,6 +142,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         isPlaying: Bool,
         isBusy: Bool,
         timeline: IOSPlayerTimeline,
+        startupItemID: String? = nil,
+        startsWithControlsHidden: Bool = false,
+        showsControlsWhileStopped: Bool = false,
         rate: Float? = nil,
         quality: IOSPlayerQuality? = nil,
         audioTracks: [AetherPlayer.Track] = [],
@@ -159,6 +165,11 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         self.isPlaying = isPlaying
         self.isBusy = isBusy
         self.timeline = timeline
+        self.startupItemID = startupItemID
+        self.startsWithControlsHidden = startsWithControlsHidden
+        self.showsControlsWhileStopped = showsControlsWhileStopped
+        _chromeVisible = State(initialValue: !startsWithControlsHidden || showsControlsWhileStopped
+                               || failure != nil || UIAccessibility.isVoiceOverRunning)
         self.rate = rate
         self.quality = quality
         self.audioTracks = audioTracks
@@ -229,9 +240,23 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .onAppear(perform: scheduleHide)
         .onDisappear { hideTask?.cancel() }
         .onChange(of: isPlaying) { _, playing in
-            // Paused keeps the controls up, like the system player.
-            if !playing { chromeVisible = true }
+            if !playing, !startsWithControlsHidden { chromeVisible = true }
             scheduleHide()
+        }
+        .onChange(of: showsControlsWhileStopped) { _, stopped in
+            // Loading can also leave .playing; a pause or finish brings the controls up.
+            if stopped { chromeVisible = true }
+        }
+        .onChange(of: startupItemID) {
+            if startsWithControlsHidden, !voiceOverEnabled, !showsSpeedSheet, !showsQualitySheet, !showsTracksSheet {
+                chromeVisible = false
+            }
+        }
+        .onChange(of: voiceOverEnabled) { _, enabled in
+            if enabled {
+                chromeVisible = true
+                hideTask?.cancel()
+            }
         }
         .onChange(of: failure) { _, failure in
             if failure != nil { chromeVisible = true }

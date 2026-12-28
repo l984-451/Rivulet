@@ -164,6 +164,7 @@ struct WhatsNewView: View {
             "Updated AetherEngine to 7.86.0",
             "## Fixes",
             "Fixed rare freezes while browsing and when theme music plays",
+            "Skip works while a trailer or pre-roll is still loading",
             "Play no longer picks a Plex version you deleted",
             "When a video can't start, Rivulet says if your server is unreachable",
             "Holding Left on a row stops at the first title. @danieldjupvik",

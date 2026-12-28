@@ -203,19 +203,21 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
             cinemaClipCompletion = nil
             cinemaClipID = nil
         }
-        do {
-            try await loadCinemaClip(player, url, request.headers)
-            guard canLoad else {
-                player.stop()
-                return
+        // Beside the wait, so Skip and Close work while the clip is still opening.
+        let loading = Task {
+            do {
+                try await loadCinemaClip(player, url, request.headers)
+                if player.audioIsDropped { advance.finish() }
+            } catch {
+                // Failed extras are optional. Continue with the next clip or the movie.
+                advance.finish()
             }
-            if !player.audioIsDropped {
-                var iterator = completion.makeAsyncIterator()
-                _ = await iterator.next()
-            }
-        } catch {
-            // Failed extras are optional. Continue with the next clip or the movie.
         }
+        var iterator = completion.makeAsyncIterator()
+        _ = await iterator.next()
+        loading.cancel()
+        // A clip dropped while opening must not start over what follows.
+        if !canLoad || player.state == .loading || player.state == .idle { player.stop() }
     }
 
     var cinemaSkipAction: IOSPlayerContextualAction? {

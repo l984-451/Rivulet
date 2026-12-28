@@ -176,7 +176,9 @@ struct MacPlayerView: View {
         let isEpisode = session.queue == nil
         let next = isEpisode ? String(localized: "Next Episode") : String(localized: "Next")
         if session.isPlayingCinemaExtra {
-            return MacPlayerContextualAction(title: String(localized: "Skip"), systemImage: "forward.end.fill",
+            return MacPlayerContextualAction(title: session.request.item.isCinemaTrailer
+                                                 ? String(localized: "Skip Trailer") : String(localized: "Skip Pre-Roll"),
+                                             systemImage: "forward.end.fill",
                                              action: session.advanceCinemaExtras, fades: true)
         }
         if let countdown = session.upNextCountdown {

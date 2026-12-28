@@ -178,6 +178,67 @@ struct NativePlaybackLoadingTests {
     }
     #endif
 
+    /// The first clip never finishes opening; the second can't be prepared (Mac) or opened (iOS).
+    @Test("Skip works while a clip is still opening, and a broken clip doesn't hold up the movie")
+    func skipDropsAClipThatIsStillOpening() async throws {
+        let defaults = UserDefaults.standard
+        let keys = [CinemaExtras.countKey, CinemaExtras.preRollsKey]
+        let previousValues = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previousValues) { defaults.set(value, forKey: key) }
+        }
+        defaults.set(0, forKey: CinemaExtras.countKey)
+        defaults.set(true, forKey: CinemaExtras.preRollsKey)
+
+        var movie = try request(key: "feature", session: "movie-session")
+        movie.item.type = "movie"
+        let clips = try JSONDecoder().decode([PlexMetadata].self, from: Data("""
+            [{"ratingKey":"slow","type":"clip","Media":[{"id":1,"Part":[{"id":1,"key":"/slow.mp4"}]}]},
+             {"ratingKey":"broken","type":"clip","Media":[{"id":2,"Part":[{"id":2,"key":"/broken.mp4"}]}]}]
+            """.utf8))
+        let slow = try request(key: "slow", session: "slow-session")
+        let gate = Gate()
+        let movieLoaded = AsyncStream<Void>.makeStream()
+        let backend = Backend(replacement: movie)
+        backend.prepare = { item in
+            if item.ratingKey == "broken" { throw URLError(.badServerResponse) }
+            return slow
+        }
+        var movieLoads = 0
+        let playback = Playback(request: movie, plex: backend) { _, request, _, _ in
+            guard request.item.ratingKey == "feature" else { return await gate.waitOnce() }
+            movieLoads += 1
+            movieLoaded.continuation.yield(())
+        }
+        playback.fetchCinemaClips = { _, count, preRolls in
+            #expect(count == 0)
+            #expect(preRolls)
+            return clips
+        }
+        #if os(iOS)
+        playback.loadCinemaClip = { _, url, _ in
+            if url.lastPathComponent == "broken.mp4" { throw URLError(.cannotDecodeContentData) }
+            await gate.waitOnce()
+        }
+        #endif
+        let playing = Task { await playback.begin() }
+        defer { gate.release(); playback.end(); playing.cancel() }
+
+        await gate.waitUntilEntered()
+        #expect(movieLoads == 0)
+        #if os(iOS)
+        try #require(playback.cinemaSkipAction).action()
+        #else
+        #expect(playback.isPlayingCinemaExtra)
+        playback.advanceCinemaExtras()
+        #endif
+        for await _ in movieLoaded.stream { break }
+        gate.release()
+        await playing.value
+        #expect(movieLoads == 1)
+        #expect(playback.request.item.ratingKey == "feature")
+    }
+
     private func request(key: String, session: String) throws -> PlexPlaybackRequest {
         let json = """
         {"ratingKey":"\(key)","type":"episode","title":"Test","duration":100000,
@@ -195,9 +256,10 @@ struct NativePlaybackLoadingTests {
         let replacement: PlexPlaybackRequest
         var select: (PlexPlaybackRequest) async -> Void = { _ in }
         var open: (PlexPlaybackRequest) async -> Void = { _ in }
+        var prepare: ((PlexMetadata) throws -> PlexPlaybackRequest)?
         var stoppedSessions: [String] = []
         init(replacement: PlexPlaybackRequest) { self.replacement = replacement }
-        func upNextPlayback(for item: PlexMetadata, quality: StreamingQuality?, previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest { replacement }
+        func upNextPlayback(for item: PlexMetadata, quality: StreamingQuality?, previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest { try prepare?(item) ?? replacement }
         func featurePlayback(for item: PlexMetadata, version: VersionChoice, previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest { replacement }
         func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?, at time: TimeInterval, streams: TrackPicks?) async throws -> PlexPlaybackRequest { replacement }
         func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>, at time: TimeInterval) async throws -> (request: PlexPlaybackRequest, trackID: Int)? { nil }

@@ -5,11 +5,9 @@ import Foundation
 
 extension PlexNetworkManager {
     /// `extrasPrefixCount` counts trailers. Passing zero still asks Plex for its configured pre-rolls.
-    /// Callers without a separate pre-roll preference use the server's legacy clip list.
     func cinemaExtras(serverURL: String, authToken: String, ratingKey: String, count: Int,
-                      includePreRolls: Bool? = nil) async throws -> [PlexMetadata] {
-        let machineIdentifier = try await getMachineIdentifier(serverURL: serverURL, authToken: authToken,
-                                                               timeout: includePreRolls == nil ? nil : 3)
+                      includePreRolls: Bool) async throws -> [PlexMetadata] {
+        let machineIdentifier = try await getMachineIdentifier(serverURL: serverURL, authToken: authToken, timeout: 3)
         guard var components = URLComponents(string: "\(serverURL)/playQueues") else { throw PlexAPIError.invalidURL }
         components.queryItems = [
             URLQueryItem(name: "type", value: "video"),
@@ -21,7 +19,6 @@ extension PlexNetworkManager {
         let container: PlexMediaContainerWrapper = try await request(
             url, method: "POST", headers: plexHeaders(authToken: authToken), timeout: 5)
         let queue = container.MediaContainer.Metadata ?? []
-        guard let includePreRolls else { return queue.filter { $0.type == "clip" } }
         return Self.cinemaClips(in: queue, before: ratingKey, trailerCount: count, includePreRolls: includePreRolls)
     }
 

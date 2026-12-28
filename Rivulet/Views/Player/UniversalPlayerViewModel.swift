@@ -968,9 +968,20 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         itemGeneration += 1
     }
 
+    /// A clip has no markers or Up Next, only its Skip, there from the moment it starts opening.
+    private func offerCinemaSkip() {
+        guard isPlayingCinemaExtra, activeMarker == nil else { return }
+        activeMarker = PlexMarker(type: "cinemaExtra")
+        showSkipButton = true
+        // Keep the first frame clear while leaving Skip available in the controls.
+        if startsWithControlsHidden { dismissSkipPill() }
+    }
+
     /// The next clip, or the movie after the last one.
     private func advanceCinemaExtras() async {
         guard let cinemaFeature, !cinemaStopped, cinemaAdvancedGeneration != itemGeneration else { return }
+        // A clip skipped while opening is dropped, so it neither holds up nor starts over what follows.
+        if !aetherLoadReturned { aetherPlayer?.stop(resetDisplayCriteria: false) }
         guard !isSwappingItem else {
             pendingCinemaAdvanceGeneration = itemGeneration
             return
@@ -2226,6 +2237,9 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         let stops = stopCount
         await beginCinemaExtrasIfNeeded()
         guard stops == stopCount, !Task.isCancelled else { return }
+        offerCinemaSkip()
+        // A Skip during the waits below starts the next item, which this start must not touch.
+        let generation = itemGeneration
         // Overlaps the metadata fetch; it reads only artwork paths that fetch never writes.
         let seasonPoster = Task { await fetchSeasonPosterIfNeeded() }
         // Fetch detailed metadata if markers or chapters are missing
@@ -2235,7 +2249,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         if !hasMarkers || !hasChapters || !hasStreamDetails {
             await fetchMarkersIfNeeded()
         }
-        guard stops == stopCount, !Task.isCancelled else { return }
+        guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { return }
         // Arm the local content filter for this item: reload settings, restore
         // any cached filter list, then refresh it and read the subtitle file.
         // After the fetch above, because both key off the file, the external
@@ -2259,7 +2273,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         // Season/show poster for Now Playing artwork (episodes)
         await seasonPoster.value
-        guard stops == stopCount, !Task.isCancelled else { return }
+        guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { return }
 
         // Resolve the title logo for the pause screen.
         fetchTitleLogoIfNeeded()
@@ -2269,7 +2283,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // startAVPlayerPlayback() drives both.
         await startAVPlayerPlayback()
         // A clip that can't start never reaches the state funnel's error path.
-        if case .failed = playbackState { await advanceCinemaExtras() }
+        if case .failed = playbackState, generation == itemGeneration { await advanceCinemaExtras() }
     }
 
     // MARK: - AVPlayer Startup
@@ -2277,7 +2291,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     private func startAVPlayerPlayback() async {
         let stops = stopCount, generation = itemGeneration
         await ensureStreamURLPrepared()
-        guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { return }
+        guard stops == stopCount, generation == itemGeneration, pendingCinemaAdvanceGeneration != generation,
+              !Task.isCancelled else { return }
 
         guard streamURL != nil else {
             errorMessage = String(localized: "No stream URL available")
@@ -2309,7 +2324,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                 beginPlexPlaybackSession(ratingKey: ratingKey, mediaIndex: mediaIndex)
             }
             try await playbackRouteStart(self, plan, startOffset)
-            guard stops == stopCount, generation == itemGeneration, !Task.isCancelled else { return }
+            guard stops == stopCount, generation == itemGeneration, pendingCinemaAdvanceGeneration != generation,
+                  !Task.isCancelled else { return }
 
             if let ap = aetherPlayer {
                 // Aether kicks playback through its own internal AVPlayer;
@@ -5709,14 +5725,8 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // Don't check while scrubbing or if post-video already showing
         guard !isScrubbing, postVideoState == .hidden else { return }
 
-        // A clip has no markers or Up Next, only its Skip.
         if isPlayingCinemaExtra {
-            if activeMarker == nil {
-                activeMarker = PlexMarker(type: "cinemaExtra")
-                showSkipButton = true
-                // Keep the first frame clear while leaving Skip available in the controls.
-                if startsWithControlsHidden { dismissSkipPill() }
-            }
+            offerCinemaSkip()
             return
         }
 
@@ -5964,7 +5974,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     /// Fades a floating Skip after a while (#768). An auto-skip countdown and Up Next's pill stay.
     /// Called whenever the chrome is re-evaluated, so a running timer is left alone.
     func updateSkipPillFade() {
-        guard skipPillOwnsFocus, !upNextCollapsed, skipCountdownSeconds == 0,
+        guard skipPillOwnsFocus, playbackState != .loading, !upNextCollapsed, skipCountdownSeconds == 0,
               !UIAccessibility.isVoiceOverRunning else {
             skipPillFadeTask?.cancel()
             skipPillFadeTask = nil
@@ -6204,6 +6214,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
 
         do {
             let detailedMetadata = try await plexMetadataFetch(serverURL, authToken, ratingKey)
+            guard metadata.ratingKey == ratingKey else { return }
 
             // Update metadata with markers from detailed fetch
             if let markers = detailedMetadata.Marker, !markers.isEmpty {
@@ -7359,6 +7370,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         // would keep the pill on the new episode and skip its credits on a press.
         activeMarker = nil
         showSkipButton = false
+        offerCinemaSkip()
 
         // Clear any replay window left open from the previous episode — its
         // invokedAt is a timestamp on episode N's timeline, meaningless (and

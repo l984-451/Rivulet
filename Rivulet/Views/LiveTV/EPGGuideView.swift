@@ -1835,7 +1835,7 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         let attrs = layoutAttributes as? EPGCellAttributes
         titleInsetFromLayout = attrs?.titleInset ?? 0
         stackLeading.constant = textLeadingBase + titleInsetFromLayout
-        thumbLeading.constant = 1 + titleInsetFromLayout
+        thumbLeading.constant = titleInsetFromLayout
         leftClip = attrs?.leftClip ?? 0
         topClip = attrs?.topClip ?? 0
         pastWidth = attrs?.pastWidth ?? 0
@@ -1892,7 +1892,7 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         thumbLoadTask?.cancel()
         thumbLoadTask = nil
         // Only the focused row shows the artwork, and its title stack clears
-        // it: 1pt inset + the thumb width + 12pt gap (see updateTextLeading).
+        // it: the thumb width + 12pt gap (see updateTextLeading).
         // configure() may run after apply(), so update the constraints here as
         // well, keeping the layout's channel-column inset so cells under the
         // column still show art. The box ratio resets to 4:3 until the image
@@ -1904,7 +1904,7 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         }
         thumbAspectMultiplier = 4.0 / 3.0
         updateTextLeading()
-        thumbLeading.constant = 1 + titleInsetFromLayout
+        thumbLeading.constant = titleInsetFromLayout
         guard let url = nextURL else { return }
         thumbLoadTask = Task { [weak self] in
             let image = await ImageCacheManager.shared.image(for: url, quality: .thumb)
@@ -1936,7 +1936,7 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         }
         textLeadingBase = baseLeading
         titleInsetFromLayout = 0
-        thumbLeading.constant = 1
+        thumbLeading.constant = 0
         rowFocused = false
         hasThumbArt = false
     }

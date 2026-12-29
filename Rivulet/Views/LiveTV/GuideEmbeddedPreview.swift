@@ -19,9 +19,21 @@
 
 import SwiftUI
 import Combine
+import AetherEngine
 
 @MainActor
 final class GuideEmbeddedPreview: ObservableObject {
+
+    /// The render surface for the embedded preview box, owned HERE (strong
+    /// reference) rather than by the SwiftUI representable that hosts it.
+    /// Presenting a full-screen modal removes the guide from the hierarchy,
+    /// which dismantles the representable's view; with the surface owned by
+    /// the view it would be unbound at that moment and the engine would have
+    /// no presenting surface left when the guide returns — a black flash at
+    /// the embedded box until the next decoded frame lands. One surface that
+    /// outlives the guide's view lifecycle keeps the engine's picture attached
+    /// continuously across the guide ↔ full-screen swap.
+    let sharedSurface = AetherPlayerView()
 
     /// The playing surface, non-nil once a tune has produced a load. Drives
     /// whether the guide shows the embedded video box at all.

@@ -288,6 +288,9 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// Guards the entry collapse so the zoom transform is applied exactly
     /// once, after the view has real bounds (see `collapseForEntryZoom`).
     private var hasCollapsedForEntry = false
+    /// Guards the entry grow so the zoom-out animation starts exactly once,
+    /// from the first non-trivial state (see `growFromEntryZoom`).
+    private var hasGrownForEntry = false
     /// Guards the Back path so a second Menu press mid-zoom cannot run the
     /// exit twice.
     private var isLeavingPlayer = false
@@ -591,8 +594,9 @@ final class LiveTVAetherPlayerViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // Start collapsed over the guide's embedded preview box; viewDidAppear
-        // grows it full screen. Applied as early as possible, so the grow
+        // Start collapsed over the guide's embedded preview box; the grow back
+        // to full screen plays from the first non-trivial state (see
+        // `collapseForEntryZoom`). Applied as early as possible, so the grow
         // never flashes its untransformed state.
         collapseForEntryZoom()
     }
@@ -604,6 +608,24 @@ final class LiveTVAetherPlayerViewController: UIViewController {
               view.bounds.width > 0, view.bounds.height > 0 else { return }
         hasCollapsedForEntry = true
         view.transform = Self.zoomTransform(for: view, into: entryZoomRect!)
+        growFromEntryZoom()
+    }
+
+    /// Plays the entry grow (collapsed → full screen) exactly once. Driven
+    /// from whichever lifecycle point first holds the collapsed state: with an
+    /// `animated: false` presentation, `viewDidAppear` can run before the
+    /// view's first layout pass, when bounds are still zero — animating then
+    /// would be identity→identity, a silent no-op, and the collapse applied
+    /// later in layout would never grow. Starting the grow from the collapse
+    /// itself covers both orderings.
+    private func growFromEntryZoom() {
+        guard entryZoomRect != nil, hasCollapsedForEntry, !hasGrownForEntry else { return }
+        hasGrownForEntry = true
+        UIView.animate(withDuration: 0.45, delay: 0, options: .curveEaseOut) {
+            self.view.transform = .identity
+        } completion: { _ in
+            self.view.transform = .identity
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -611,14 +633,9 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         // Multiview's full-screen hand-off left a cover behind this screen.
         LiveHandoffCover.hide(in: view.window)
         remoteInput.start()
-        if entryZoomRect != nil {
-            // Grow out of the guide's embedded preview box into full screen.
-            UIView.animate(withDuration: 0.45, delay: 0, options: .curveEaseOut) {
-                self.view.transform = .identity
-            } completion: { _ in
-                self.view.transform = .identity
-            }
-        }
+        // No-op when the collapse already started the grow; covers the order
+        // where the transform landed in `viewWillAppear` instead.
+        growFromEntryZoom()
     }
 
     /// The transform that lays the view's untransformed frame over `rect`
@@ -756,6 +773,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         nativeLegibleGroup = nil
         resetNativeLegibleState()
         subtitleModel.update(cues: [])
+        NSLog("VC UNBIND F id=\(ObjectIdentifier(engineSurfaceView).hashValue)")
         aether.unbind(view: engineSurfaceView)
         // The next surface (a multiview tile) fits its picture.
         aether.fillsScreen = false

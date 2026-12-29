@@ -184,7 +184,8 @@ struct GuideLayoutView: View {
                     ZStack {
                         AetherVideoSurfaceView(player: previewPlayer,
                                                edgeFade: 0.025,
-                                               edgeFadeCornerRadius: EPGTheme.columnCorner)
+                                               edgeFadeCornerRadius: EPGTheme.columnCorner,
+                                               sharedSurface: embeddedPreview.sharedSurface)
                             .frame(width: previewSize.width, height: previewSize.height)
                         // The focused programme's artwork while its stream
                         // loads: a focus move swaps art for video, never a

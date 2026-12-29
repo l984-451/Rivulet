@@ -29,19 +29,29 @@ struct AetherVideoSurfaceView: UIViewRepresentable {
     /// default) keeps square corners.
     var edgeFadeCornerRadius: CGFloat = 0
     var mover: VideoSurfaceMover?
+    /// When set, the representable adopts this surface instead of creating its
+    /// own. The owner (e.g. `GuideEmbeddedPreview`) keeps it alive across
+    /// SwiftUI dismantles, so the engine's picture is never left without a
+    /// presenting surface during a guide ↔ full-screen swap. Dismantling does
+    /// NOT unbind an adopted surface — the owner decides when it goes away.
+    var sharedSurface: AetherPlayerView?
 
     @MainActor
     final class Coordinator {
         var boundPlayer: AetherPlayer?
+        /// False when the surface is externally owned (see `sharedSurface`):
+        /// dismantling must leave it bound for the owner to reuse.
+        var ownsSurface = true
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> EdgeFadeHostView {
-        let surface = AetherPlayerView()
+        let surface = sharedSurface ?? AetherPlayerView()
         player.bind(view: surface)
         player.fillsScreen = fillsScreen
         context.coordinator.boundPlayer = player
+        context.coordinator.ownsSurface = sharedSurface == nil
         mover?.attach(surface)
         let container = VideoSurfaceContainerView(surface: surface)
         return EdgeFadeHostView(inner: container, edgeFade: edgeFade,
@@ -57,7 +67,9 @@ struct AetherVideoSurfaceView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: EdgeFadeHostView, coordinator: Coordinator) {
-        coordinator.boundPlayer?.unbind(view: uiView.inner.surface)
+        if coordinator.ownsSurface {
+            coordinator.boundPlayer?.unbind(view: uiView.inner.surface)
+        }
         coordinator.boundPlayer = nil
     }
 }

@@ -2367,6 +2367,11 @@ struct GuideInfoBar: View {
         UIFont.systemFont(ofSize: 44, weight: .bold).lineHeight * 2
     }
 
+    /// Measured heights of the two lines above the title, so the push keeps
+    /// the title's top edge on the 18% mark whatever they render at.
+    @State private var measuredHeaderHeight: CGFloat = 0
+    @State private var measuredTimeHeight: CGFloat = 0
+
     var body: some View {
         GeometryReader { geo in
             content
@@ -2395,33 +2400,41 @@ struct GuideInfoBar: View {
             // two different X positions. Every event now reads the same.
 
             // Element order: channel line, event time, title, description.
-            // The channel line and time stay at the top; a measured push moves
-            // the title down to the 25% mark of the canvas.
+            // The channel line stays at the top; a measured push moves the
+            // event block (time, title, description) down so the title's top
+            // edge lands on the 18% mark of the canvas. The time sits directly
+            // above the title, one stack spacing (18pt) away — the same gap as
+            // between the channel line and the old time position.
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let channel {
-                        Text(channelLine(channel))
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(EPGTheme.textPrimary)
-                            .lineLimit(1)
-                            .frame(maxWidth: wrapWidth, alignment: .leading)
-                    }
-                    if let program {
-                        Text(timeRange(program) + (program.year.map { " · \($0)" } ?? ""))
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(EPGTheme.textPrimary)
-                            .lineLimit(1)
-                            .frame(maxWidth: wrapWidth, alignment: .leading)
-                    }
+                if let channel {
+                    Text(channelLine(channel))
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(EPGTheme.textPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: wrapWidth, alignment: .leading)
+                        .background(
+                            GeometryReader { g in
+                                Color.clear
+                                    .onAppear { measuredHeaderHeight = g.size.height }
+                                    .onChange(of: g.size.height) { _, h in measuredHeaderHeight = h }
+                            }
+                        )
                 }
-                .background(
-                    GeometryReader { g in
-                        Color.clear
-                            .onAppear { updateTitlePush(headerHeight: g.size.height) }
-                            .onChange(of: g.size.height) { _, h in updateTitlePush(headerHeight: h) }
-                    }
-                )
                 Color.clear.frame(height: titlePush)
+                if let program {
+                    Text(timeRange(program) + (program.year.map { " · \($0)" } ?? ""))
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(EPGTheme.textPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: wrapWidth, alignment: .leading)
+                        .background(
+                            GeometryReader { g in
+                                Color.clear
+                                    .onAppear { measuredTimeHeight = g.size.height }
+                                    .onChange(of: g.size.height) { _, h in measuredTimeHeight = h }
+                            }
+                        )
+                }
                 // Long titles wrap over two rows. `fixedSize` is essential:
                 // the bar's stack is height-constrained, and without it
                 // SwiftUI vertically compresses every Text in here to a
@@ -2451,14 +2464,19 @@ struct GuideInfoBar: View {
         .padding(.trailing, 48)
         .padding(.top, EPGTheme.pageMargin)
         .padding(.bottom, 9)
+        // A measured line above the title changing height moves the push.
+        .onChange(of: measuredHeaderHeight) { _, _ in recomputeTitlePush() }
+        .onChange(of: measuredTimeHeight) { _, _ in recomputeTitlePush() }
     }
 
-    /// Moves the title's top edge to 25% of the whole canvas: everything above
-    /// it (page margin, the channel/time block, the two VStack spacings) is
-    /// accounted for, and the push spacer makes up the difference.
-    private func updateTitlePush(headerHeight: CGFloat) {
+    /// Re-derives the title push whenever a measured line above the title
+    /// changes height.
+    private func recomputeTitlePush() {
         guard canvasHeight > 0 else { return }
-        let naturalTop = EPGTheme.pageMargin + headerHeight + 36
+        // Everything above the title's top edge: page margin, the channel
+        // line, the time line, and the two 18pt stack spacings around the
+        // time line. The push spacer makes up the difference to 18%.
+        let naturalTop = EPGTheme.pageMargin + measuredHeaderHeight + measuredTimeHeight + 36
         let push = max(0, canvasHeight * 0.18 - naturalTop)
         if push != titlePush { titlePush = push }
     }

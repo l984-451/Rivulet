@@ -4,7 +4,7 @@
 //
 //  PlayerProtocol adapter around AetherEngine, for VOD and each Live TV slot. Video
 //  renders through `bind(view:)` / AetherVideoSurfaceView; `currentAVPlayer` is
-//  republished only for mute and item metadata. HDR and DV handling: CLAUDE.md, "HDR / DV".
+//  republished only for mute and item metadata. HDR and DV handling: Docs/agent/player.md.
 //
 
 import AVFoundation

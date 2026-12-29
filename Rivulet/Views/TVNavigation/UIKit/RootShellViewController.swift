@@ -444,7 +444,7 @@ extension RootShellViewController: MenuBackHandling {
         guard view.window?.isKeyWindow == true else { return false }
         // Focus must be inside the shell's own views: `isKeyWindow` stays true
         // under a modal, and claiming Menu there kills it in the modal.
-        // See CLAUDE.md, Remote Input. Nothing focused and nothing presented is
+        // See Docs/agent/focus-and-input.md. Nothing focused and nothing presented is
         // a page still loading, where Menu opens the sidebar instead of quitting.
         let focused = UIFocusSystem.focusSystem(for: view)?.focusedItem
         let loadingPage = focused == nil && view.window?.rootViewController?.presentedViewController == nil

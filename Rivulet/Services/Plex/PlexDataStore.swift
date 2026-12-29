@@ -547,7 +547,7 @@ class PlexDataStore: ObservableObject {
     /// Refetches `libraryHubs` when the server's newest item changes, so Home picks up
     /// titles added after launch (#315). The one-item `/library/recentlyAdded` probe is
     /// 1.7 KB against ~100 KB per library's hubs (PMS 1.43.4). Why the section
-    /// timestamps don't work: CLAUDE.md, "Plex server API gotchas".
+    /// timestamps don't work: Docs/agent/plex-api.md.
     private func refreshLibraryHubsIfContentAdded() async {
         guard didCompleteInitialHubFetch,
               let serverURL = authManager.selectedServerURL,

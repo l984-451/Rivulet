@@ -7842,7 +7842,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
     }
 
     /// Posts `.plexDataNeedsRefresh` after the server call, failed or not, so
-    /// every surface repaints from server truth (CLAUDE.md "Watch State").
+    /// every surface repaints from server truth (Docs/agent/watch-state.md).
     private static func changeOnServer(_ change: @escaping () async throws -> Void) {
         Task { @MainActor in
             try? await change()

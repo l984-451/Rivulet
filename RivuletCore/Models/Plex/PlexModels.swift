@@ -21,7 +21,7 @@ enum PlexAPI: Sendable {
     /// Host-injected, defaulting to the tvOS app's values. The iOS app
     /// overrides both at launch (RivuletiOSApp.init), before any request is
     /// built. Injection rather than `#if os(...)` because shared code carries
-    /// no platform conditionals (CLAUDE.md, Platform Boundary), and rather
+    /// no platform conditionals (Docs/agent/platform-boundary.md), and rather
     /// than `UIDevice.systemName` because that reports "iPadOS" on some iPad
     /// versions and "iOS" on others — Plex would see one app as two platforms.
     static var deviceName = "Apple TV"

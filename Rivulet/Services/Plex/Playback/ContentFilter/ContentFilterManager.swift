@@ -3,7 +3,7 @@
 
 //
 //  Runtime for the local content filter (VOD), owned by UniversalPlayerViewModel.
-//  Sources: CLAUDE.md, "Content Filter (VOD)". Muting zeroes the volume and skipping
+//  Sources: Docs/agent/subtitles-and-content-filter.md. Muting zeroes the volume and skipping
 //  seeks; the media is never modified.
 //
 

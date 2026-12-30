@@ -588,15 +588,16 @@ final class MediaDetailChromeView: UIView {
     /// The load whose fuller catalog detail is on screen, which the quick one must not replace.
     private var fullDetailToken: UInt64?
 
-    /// A title not in the library shows its catalog detail at once; the fuller one repaints it when it comes.
+    /// A title not in the library shows its catalog detail at once; the fuller one repaints it as it comes in.
     private func loadFullCatalogDetail(for item: MediaItem, token: UInt64) {
         guard let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) else { return }
         Task { [weak self] in
-            guard let full = try? await source.fullDetail(item.ref),
-                  let self, self.loadToken == token else { return }
-            self.fullDetailToken = token
-            let quick = self.detail.flatMap { $0.item.ref == item.ref ? $0 : nil }
-            self.showFullCatalogDetail(full, addingRatings: quick?.ratings ?? [], item: item)
+            for await full in source.fullDetails(item.ref) {
+                guard let self, self.loadToken == token else { return }
+                self.fullDetailToken = token
+                let shown = self.detail.flatMap { $0.item.ref == item.ref ? $0 : nil }
+                self.showFullCatalogDetail(full, addingRatings: shown?.ratings ?? [], item: item)
+            }
         }
     }
 

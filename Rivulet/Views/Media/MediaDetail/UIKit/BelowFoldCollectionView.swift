@@ -653,6 +653,18 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         let token = loadToken
         configuredItem = item
         isLoadingEpisodes = false
+        // A title not in the library has no server; its rows come in one by one.
+        if let updates = MetadataOnlyBelowFold.updates(for: item, detail: detail) {
+            Task { [weak self] in
+                for await content in updates {
+                    guard let self, self.loadToken == token else { return }
+                    self.show(partial: content)
+                }
+                guard let self, self.loadToken == token else { return }
+                self.loadRatings(token: token)
+            }
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             let content = await self.loader.load(for: item, detail: detail)
@@ -671,6 +683,33 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             let advisory = await self.loader.loadAdvisory(for: item)
             guard self.loadToken == token, let advisory else { return }
             self.applyContentAdvisory(advisory)
+        }
+    }
+
+    /// Shows what is known so far of a title not in the library. The row the user is in keeps its tiles
+    /// and its place on screen, whatever arrives above it.
+    func show(partial update: BelowFoldContent) {
+        var content = update
+        let hadRows = !sectionKinds.isEmpty
+        let focused = focusedRowPath
+        switch focused.flatMap({ sectionKinds[safe: $0.section] }) {
+        case .cast:
+            let people = cachedCastOrder.compactMap { entry in castEntriesByID[entry.0].map { (entry.0, $0.person) } }
+            content.directors = people.filter { $0.0.hasPrefix("dir:") }.map(\.1)
+            content.cast = people.filter { $0.0.hasPrefix("cast:") }.map(\.1)
+        case .related:
+            content.related = relatedItems
+        default:
+            break
+        }
+        let offsets = shelfOffsets
+        ingest(content)
+        if hadRows { shelfOffsets = offsets }
+        applySnapshot(redrawing: true)
+        if focused != nil {
+            collectionView.keepFocusedCellInPlace()
+        } else {
+            retryEntryFocus(allowRowFallback: !hadRows)
         }
     }
 
@@ -1076,7 +1115,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     private var shelfOffsets: [BelowFoldSectionKind: CGFloat] = [:]
     private var cachedCastOrder: [(String, BelowFoldItem)] = []
 
-    private func applySnapshot() {
+    /// `redrawing` also repaints the rows that were there: their identifiers don't change with their content.
+    private func applySnapshot(redrawing: Bool = false) {
+        let shown = redrawing ? Set(dataSource.snapshot().itemIdentifiers) : []
         var snapshot = NSDiffableDataSourceSnapshot<BelowFoldSectionKind, BelowFoldItem>()
         sectionKinds = []
         func add(_ kind: BelowFoldSectionKind, _ items: [BelowFoldItem]) {
@@ -1097,6 +1138,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             add(.about, [.about])
             add(.info, [.info])
         }
+        if redrawing { snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(shown.contains)) }
         dataSource.apply(snapshot, animatingDifferences: false)
         syncDetailsTop()
         // The primary peek row is section 0 (when any content exists). Drives the

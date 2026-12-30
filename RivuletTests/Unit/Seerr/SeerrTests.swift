@@ -853,8 +853,54 @@ final class SeerrTests: XCTestCase {
         let quick = try await source.itemDetail(ref)
         XCTAssertEqual(quick.item.title, "Seed")
         // With no Plex account and no Seerr the full answer is the same one.
-        let full = try await source.fullDetail(ref)
-        XCTAssertEqual(full.item.title, "Seed")
+        var full: [String] = []
+        for await detail in source.fullDetails(ref) { full.append(detail.item.title) }
+        XCTAssertEqual(full, ["Seed"])
+    }
+
+    /// The slow sources of a page never hold back the ones that answered.
+    @MainActor
+    func test_pageShowsEachAnswerAsItComes() async throws {
+        let source = StepSource(), related = AsyncStream<[MediaItem]>.makeStream()
+        let title = StepSource.detail("Seed").item
+        var pages = CatalogTitlePage.updates(for: title, from: CatalogTitlePage(), source: source,
+                                             related: { related.stream }).makeAsyncIterator()
+        // Neither the quick answer nor the fuller one has come.
+        related.continuation.yield([title])
+        var page = await pages.next()
+        XCTAssertNil(page?.detail)
+        XCTAssertEqual(page?.related.count, 1)
+        // The fuller one comes first, and the late quick one doesn't replace it.
+        source.full.continuation.yield(StepSource.detail("Seerr"))
+        page = await pages.next()
+        XCTAssertEqual(page?.detail?.item.title, "Seerr")
+        source.quick.continuation.yield(StepSource.detail("Quick"))
+        source.quick.continuation.finish()
+        source.full.continuation.yield(StepSource.detail("Plex"))
+        page = await pages.next()
+        XCTAssertEqual(page?.detail?.item.title, "Plex")
+        source.full.continuation.finish()
+        related.continuation.finish()
+        page = await pages.next()
+        XCTAssertNil(page)
+    }
+
+    @MainActor
+    func test_relatedTakesTheFirstAnswerThenSeerrs() async {
+        let ours = [StepSource.detail("Ours").item], theirs = [StepSource.detail("Theirs").item]
+        func shown(_ catalog: [MediaItem], after catalogDelay: Int, _ seerr: [MediaItem], after seerrDelay: Int) async -> [String] {
+            var titles: [String] = []
+            for await items in SeerrCatalog.relatedUpdates(
+                catalog: { try? await Task.sleep(for: .milliseconds(catalogDelay)); return catalog },
+                seerr: { try? await Task.sleep(for: .milliseconds(seerrDelay)); return seerr }) { titles.append(items[0].title) }
+            return titles
+        }
+        let catalogFirst = await shown(ours, after: 0, theirs, after: 200)
+        XCTAssertEqual(catalogFirst, ["Ours", "Theirs"])
+        let seerrFirst = await shown(ours, after: 200, theirs, after: 0)
+        XCTAssertEqual(seerrFirst, ["Theirs"])
+        let seerrDown = await shown(ours, after: 0, [], after: 0)
+        XCTAssertEqual(seerrDown, ["Ours"])
     }
 
     private static let base = URL(string: "https://seerr.test/api/v1")!
@@ -888,6 +934,26 @@ private actor RequestRecorder {
 
 @MainActor private final class SubmissionPermission {
     var allowed = true
+}
+
+/// A source whose quick and fuller answers come when the test says so.
+@MainActor private final class StepSource: MetadataSource {
+    let quick = AsyncStream<MediaItemDetail>.makeStream()
+    let full = AsyncStream<MediaItemDetail>.makeStream()
+
+    static func detail(_ title: String) -> MediaItemDetail {
+        let json = #"{"id":10,"title":"\#(title)"}"#
+        return try! SeerrClient.detail(from: Data(json.utf8), kind: .movie, ratings: [])
+    }
+
+    func curatedSection(_ section: CuratedSection) async throws -> [MediaItem] { [] }
+    func search(_ query: String) async throws -> [MediaItem] { [] }
+    func recommendations(for ref: MediaItemRef) async throws -> [MediaItem] { [] }
+    func fullDetails(_ ref: MediaItemRef) -> AsyncStream<MediaItemDetail> { full.stream }
+    func itemDetail(_ ref: MediaItemRef) async throws -> MediaItemDetail {
+        for await detail in quick.stream { return detail }
+        throw MediaProviderError.notFound
+    }
 }
 
 private struct TestCatalog: TMDBCatalogFetching {

@@ -9,28 +9,21 @@
 import Foundation
 
 extension SeerrClient {
-    /// The detail page's fields for a movie or show, with its review scores and YouTube trailer key
-    /// parsed from the same response so callers don't fetch the title twice.
+    /// The detail page's fields for a movie or show, and its YouTube trailer key from the same response.
+    /// Its review scores are a slower call of their own (`scores`).
     func titleDetailWithTrailer(_ kind: SeerrTitle.Kind, _ tmdbID: Int) async throws -> (detail: MediaItemDetail, trailerKey: String?) {
-        async let body = data("\(kind.rawValue)/\(tmdbID)")
-        async let scores: Data? = try? await data(kind == .movie ? "movie/\(tmdbID)/ratingscombined" : "tv/\(tmdbID)/ratings")
-        let scoreData = await scores
-        let bodyData = try await body
+        let body = try await data("\(kind.rawValue)/\(tmdbID)")
         // Decode JSON off the main thread before building MainActor-isolated MediaItemDetail values.
         let dto: DetailDTO
-        do { dto = try JSONDecoder().decode(DetailDTO.self, from: bodyData) } catch { throw SeerrError.notSeerr }
-        let decodedScores = scoreData.flatMap { Self.decodeScores(from: $0, kind: kind) }
-        let trailer = try? Self.trailerKey(fromDetails: bodyData)
-        let detail = await MainActor.run {
-            let ratings = decodedScores.map(Self.mediaRatings(from:)) ?? []
-            return Self.detail(from: dto, kind: kind, ratings: ratings)
-        }
-        return (detail, trailer)
+        do { dto = try JSONDecoder().decode(DetailDTO.self, from: body) } catch { throw SeerrError.notSeerr }
+        let trailer = try? Self.trailerKey(fromDetails: body)
+        return (await MainActor.run { Self.detail(from: dto, kind: kind, ratings: []) }, trailer)
     }
 
-    /// The detail page's fields for a movie or show, with its review scores.
-    func titleDetail(_ kind: SeerrTitle.Kind, _ tmdbID: Int) async throws -> MediaItemDetail {
-        try await titleDetailWithTrailer(kind, tmdbID).detail
+    /// Rotten Tomatoes and IMDb scores; none when Seerr has none.
+    func scores(_ kind: SeerrTitle.Kind, _ tmdbID: Int) async -> [MediaRating] {
+        guard let body = try? await data(kind == .movie ? "movie/\(tmdbID)/ratingscombined" : "tv/\(tmdbID)/ratings") else { return [] }
+        return await MainActor.run { Self.ratings(from: body, kind: kind) }
     }
 
     static let profileBase = "https://image.tmdb.org/t/p/w185"

@@ -7,8 +7,9 @@
 // (metadata.provider.plex.tv) answers `/library/metadata/<key>` for every title, owned or not.
 //
 // It wraps the TMDB catalog source under the same id, so the item stays metadata-only (no Play,
-// no Watched). Without a Plex account it asks Seerr when that is set up. `itemDetail` never waits
-// for either: a page shows TMDB's answer at once and `fullDetail` fills in the rest.
+// no Watched). Seerr, when it is set up, is asked at the same time: it has the trailer, and the whole
+// detail when there is no Plex account. `itemDetail` never waits for either: a page shows TMDB's answer
+// at once and `fullDetails` fills in the rest as each source answers.
 
 import Foundation
 import os
@@ -60,47 +61,58 @@ final class DiscoverDetailSource: MetadataSource, @unchecked Sendable {
         return try await fallback.itemDetail(ref)
     }
 
-    func fullDetail(_ ref: MediaItemRef) async throws -> MediaItemDetail {
-        try await cache.value(ref.itemID) { [self] in try await findDetail(ref) }
+    func fullDetails(_ ref: MediaItemRef) -> AsyncStream<MediaItemDetail> {
+        cache.updates(ref.itemID) { [self] publish in await findDetail(ref, publish: publish) }
     }
 
-    /// `complete` is false for TMDB's answer alone: shown, but asked again on the next visit.
-    private func findDetail(_ ref: MediaItemRef) async throws -> (detail: MediaItemDetail, complete: Bool) {
-        async let tmdb = try? fallback.itemDetail(ref)
-        // Plex Discover first (what a library title's page reads), then Seerr (a Jellyfin or
-        // Emby install has no Plex account), then TMDB's catalog as before.
-        var rich: MediaItemDetail?
-        var trailer: URL?
-        if await MainActor.run(body: { PlexAuthManager.shared.authToken != nil }) {
-            async let pendingTrailer = seerrTrailer(ref)
-            do {
-                rich = try await plexDetail(ref)
-                trailer = await pendingTrailer
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch is NothingToAsk {
-            } catch {
-                log.error("Discover detail failed for \(ref.itemID, privacy: .public): \(String(describing: error), privacy: .public)")
+    private enum Answer {
+        case tmdb(MediaItemDetail?)
+        case plex(MediaItemDetail?)
+        case seerr(MediaItemDetail?, trailer: URL?)
+        case scores([MediaRating])
+    }
+
+    /// Asks every source at once and publishes what is known after each answer. Plex's detail is
+    /// preferred to Seerr's. False when only TMDB answered: shown, but asked again on the next visit.
+    private func findDetail(_ ref: MediaItemRef, publish: @escaping (MediaItemDetail) -> Void) async -> Bool {
+        await withTaskGroup(of: Answer.self) { group in
+            group.addTask { [self] in .tmdb(try? await fallback.itemDetail(ref)) }
+            group.addTask { [self] in .plex(await answer("Discover", ref) { try await self.plexDetail(ref) }) }
+            group.addTask { [self] in
+                let found = await answer("Seerr", ref) { try await self.seerrDetail(ref) }
+                return .seerr(found?.detail, trailer: found?.trailer)
             }
-        }
-        if rich == nil {
-            do {
-                let result = try await seerrDetail(ref)
-                rich = result.detail
-                trailer = result.trailer
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch is NothingToAsk {
-            } catch {
-                log.error("Seerr detail failed for \(ref.itemID, privacy: .public): \(String(describing: error), privacy: .public)")
+            var tmdb: MediaItemDetail?, plex: MediaItemDetail?, seerr: MediaItemDetail?, trailer: URL?
+            for await answer in group {
+                switch answer {
+                case .tmdb(let detail): tmdb = detail
+                case .plex(let detail):
+                    plex = detail
+                    // Plex has its own scores; Seerr's are looked up only without them.
+                    if detail == nil { group.addTask { [self] in .scores(await seerrScores(ref)) } }
+                case .seerr(let detail, let link): (seerr, trailer) = (detail, link)
+                case .scores(let scores):
+                    let known = Set(scores.map(\.source))
+                    let others = (seerr?.ratings ?? []).filter { !known.contains($0.source) }
+                    seerr?.ratings = MediaRating.ordered(scores + others)
+                }
+                if let rich = plex ?? seerr { publish(Self.merge(rich, tmdb: tmdb, trailer: trailer, ref: ref)) }
             }
+            let complete = plex != nil || seerr != nil
+            if !complete, let tmdb { publish(tmdb) }
+            return complete
         }
-        try Task.checkCancellation()
-        guard let rich else {
-            if let tmdb = await tmdb { return (tmdb, false) }
-            throw MediaProviderError.notFound
+    }
+
+    /// A source's answer, or nil: one that fails leaves the page to the others.
+    private func answer<T>(_ name: String, _ ref: MediaItemRef, _ ask: () async throws -> T) async -> T? {
+        do {
+            return try await ask()
+        } catch is NothingToAsk {
+        } catch {
+            log.error("\(name, privacy: .public) detail failed for \(ref.itemID, privacy: .public): \(String(describing: error), privacy: .public)")
         }
-        return (Self.merge(rich, tmdb: await tmdb, trailer: trailer, ref: ref), true)
+        return nil
     }
 
     // MARK: - Sources
@@ -120,6 +132,8 @@ final class DiscoverDetailSource: MetadataSource, @unchecked Sendable {
                                       serverURL: Self.discoverHost, authToken: token)
     }
 
+    /// Seerr's detail, and its YouTube trailer, which each app's Extras row already plays
+    /// (`MediaItemDetail.youTubeTrailerID`). Discover's own extras are server files.
     private func seerrDetail(_ ref: MediaItemRef) async throws -> (detail: MediaItemDetail, trailer: URL?) {
         guard let (tmdbID, type) = TMDBMediaMapper.decodeItemID(ref.itemID),
               let client = await MainActor.run(body: { SeerrClient.configured }) else { throw NothingToAsk() }
@@ -127,13 +141,10 @@ final class DiscoverDetailSource: MetadataSource, @unchecked Sendable {
         return (detail, key.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") })
     }
 
-    /// The title's YouTube trailer from Seerr, which each app's Extras row already plays
-    /// (`MediaItemDetail.youTubeTrailerID`). Discover's own extras are server files.
-    private func seerrTrailer(_ ref: MediaItemRef) async -> URL? {
+    private func seerrScores(_ ref: MediaItemRef) async -> [MediaRating] {
         guard let (tmdbID, type) = TMDBMediaMapper.decodeItemID(ref.itemID),
-              let client = await MainActor.run(body: { SeerrClient.configured }),
-              let key = try? await client.trailerKey(type == .movie ? .movie : .tv, tmdbID) else { return nil }
-        return URL(string: "https://www.youtube.com/watch?v=\(key)")
+              let client = await MainActor.run(body: { SeerrClient.configured }) else { return [] }
+        return await client.scores(type == .movie ? .movie : .tv, tmdbID)
     }
 
     /// The Discover ratingKey for a TMDB id. The type is always given: TMDB numbers movies and
@@ -227,7 +238,10 @@ final class DiscoverDetailSource: MetadataSource, @unchecked Sendable {
 
 /// The last few details, and the lookups under way: the page's top and its rows ask for the same title at once.
 private final class DetailCache: @unchecked Sendable {
-    typealias Lookup = Task<(detail: MediaItemDetail, complete: Bool), Error>
+    private final class Lookup {
+        var latest: MediaItemDetail?
+        var watchers: [AsyncStream<MediaItemDetail>.Continuation] = []
+    }
 
     private let lock = NSLock()
     private var entries: [String: MediaItemDetail] = [:]
@@ -239,24 +253,46 @@ private final class DetailCache: @unchecked Sendable {
 
     func value(_ key: String) -> MediaItemDetail? { lock.withLock { entries[key] } }
 
-    func value(_ key: String, find: @escaping () async throws -> (detail: MediaItemDetail, complete: Bool)) async throws -> MediaItemDetail {
-        if let kept = value(key) { return kept }
-        let lookup = lock.withLock {
-            let lookup = lookups[key] ?? Task { try await find() }
-            lookups[key] = lookup
-            return lookup
+    /// Everything the lookup of `key` publishes, joining one already under way. `find` says whether its last answer may be kept.
+    func updates(_ key: String, find: @escaping (_ publish: @escaping (MediaItemDetail) -> Void) async -> Bool) -> AsyncStream<MediaItemDetail> {
+        AsyncStream { continuation in
+            let started: Lookup? = lock.withLock {
+                if let kept = entries[key] {
+                    continuation.yield(kept)
+                    continuation.finish()
+                    return nil
+                }
+                let running = lookups[key]
+                let lookup = running ?? Lookup()
+                lookups[key] = lookup
+                if let latest = lookup.latest { continuation.yield(latest) }
+                lookup.watchers.append(continuation)
+                return running == nil ? lookup : nil
+            }
+            guard let started else { return }
+            Task { [self] in
+                let complete = await find { detail in
+                    self.lock.withLock {
+                        started.latest = detail
+                        started.watchers.forEach { $0.yield(detail) }
+                    }
+                }
+                finish(started, key, complete: complete)
+            }
         }
-        let result = await lookup.result
+    }
+
+    private func finish(_ lookup: Lookup, _ key: String, complete: Bool) {
         lock.withLock {
+            lookup.watchers.forEach { $0.finish() }
             // Settings changed while it ran: it may hold the last connection's answer.
-            guard lookups[key] == lookup else { return }
+            guard lookups[key] === lookup else { return }
             lookups[key] = nil
-            guard case .success(let found) = result, found.complete else { return }
+            guard complete, let detail = lookup.latest else { return }
             if entries[key] == nil { order.append(key) }
-            entries[key] = found.detail
+            entries[key] = detail
             while order.count > limit { entries.removeValue(forKey: order.removeFirst()) }
         }
-        return try result.get().detail
     }
 
     func clear() {

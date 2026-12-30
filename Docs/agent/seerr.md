@@ -41,13 +41,17 @@ their rules), `SeerrCatalog` (on/off, search, More Like This, the quality cache)
 ## Detail pages of titles not in the library
 
 `DiscoverDetailSource` wraps the TMDB source under the same id. `itemDetail` is TMDB's own answer and
-never waits; `fullDetail` adds cast, crew, ratings and the trailer from Plex Discover, else Seerr.
-**A page shows the first and fills in the second.** Never call `fullDetail` before showing something,
-or for a list of titles (the Watchlist carousel resolves 25 at once).
+never waits; `fullDetails` asks TMDB, Plex Discover and Seerr at once and gives the detail again after
+each answer (Plex's is preferred). `CatalogTitlePage.updates` adds More Like This and is what every
+app's page reads: **each row shows when its own source answers; never make one wait for another.**
+Don't call `fullDetails` for a list of titles (the Watchlist carousel resolves 25 at once).
+
+On tvOS the rows go through `BelowFoldCollectionView.show(partial:)`, which leaves the row in use alone
+and keeps it in place when rows arrive above it.
 
 Trailers come from Seerr only (a YouTube id). Plex Discover lists its own under
 `/library/metadata/<key>/extras` as plain MP4 links, which no app's trailer player takes yet.
 
 Discover sends `librarySectionID` and tag ids as strings, which `PlexMediaContainer` and `PlexTag`
 read leniently. iOS and Mac load such a title in `loadCatalogTitle`; tvOS in
-`MediaDetailChromeView.loadFullCatalogDetail` and `MetadataOnlyBelowFold`.
+`MediaDetailChromeView.loadFullCatalogDetail` (the top) and `MetadataOnlyBelowFold` (the rows).

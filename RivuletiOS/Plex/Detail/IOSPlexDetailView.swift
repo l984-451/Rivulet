@@ -248,17 +248,15 @@ struct IOSPlexDetailView: View {
         }
     }
 
-    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page reads
-    /// the catalog's detail at once, then the fuller one (Plex Discover or Seerr) and the recommendations.
+    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page fills in
+    /// as TMDB, Plex Discover and Seerr each answer.
     private func loadCatalogTitle() async {
-        guard let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) else { return }
-        async let recs = related.isEmpty ? SeerrCatalog.related(to: item) : related
-        async let full = try? source.fullDetail(item.ref)
-        if detail == nil, let quick = try? await source.itemDetail(item.ref), !Task.isCancelled { detail = quick }
-        if let loaded = await full, !Task.isCancelled { detail = loaded }
-        let loadedRelated = await recs
+        for await page in CatalogTitlePage.updates(for: item, from: CatalogTitlePage(detail: detail, related: related)) {
+            guard !Task.isCancelled else { return }
+            if let found = page.detail { detail = found }
+            related = page.related
+        }
         guard !Task.isCancelled else { return }
-        if related.isEmpty { related = loadedRelated }
         // The catalog answers every failure with "not found".
         guard detail != nil else {
             error = String(localized: "Try again in a moment.")

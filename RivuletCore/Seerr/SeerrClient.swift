@@ -233,11 +233,6 @@ nonisolated struct SeerrClient: Sendable {
         try Self.show(fromDetails: try await data("tv/\(tmdbID)"))
     }
 
-    /// The title's YouTube trailer, for the detail page's Trailers row.
-    func trailerKey(_ kind: SeerrTitle.Kind, _ tmdbID: Int) async throws -> String? {
-        try Self.trailerKey(fromDetails: try await data("\(kind.rawValue)/\(tmdbID)"))
-    }
-
     /// TMDB's recommendations for the title, for the detail page's More Like This row.
     func recommendations(_ kind: SeerrTitle.Kind, _ tmdbID: Int) async throws -> [SeerrTitle] {
         try Self.titles(fromSearch: try await data("\(kind.rawValue)/\(tmdbID)/recommendations",

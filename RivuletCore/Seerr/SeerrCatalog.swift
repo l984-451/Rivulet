@@ -83,14 +83,34 @@ enum SeerrCatalog {
         }
     }
 
-    /// More Like This for a title not in the library: Seerr's recommendations, else TMDB's.
-    static func related(to item: MediaItem) async -> [MediaItem] {
-        if let client = SeerrClient.configured, let target = target(item),
-           let titles = try? await client.recommendations(target.kind, target.tmdbID), !titles.isEmpty {
-            return titles.map(\.mediaItem)
-        }
+    /// More Like This: the catalog's titles or Seerr's, whichever come first, then Seerr's, which are closer matches.
+    static func relatedUpdates(to item: MediaItem) -> AsyncStream<[MediaItem]> {
         let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID)
-        return (try? await source?.recommendations(for: item.ref)) ?? []
+        let client = SeerrClient.configured, target = target(item)
+        return relatedUpdates(
+            catalog: { (try? await source?.recommendations(for: item.ref)) ?? [] },
+            seerr: {
+                guard let client, let target else { return [] }
+                return ((try? await client.recommendations(target.kind, target.tmdbID)) ?? []).map(\.mediaItem)
+            })
+    }
+
+    static func relatedUpdates(catalog: @escaping @MainActor () async -> [MediaItem],
+                               seerr: @escaping @MainActor () async -> [MediaItem]) -> AsyncStream<[MediaItem]> {
+        AsyncStream { continuation in
+            let work = Task {
+                await withTaskGroup(of: (isSeerr: Bool, titles: [MediaItem]).self) { group in
+                    group.addTask { (false, await catalog()) }
+                    group.addTask { (true, await seerr()) }
+                    for await answer in group where !answer.titles.isEmpty {
+                        continuation.yield(answer.titles)
+                        if answer.isSeerr { group.cancelAll(); break }
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in work.cancel() }
+        }
     }
 
     // MARK: - Quality

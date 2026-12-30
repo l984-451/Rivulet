@@ -231,7 +231,7 @@ struct PlaybackHandoffPositionTests {
                                           plexProgressReporter: reporter)
         defer { vm.stopPlayback() }
         vm.plexPlaybackRefresh = {}
-        vm.plexCinemaExtras = { _, _, _, _ in [] }
+        vm.plexCinemaExtras = { _, _, _, _, _ in [] }
         vm.plexTranscodeStop = { _, _, _ in }
         vm.plexMetadataFetch = { _, _, _ in incoming }
         vm.plexMetadataLookup = { _, _, _ in incoming }

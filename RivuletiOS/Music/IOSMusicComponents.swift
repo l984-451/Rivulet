@@ -133,6 +133,23 @@ struct IOSMusicAlbumMenu: View {
     }
 }
 
+/// An artist row or tile's long press.
+struct IOSMusicArtistMenu: View {
+    let artist: MusicArtist
+
+    var body: some View {
+        let tracks: MusicActions.TrackSource = { [ref = artist.ref] in try await MusicActions.tracks(under: ref, artist: true) }
+        ControlGroup {
+            IOSMusicDownloadAction(source: tracks, under: artist.ref)
+            IOSMusicFavoriteAction(ref: artist.ref, stored: artist.userState.isFavorite)
+        }
+        Button("Play", systemImage: "play.fill") { MusicActions.play(tracks) }
+        Button("Shuffle", systemImage: "shuffle") { MusicActions.play(tracks, shuffled: true) }
+        Divider()
+        IOSMusicQueueActions(tracks: tracks, providerID: artist.ref.providerID)
+    }
+}
+
 extension View {
     /// The art an album page zooms out of. Nil, or no namespace on the stack, leaves it plain.
     func musicZoomSource(_ id: String?) -> some View { modifier(MusicZoom(id: id, isSource: true)) }
@@ -387,6 +404,30 @@ struct IOSMusicTrackRow: View {
             .accessibilityLabel("More for \(track.title)")
         }
         .contextMenu { actions }
+        .swipeActions(edge: .leading) {
+            Button { MusicActions.playNext { [track] in [track] } } label: {
+                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward").labelStyle(.iconOnly)
+            }
+            .tint(.indigo)
+            Button { MusicActions.playAfter { [track] in [track] } } label: {
+                Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward").labelStyle(.iconOnly)
+            }
+            .tint(.orange)
+        }
+        .swipeActions(edge: .trailing) {
+            // No destructive role: SwiftUI would animate the row away, and it stays.
+            if downloads.musicRecord(for: track.ref) == nil {
+                Button { downloads.downloadMusic([track]) } label: {
+                    Label("Download", systemImage: "arrow.down").labelStyle(.iconOnly)
+                }
+                .tint(.blue)
+            } else {
+                Button { downloads.removeMusicDownloads([track.ref]) } label: {
+                    Label("Remove Download", systemImage: "trash").labelStyle(.iconOnly)
+                }
+                .tint(.red)
+            }
+        }
     }
 
     @ViewBuilder
@@ -417,6 +458,24 @@ struct IOSMusicTrackRow: View {
                    systemImage: favorite ? "star.slash" : "star") { _ = MusicQueue.shared.toggleFavorite(track) }
         }
         IOSMusicQueueActions(tracks: { [track] in [track] }, providerID: track.ref.providerID)
+        Section {
+            // An album page numbers its rows, and the album is already open.
+            if number == nil, let ref = track.albumRef {
+                NavigationLink(value: IOSMusicRoute.album(MusicAlbum(
+                    ref: ref, title: track.albumTitle ?? "", sortTitle: nil, artistRef: track.artistRef,
+                    artistName: track.artistName, year: nil, artwork: track.artwork, trackCount: nil,
+                    totalDuration: nil, genres: [], userState: .empty))) {
+                    Label("Go to Album", systemImage: "square.stack")
+                }
+            }
+            if let ref = track.artistRef, let name = track.artistName {
+                NavigationLink(value: IOSMusicRoute.artist(MusicArtist(
+                    ref: ref, name: name, sortName: nil, artwork: MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil),
+                    genres: [], yearRange: nil, userState: .empty))) {
+                    Label("Go to Artist", systemImage: "music.microphone")
+                }
+            }
+        }
     }
 
     @ViewBuilder

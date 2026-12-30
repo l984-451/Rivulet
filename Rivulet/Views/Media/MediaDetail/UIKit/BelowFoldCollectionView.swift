@@ -25,6 +25,10 @@ nonisolated enum BelowFoldItem: Hashable, Sendable {
     /// Boundary marker between seasons in the flat rail, keyed by the season
     /// ref itemID it introduces. Structural only — never a focus stop.
     case seasonDivider(String)
+    /// Marks where the episodes that have not aired begin. Never a focus stop.
+    case upcomingDivider
+    /// A dated episode that has not aired, keyed by `UpcomingEpisode.id`.
+    case upcoming(String)
     case trailer(String)
     case extra(String)
     /// The whole Related row as ONE item — a ShelfRowCell hosting its own
@@ -86,6 +90,8 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Selecting the About cards opens the matching popup (synopsis / advisory).
     var onSelectSynopsis: ((MediaItemDetail) -> Void)?
     var onSelectAdvisory: ((ContentAdvisory) -> Void)?
+    /// An upcoming card's Select opens its description; there is nothing to play.
+    var onSelectUpcoming: ((UpcomingEpisode) -> Void)?
     /// The loader's seasons, published as soon as they land, with the index of
     /// the season it resolved as selected. The container builds the season pills
     /// from this instead of fetching `/children` a second time of its own.
@@ -114,6 +120,8 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     var onLateInitialFocusReady: (() -> Void)?
 
     private var episodesByID: [String: MediaItem] = [:]
+    /// Soonest first; empty until TMDB answers.
+    private var upcoming: [UpcomingEpisode] = []
     private var trailersByID: [String: BelowFoldTrailer] = [:]
     private var extrasByID: [String: BelowFoldTrailer] = [:]
     private var castEntriesByID: [String: CastEntry] = [:]
@@ -152,6 +160,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         // Off: it beats the preferred index path, so Down from a pill would land on season 1.
         collectionView.remembersLastFocusedIndexPath = false
         collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.reuseID)
+        collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.trailerReuseID)
         collectionView.register(SeasonDividerCell.self, forCellWithReuseIdentifier: SeasonDividerCell.reuseID)
         collectionView.register(TrailerCollectionCell.self, forCellWithReuseIdentifier: TrailerCollectionCell.reuseID)
         collectionView.register(ShelfRowCell.self, forCellWithReuseIdentifier: ShelfRowCell.reuseID)
@@ -369,7 +378,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         return section
     }
 
-    /// A custom group, since episode cards and season dividers differ in width. Frames come
+    /// A custom group, since episode cards and dividers differ in width. Frames come
     /// eagerly from `cachedEpisodes`, so season scrolls and landings read exact attributes.
     private func episodesRailSection(topInset: CGFloat, sectionBottomInset: CGFloat,
                                      header: Bool) -> NSCollectionLayoutSection {
@@ -377,8 +386,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         var frames: [CGRect] = []
         var x: CGFloat = 0
         for railItem in cachedEpisodes {
-            let w: CGFloat
-            if case .seasonDivider = railItem { w = SeasonDividerCell.cardWidth } else { w = Self.episodeWidth }
+            let w = Self.dividerWidth(railItem) ?? Self.episodeWidth
             frames.append(CGRect(x: x, y: 0, width: w, height: Self.episodeHeight))
             x += w + gap
         }
@@ -486,10 +494,35 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 let cell = cv.dequeueReusableCell(withReuseIdentifier: SeasonDividerCell.reuseID, for: indexPath) as! SeasonDividerCell
                 cell.configure(label: self.railDividerLabels[seasonID] ?? "·")
                 return cell
+            case .upcomingDivider:
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: SeasonDividerCell.reuseID, for: indexPath) as! SeasonDividerCell
+                cell.configureUpcoming()
+                return cell
+            case .upcoming(let id):
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                if let episode = self.upcoming.first(where: { $0.id == id }) {
+                    let art = (self.showDetail ?? self.detail)?.item.artwork
+                    cell.configure(upcoming: episode, fallbackArt: art?.backdrop ?? art?.thumbnail ?? art?.poster)
+                    cell.onFocused = { [weak self] focused in
+                        guard let self, focused else { return }
+                        self.clearPendingInitialFocus()
+                        self.restoreInitialFocusScrollAfterUpdate()
+                        // The pills stay on the season the card follows.
+                        self.onEpisodeFocused?(self.episodeBeforeUpcoming)
+                    }
+                    cell.onPlay = { [weak self] in self?.onSelectUpcoming?(episode) }
+                    cell.onShowDetails = cell.onPlay
+                    cell.onFocusKind = { [weak self] kind in
+                        guard let self else { return }
+                        if kind == .thumb { self.lastThumbFocusTime = CACurrentMediaTime() }
+                        self.focusedEpisodeKind = kind
+                    }
+                }
+                return cell
             case .trailer(let id):
                 // Trailers reuse the EpisodeCollectionCell so they match episodes
                 // exactly (TVCardView thumbnail + sheen + frosted focus panel).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil   // trailers don't drive season-pill tracking
                 if let trailer = self.trailersByID[id] {
                     cell.configure(trailer: trailer)
@@ -498,7 +531,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 return cell
             case .extra(let id):
                 // Extras render exactly like trailers (same cell + playback path).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil
                 if let extra = self.extrasByID[id] {
                     cell.configure(trailer: extra)
@@ -620,6 +653,18 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         let token = loadToken
         configuredItem = item
         isLoadingEpisodes = false
+        // A title not in the library has no server; its rows come in one by one.
+        if let updates = MetadataOnlyBelowFold.updates(for: item, detail: detail) {
+            Task { [weak self] in
+                for await content in updates {
+                    guard let self, self.loadToken == token else { return }
+                    self.show(partial: content)
+                }
+                guard let self, self.loadToken == token else { return }
+                self.loadRatings(token: token)
+            }
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             let content = await self.loader.load(for: item, detail: detail)
@@ -633,10 +678,38 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 self.retryEntryFocus(allowRowFallback: !hadRows)
             }
             self.loadRatings(token: token)
+            self.loadUpcoming(token: token)
             // Chained after ingest, which would otherwise overwrite it with the partial detail.
             let advisory = await self.loader.loadAdvisory(for: item)
             guard self.loadToken == token, let advisory else { return }
             self.applyContentAdvisory(advisory)
+        }
+    }
+
+    /// Shows what is known so far of a title not in the library. The row the user is in keeps its tiles
+    /// and its place on screen, whatever arrives above it.
+    func show(partial update: BelowFoldContent) {
+        var content = update
+        let hadRows = !sectionKinds.isEmpty
+        let focused = focusedRowPath
+        switch focused.flatMap({ sectionKinds[safe: $0.section] }) {
+        case .cast:
+            let people = cachedCastOrder.compactMap { entry in castEntriesByID[entry.0].map { (entry.0, $0.person) } }
+            content.directors = people.filter { $0.0.hasPrefix("dir:") }.map(\.1)
+            content.cast = people.filter { $0.0.hasPrefix("cast:") }.map(\.1)
+        case .related:
+            content.related = relatedItems
+        default:
+            break
+        }
+        let offsets = shelfOffsets
+        ingest(content)
+        if hadRows { shelfOffsets = offsets }
+        applySnapshot(redrawing: true)
+        if focused != nil {
+            collectionView.keepFocusedCellInPlace()
+        } else {
+            retryEntryFocus(allowRowFallback: !hadRows)
         }
     }
 
@@ -669,6 +742,49 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         guard snapshot.sectionIdentifiers.contains(.about) else { return }
         snapshot.reconfigureItems([.about])
         dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    /// Adds the upcoming episodes to the rail once TMDB answers.
+    private func loadUpcoming(token: UInt64) {
+        guard let show = showDetail ?? detail, !cachedEpisodes.isEmpty else { return }
+        Task { [weak self] in
+            let next = await UpcomingEpisode.load(for: show)
+            guard let self, self.loadToken == token else { return }
+            let owned = Array(self.episodesByID.values)
+            // A season's own page lists that season alone.
+            let season = self.configuredItem?.kind == .season ? self.configuredItem?.seasonNumber : nil
+            self.upcoming = next.excluding(owned).filter { season == nil || $0.season == season }
+            let rail = Self.rail(self.cachedEpisodes, adding: self.upcoming, after: self.episodeBeforeUpcoming?.ref.itemID)
+            guard rail != self.cachedEpisodes else { return }
+            self.cachedEpisodes = rail
+            self.applySnapshot()
+        }
+    }
+
+    /// The last episode of the newest season in the rail, wherever the server puts its specials.
+    private var episodeBeforeUpcoming: MediaItem? {
+        let owned = cachedEpisodes.compactMap { item -> MediaItem? in
+            if case let .episode(id) = item { episodesByID[id] } else { nil }
+        }
+        let newest = owned.compactMap(\.seasonNumber).max()
+        return owned.last { $0.seasonNumber == newest }
+    }
+
+    /// The rail with `upcoming` behind its own divider, right after the episode `id`.
+    static func rail(_ rail: [BelowFoldItem], adding upcoming: [UpcomingEpisode], after id: String?) -> [BelowFoldItem] {
+        guard !upcoming.isEmpty, let id, let index = rail.firstIndex(of: .episode(id)) else { return rail }
+        var rail = rail
+        rail.insert(contentsOf: [.upcomingDivider] + upcoming.map { .upcoming($0.id) }, at: index + 1)
+        return rail
+    }
+
+    /// A divider's width in the rail; nil for a card.
+    private static func dividerWidth(_ item: BelowFoldItem) -> CGFloat? {
+        switch item {
+        case .seasonDivider: SeasonDividerCell.cardWidth
+        case .upcomingDivider: SeasonDividerCell.upcomingWidth
+        default: nil
+        }
     }
 
     /// Merges the ratings Worker's scores into the About card's detail. The
@@ -811,7 +927,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// identifiers whose content actually changed.
     private func applyRefreshedEpisodes(_ episodes: [MediaItem]) {
         var changed: [BelowFoldItem] = []
-        for episode in episodes {
+        for episode in Self.uniqueEpisodes(episodes) {
             let id = episode.ref.itemID
             guard let existing = episodesByID[id] else { continue }
             guard existing != episode else { continue }
@@ -857,6 +973,13 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         }
     }
 
+    /// A server can list an episode twice (RIVULET-4O, RIVULET-EQ) and snapshot identifiers
+    /// must be unique. The first copy wins, so load and refresh agree.
+    static func uniqueEpisodes(_ episodes: [MediaItem]) -> [MediaItem] {
+        var ids: Set<String> = []
+        return episodes.filter { ids.insert($0.ref.itemID).inserted }
+    }
+
     /// The rail without the given episodes; a season divider left with no episode after it goes too.
     static func prunedRail(_ rail: [BelowFoldItem], removing gone: Set<String>) -> [BelowFoldItem] {
         let kept = rail.filter { if case let .episode(id) = $0 { return !gone.contains(id) } else { return true } }
@@ -876,6 +999,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         episodesByID = Dictionary(episodes.map { ($0.ref.itemID, $0) }, uniquingKeysWith: { a, _ in a })
         cachedEpisodes = buildRailItems(from: episodes)
         // Cast/related/about are loaded only on expand.
+        upcoming = []
         trailersByID = [:]; extrasByID = [:]; castEntriesByID = [:]
         cachedTrailers = []; cachedExtras = []; cachedRelated = []; cachedCastOrder = []
         collectionRow = nil; shelfOffsets = [:]
@@ -897,6 +1021,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         }
         detail = content.detail
         showDetail = content.showDetail
+        upcoming = []
         multiSeason = content.seasons.count > 1
         singleSeasonTitle = content.seasons.count == 1 ? SeasonPillView.seasonLabel(for: content.seasons[0]) : nil
         episodesByID = Dictionary(content.episodes.map { ($0.ref.itemID, $0) }, uniquingKeysWith: { a, _ in a })
@@ -942,9 +1067,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// boundary. A single-season rail gets none — the divider marks a
     /// transition, and with one season there is nothing to transition from.
     private func buildRailItems(from allEpisodes: [MediaItem]) -> [BelowFoldItem] {
-        // Snapshot identifiers must be unique; a server can list an episode twice.
-        var ids: Set<String> = []
-        let episodes = allEpisodes.filter { ids.insert($0.ref.itemID).inserted }
+        let episodes = Self.uniqueEpisodes(allEpisodes)
         let seasonIDs = Set(episodes.compactMap { $0.parentRef?.itemID })
         guard seasonIDs.count > 1 else {
             railDividerLabels = [:]
@@ -977,7 +1100,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// season ref itemID → chip label ("S3" / "SP"), for the divider cells.
     private var railDividerLabels: [String: String] = [:]
 
-    /// The flat rail's items: episodes plus any season dividers.
+    /// The flat rail's items: episodes, season dividers, then what's upcoming.
     private var cachedEpisodes: [BelowFoldItem] = []
     private var cachedTrailers: [BelowFoldItem] = []
     private var cachedExtras: [BelowFoldItem] = []
@@ -992,7 +1115,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     private var shelfOffsets: [BelowFoldSectionKind: CGFloat] = [:]
     private var cachedCastOrder: [(String, BelowFoldItem)] = []
 
-    private func applySnapshot() {
+    /// `redrawing` also repaints the rows that were there: their identifiers don't change with their content.
+    private func applySnapshot(redrawing: Bool = false) {
+        let shown = redrawing ? Set(dataSource.snapshot().itemIdentifiers) : []
         var snapshot = NSDiffableDataSourceSnapshot<BelowFoldSectionKind, BelowFoldItem>()
         sectionKinds = []
         func add(_ kind: BelowFoldSectionKind, _ items: [BelowFoldItem]) {
@@ -1013,6 +1138,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             add(.about, [.about])
             add(.info, [.info])
         }
+        if redrawing { snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(shown.contains)) }
         dataSource.apply(snapshot, animatingDifferences: false)
         syncDetailsTop()
         // The primary peek row is section 0 (when any content exists). Drives the
@@ -1096,10 +1222,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         } else {
             // Fallback for when the attributes aren't built yet. It cannot assume
             // a fixed pitch any more: the rail mixes episode cards with slimmer
-            // season dividers, so sum the actual widths up to the target.
+            // dividers, so sum the actual widths up to the target.
             delta = cachedEpisodes.prefix(itemIdx).reduce(CGFloat(0)) { acc, railItem in
-                if case .seasonDivider = railItem { return acc + SeasonDividerCell.cardWidth + Self.episodeGap }
-                return acc + Self.episodeWidth + Self.episodeGap
+                acc + (Self.dividerWidth(railItem) ?? Self.episodeWidth) + Self.episodeGap
             }
         }
         let maxX = max(base, scroller.contentSize.width - scroller.bounds.width + scroller.contentInset.right)
@@ -1167,7 +1292,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     var detailsTopY: CGFloat {
         let reserve = MediaRowMetrics.focusGrowth / 2
         switch sectionKinds.first {
-        case .trailers?, .extras?, .episodes? where singleSeasonTitle != nil:
+        case .trailers?, .extras?:
+            return Self.logoTop + logoHeight + 134 - reserve
+        case .episodes? where singleSeasonTitle != nil:
             return Self.logoTop + logoHeight + 134 - reserve
         case .episodes?, nil:
             return Self.seasonPillTop(logoHeight: logoHeight) + 95.5 - reserve
@@ -1221,13 +1348,11 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
               let current = collectionView.focusedEpisodeIndexPath,
               current.section == epSection else { return false }
         let count = collectionView.numberOfItems(inSection: epSection)
-        // Step OVER season dividers. They occupy rail indices but are not focus
+        // Step OVER dividers. They occupy rail indices but are not focus
         // stops, so a bare ±1 would arm focus on one and the update would land
         // nowhere.
         func isDivider(_ i: Int) -> Bool {
-            guard i >= 0, i < cachedEpisodes.count else { return false }
-            if case .seasonDivider = cachedEpisodes[i] { return true }
-            return false
+            cachedEpisodes.indices.contains(i) && Self.dividerWidth(cachedEpisodes[i]) != nil
         }
         var targetItem = current.item + (forward ? 1 : -1)
         while isDivider(targetItem) { targetItem += forward ? 1 : -1 }
@@ -1493,10 +1618,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// (and an episode's description) directly.
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .episode, .trailer, .extra: return false
+        case .episode, .upcoming, .trailer, .extra: return false
         // Same answer for a different reason: the others defer to focusable
         // subviews, the divider has none and is never a focus stop at all.
-        case .seasonDivider: return false
+        case .seasonDivider, .upcomingDivider: return false
         // The footer's three columns are the focus stops, not the cell.
         case .info: return false
         default: return true

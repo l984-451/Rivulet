@@ -11,6 +11,7 @@
 import AVFoundation
 import BackgroundAssets
 import Combine
+import CoreML
 import FluidAudio
 import Foundation
 import os
@@ -66,14 +67,15 @@ final class SpeechModelStore: ObservableObject {
     /// that lands later is still seen.
     nonisolated private static let packDirectoryMemo = OSAllocatedUnfairLock<URL?>(initialState: nil)
 
-    /// The model folder inside the asset pack, when the pack is on the device.
+    /// The model folder inside the asset pack, when the pack is on the device. Ask for the
+    /// folder: asking for one file gives a folder holding only that file.
     nonisolated private static var packDirectory: URL? {
         if let memo = packDirectoryMemo.withLock({ $0 }) { return memo }
         var resolved: URL?
         if hasAssetPacks,
-           let file = try? AssetPackManager.shared.url(for: FilePath("\(folderName)/config.json")) {
-            let folder = file.deletingLastPathComponent()
-            resolved = AsrModels.modelsExist(at: folder, version: version) ? folder : nil
+           let folder = try? AssetPackManager.shared.url(for: FilePath(folderName)),
+           AsrModels.modelsExist(at: folder, version: version) {
+            resolved = folder
         }
         if let resolved { packDirectoryMemo.withLock { $0 = resolved } }
         return resolved
@@ -123,7 +125,8 @@ final class SpeechModelStore: ObservableObject {
                     }
                 }
             }
-            if (try? await Self.downloadPack(progress: report)) != nil {
+            if (try? await Self.downloadPack(progress: report)) != nil,
+               await Task.detached(operation: { SpeechModelStore.packDirectory }).value != nil {
                 try? FileManager.default.removeItem(at: Self.cacheDirectory)
                 state = .ready
             } else if !hasCacheCopy {
@@ -167,8 +170,11 @@ final class SpeechModelStore: ObservableObject {
 
     /// Load the model from disk; nil when it isn't there or won't load.
     /// `loadLocal`, not `load`: `load` also fetches a separate 115 MB CTC model.
-    nonisolated static func load() async -> AsrModels? {
-        try? AsrModels.loadLocal(from: directory, version: version)
+    /// CPU only: preparing it for the Neural Engine takes 8 to 20 s, and a 4 s window takes the CPU under 0.1 s.
+    @concurrent nonisolated static func load() async -> AsrModels? {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuOnly
+        return try? AsrModels.loadLocal(from: directory, version: version, configuration: configuration)
     }
 }
 

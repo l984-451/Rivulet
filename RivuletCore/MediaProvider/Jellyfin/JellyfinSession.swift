@@ -205,6 +205,7 @@ enum JellyfinSession {
         if signOutScope != .syncedRemoval {
             CloudSync.shared.signedOut(accountID: account.providerID, identity: nil, scope: signOutScope)
         }
+        SeerrSettings.signedOut(of: .jellyfin)
 
         guard let token, signOutScope.revokesOwnToken(sharedViaICloud: shared && account.userID == vaultID) else { return }
         let client = JellyfinClient(baseURL: account.serverURL, token: token, transport: transport)

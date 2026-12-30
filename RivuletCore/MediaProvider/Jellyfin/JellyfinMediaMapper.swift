@@ -298,6 +298,22 @@ enum JellyfinMediaMapper {
 
     // MARK: - Media source
 
+    /// A title's versions. AIOStreams lists them in the order its user set, which each one keeps.
+    static func mediaSources(
+        _ sources: [JFMediaSource], itemID: String, playSessionID: String?, baseURL: URL, token: String
+    ) -> [MediaSource] {
+        sources.enumerated().map { index, dto in
+            var source = mediaSource(dto, itemID: itemID, playSessionID: playSessionID, baseURL: baseURL, token: token)
+            if dto.aiostreams != nil { source.serverRank = index }
+            return source
+        }
+    }
+
+    /// The id AIOStreams lists a title's versions under when it doesn't search for them on open.
+    static func versionLoaderID(_ sources: [JFMediaSource], itemID: String) -> String? {
+        sources.first { $0.type == "Placeholder" && $0.name == "Load versions" && $0.id != itemID }?.id
+    }
+
     /// `streamURL` is the static file stream: byte ranges, no server work.
     /// `ApiKey=` is not required by /Videos/{id}/stream today but is the one
     /// query-token form 12.x accepts, so the URL keeps working for players
@@ -395,9 +411,9 @@ enum JellyfinMediaMapper {
             directors: people(["Director"]),
             writers: people(["Writer"]),
             chapters: chapters,
-            mediaSources: (dto.mediaSources ?? []).map {
-                mediaSource($0, itemID: itemID, playSessionID: nil, baseURL: baseURL, token: token)
-            },
+            // A placeholder has no file behind it.
+            mediaSources: mediaSources((dto.mediaSources ?? []).filter { $0.type != "Placeholder" },
+                                       itemID: itemID, playSessionID: nil, baseURL: baseURL, token: token),
             // The first internet trailer on YouTube; local trailer files ride `extras`.
             trailerURL: YouTubeTrailer.firstLink((dto.remoteTrailers ?? []).map(\.url)),
             contentRating: dto.officialRating,
@@ -410,7 +426,10 @@ enum JellyfinMediaMapper {
             collections: [],
             extras: trailers.compactMap { extra($0, providerID: providerID, baseURL: baseURL, isTrailer: true) }
                 + specialFeatures.compactMap { extra($0, providerID: providerID, baseURL: baseURL, isTrailer: false) },
-            externalIDs: externalIDs(dto.providerIds)
+            externalIDs: externalIDs(dto.providerIds),
+            versionLoader: versionLoaderID(dto.mediaSources ?? [], itemID: itemID).map {
+                MediaItemRef(providerID: providerID, itemID: $0)
+            }
         )
     }
 

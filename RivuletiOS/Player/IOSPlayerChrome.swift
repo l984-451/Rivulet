@@ -31,6 +31,9 @@ struct IOSPlayerContextualAction {
     let action: () -> Void
     /// Shows a cancel button beside the capsule (the Up Next countdown).
     var cancel: (() -> Void)?
+    /// A Skip leaves the picture after a while; the controls still offer it (#768).
+    var fades = false
+    var requiresControls = false
 }
 
 struct IOSPlayerFailure: Equatable {
@@ -78,7 +81,7 @@ struct IOSPlayerQuality {
 
 /// Touch chrome modelled on the iOS 26 system player: close and PiP top
 /// leading, AirPlay and mute top trailing, transport in the centre, title,
-/// scrubber and menus along the bottom. Always dark. A hardware keyboard gets
+/// scrubber and pickers along the bottom. Always dark. A hardware keyboard gets
 /// Space, Left, Right and Escape; a pointer brings the controls up by moving
 /// and is hidden over the picture while they are down.
 struct IOSPlayerChrome<Video: View, Trailing: View>: View {
@@ -87,6 +90,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     private let isPlaying: Bool
     private let isBusy: Bool
     private let timeline: IOSPlayerTimeline
+    private let startupItemID: String?
+    private let startsWithControlsHidden: Bool
+    private let showsControlsWhileStopped: Bool
     private let rate: Float?
     private let quality: IOSPlayerQuality?
     private let audioTracks: [AetherPlayer.Track]
@@ -97,6 +103,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     private let failure: IOSPlayerFailure?
     private let isMuted: Bool
     private let canPictureInPicture: Bool
+    /// The host has a sheet of its own over the player.
+    private let isCovered: Bool
     private let actions: IOSPlayerChromeActions
     private let liveScrub: IOSLiveScrub?
     private let video: (CGFloat?) -> Video
@@ -105,7 +113,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @State private var chromeVisible = true
+    @State private var chromeVisible: Bool
     /// The capsule its close button hid; it still shows with the controls (#556).
     @State private var hiddenAction: String?
     @State private var hideTask: Task<Void, Never>?
@@ -119,13 +127,18 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @State private var controlInsets = EdgeInsets()
     @State private var controlInsetsSize: CGSize = .zero
     @State private var pointerLocation: CGPoint?
+    @State private var showsSpeedSheet = false
+    @State private var showsQualitySheet = false
     @State private var showsTracksSheet = false
+    /// The controls and status bar hold still under a sheet: on iOS 27.3, dragging a sheet that
+    /// shows the status bar over a player that hides it freezes the app.
+    private var isUnderSheet: Bool { isCovered || showsSpeedSheet || showsQualitySheet || showsTracksSheet }
     /// Search for Subtitles opens its own sheet, so it waits for this one to close.
     @State private var pendingSubtitleSearch: (() -> Void)?
 
     /// - Parameters:
-    ///   - rate: nil hides the speed menu (live).
-    ///   - quality: nil hides the quality menu (live).
+    ///   - rate: nil hides the speed button (live).
+    ///   - quality: nil hides the quality button (live).
     ///   - video: the picture and captions; receives the bottom bar's top edge
     ///     while the chrome is up, so captions can lift above it.
     ///   - trailing: host buttons for the bottom row (Live TV: Channels).
@@ -135,6 +148,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         isPlaying: Bool,
         isBusy: Bool,
         timeline: IOSPlayerTimeline,
+        startupItemID: String? = nil,
+        startsWithControlsHidden: Bool = false,
+        showsControlsWhileStopped: Bool = false,
         rate: Float? = nil,
         quality: IOSPlayerQuality? = nil,
         audioTracks: [AetherPlayer.Track] = [],
@@ -145,6 +161,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         failure: IOSPlayerFailure? = nil,
         isMuted: Bool = false,
         canPictureInPicture: Bool = false,
+        isCovered: Bool = false,
         actions: IOSPlayerChromeActions,
         liveScrub: IOSLiveScrub? = nil,
         @ViewBuilder video: @escaping (CGFloat?) -> Video,
@@ -155,6 +172,11 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         self.isPlaying = isPlaying
         self.isBusy = isBusy
         self.timeline = timeline
+        self.startupItemID = startupItemID
+        self.startsWithControlsHidden = startsWithControlsHidden
+        self.showsControlsWhileStopped = showsControlsWhileStopped
+        _chromeVisible = State(initialValue: !startsWithControlsHidden || showsControlsWhileStopped
+                               || failure != nil || UIAccessibility.isVoiceOverRunning)
         self.rate = rate
         self.quality = quality
         self.audioTracks = audioTracks
@@ -165,6 +187,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         self.failure = failure
         self.isMuted = isMuted
         self.canPictureInPicture = canPictureInPicture
+        self.isCovered = isCovered
         self.actions = actions
         self.liveScrub = liveScrub
         self.video = video
@@ -177,11 +200,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             // Inside the safe area, so it reads the insets around it.
             Color.clear
                 .allowsHitTesting(false)
-                .onGeometryChange(for: ScreenInsets.self) { proxy in
-                    let i = proxy.safeAreaInsets
-                    return ScreenInsets(size: CGSize(width: proxy.size.width + i.leading + i.trailing,
-                                                     height: proxy.size.height + i.top + i.bottom), insets: i)
-                } action: { keepControlInsets($0) }
+                .onGeometryChange(for: ScreenInsets.self) { ScreenInsets($0) } action: { keepControlInsets($0) }
             video(chromeVisible ? bottomBarTop : nil)
                 .ignoresSafeArea()
 
@@ -207,7 +226,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                 ProgressView().controlSize(.large)
             }
 
-            if let contextualAction, failure == nil, chromeVisible || hiddenAction != contextualAction.title {
+            if let contextualAction, failure == nil,
+               chromeVisible || !contextualAction.requiresControls && hiddenAction != contextualAction.title {
                 contextualCapsule(contextualAction)
             }
 
@@ -223,15 +243,30 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
-        .statusBarHidden(!chromeVisible)
+        .statusBarHidden(!chromeVisible && !isUnderSheet)
         .persistentSystemOverlays(chromeVisible ? .automatic : .hidden)
         .animation(.easeInOut(duration: 0.25), value: chromeVisible)
         .onAppear(perform: scheduleHide)
         .onDisappear { hideTask?.cancel() }
+        .onChange(of: isUnderSheet) { scheduleHide() }
         .onChange(of: isPlaying) { _, playing in
-            // Paused keeps the controls up, like the system player.
-            if !playing { chromeVisible = true }
+            if !playing, !startsWithControlsHidden { chromeVisible = true }
             scheduleHide()
+        }
+        .onChange(of: showsControlsWhileStopped) { _, stopped in
+            // Loading can also leave .playing; a pause or finish brings the controls up.
+            if stopped { chromeVisible = true }
+        }
+        .onChange(of: startupItemID) {
+            if startsWithControlsHidden, !voiceOverEnabled, !isUnderSheet {
+                chromeVisible = false
+            }
+        }
+        .onChange(of: voiceOverEnabled) { _, enabled in
+            if enabled {
+                chromeVisible = true
+                hideTask?.cancel()
+            }
         }
         .onChange(of: failure) { _, failure in
             if failure != nil { chromeVisible = true }
@@ -239,6 +274,19 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .onChange(of: contextualAction?.title) { _, title in
             if title == nil { hiddenAction = nil }
         }
+        .task(id: fadingAction) {
+            guard let fadingAction else { return }
+            try? await Task.sleep(for: MarkerSkipMode.buttonFadeDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { hiddenAction = fadingAction }
+        }
+    }
+
+    /// The Skip floating over the picture, which fades. VoiceOver keeps it.
+    private var fadingAction: String? {
+        guard let contextualAction, contextualAction.fades, !chromeVisible, !voiceOverEnabled,
+              hiddenAction != contextualAction.title else { return nil }
+        return contextualAction.title
     }
 
     // MARK: - Layout
@@ -342,9 +390,20 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
 
     private static var bandClearance: CGFloat { 12 }
 
+    /// Rounded: after a rotation SwiftUI's sizes flicker by 1e-13, and taking that for a
+    /// new screen size lays the controls out forever (#984).
     private nonisolated struct ScreenInsets: Equatable, Sendable {
         let size: CGSize
         let insets: EdgeInsets
+
+        init(_ proxy: GeometryProxy) {
+            func round(_ value: CGFloat) -> CGFloat { (value * 100).rounded() / 100 }
+            let i = proxy.safeAreaInsets
+            size = CGSize(width: round(proxy.size.width + i.leading + i.trailing),
+                          height: round(proxy.size.height + i.top + i.bottom))
+            insets = EdgeInsets(top: round(i.top), leading: round(i.leading),
+                                bottom: round(i.bottom), trailing: round(i.trailing))
+        }
     }
 
     private func keepControlInsets(_ screen: ScreenInsets) {
@@ -428,8 +487,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             scrubber
 
             HStack(spacing: 10) {
-                if let rate { speedMenu(rate) }
-                if let quality { qualityMenu(quality) }
+                if let rate { speedButton(rate) }
+                if let quality { qualityButton(quality) }
                 if !audioTracks.isEmpty || !subtitleTracks.isEmpty { tracksButton }
                 trailing()
                 Spacer(minLength: 0)
@@ -508,14 +567,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
     }
 
-    private func speedMenu(_ rate: Float) -> some View {
-        Menu {
-            Picker("Playback Speed", selection: Binding(get: { rate }, set: { value in interact { actions.setRate(value) } })) {
-                ForEach(Self.speeds, id: \.self) { speed in
-                    Text(Self.speedLabel(speed)).tag(speed)
-                }
-            }
-            .pickerStyle(.inline)
+    private func speedButton(_ rate: Float) -> some View {
+        Button {
+            showsSpeedSheet = true
         } label: {
             Text(Self.speedLabel(rate))
                 .font(.subheadline.weight(.semibold).monospacedDigit())
@@ -524,19 +578,16 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Playback speed")
+        .accessibilityValue(Self.speedLabel(rate))
+        .sheet(isPresented: $showsSpeedSheet) {
+            IOSPickSheet(title: "Playback Speed", choices: Self.speeds, selected: rate,
+                         name: Self.speedLabel, onSelect: actions.setRate)
+        }
     }
 
-    private func qualityMenu(_ quality: IOSPlayerQuality) -> some View {
-        Menu {
-            Picker("Quality", selection: Binding(
-                get: { quality.selected },
-                set: { value in interact { actions.selectQuality(value) } }
-            )) {
-                ForEach(quality.choices, id: \.self) { choice in
-                    Text(choice.label).tag(choice)
-                }
-            }
-            .pickerStyle(.inline)
+    private func qualityButton(_ quality: IOSPlayerQuality) -> some View {
+        Button {
+            showsQualitySheet = true
         } label: {
             Text(quality.label)
                 .font(.subheadline.weight(.semibold))
@@ -547,11 +598,14 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Quality")
         .accessibilityValue(quality.label)
+        .sheet(isPresented: $showsQualitySheet) {
+            IOSPickSheet(title: "Quality", choices: quality.choices, selected: quality.selected,
+                         name: \.label, onSelect: actions.selectQuality)
+        }
     }
 
     private var tracksButton: some View {
         Button {
-            hideTask?.cancel()
             showsTracksSheet = true
         } label: {
             Image(systemName: selectedSubtitleID == nil ? "captions.bubble" : "captions.bubble.fill")
@@ -561,7 +615,6 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("Audio and Subtitles")
         .sheet(isPresented: $showsTracksSheet, onDismiss: {
-            scheduleHide()
             pendingSubtitleSearch?()
             pendingSubtitleSearch = nil
         }) {
@@ -704,11 +757,11 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
     }
 
-    /// Hides after 3 s while playing; paused, failed, scrubbing or VoiceOver
-    /// keep the controls up.
+    /// Hides after 3 s while playing; paused, failed, scrubbing, VoiceOver or a
+    /// sheet keep the controls up.
     private func scheduleHide() {
         hideTask?.cancel()
-        guard chromeVisible, isPlaying, failure == nil, !voiceOverEnabled else { return }
+        guard chromeVisible, isPlaying, failure == nil, !voiceOverEnabled, !isUnderSheet else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, scrubValue == nil else { return }
@@ -900,7 +953,39 @@ private struct IOSTracksSheet: View {
     }
 }
 
-/// A track row, or "Off": tapping commits the pick and closes the sheet.
+/// One list of choices, for speed and quality: a sheet for the reason above (#938).
+private struct IOSPickSheet<Choice: Hashable>: View {
+    let title: LocalizedStringKey
+    let choices: [Choice]
+    let selected: Choice
+    let name: (Choice) -> String
+    let onSelect: (Choice) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(choices, id: \.self) { choice in
+                IOSTrackRow(name: name(choice), detail: nil, isSelected: choice == selected) {
+                    onSelect(choice)
+                    dismiss()
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// A track row, "Off", a speed or a quality: tapping commits the pick and closes the sheet.
 private struct IOSTrackRow: View {
     let name: String
     let detail: String?

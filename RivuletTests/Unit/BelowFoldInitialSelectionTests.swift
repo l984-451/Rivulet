@@ -469,6 +469,42 @@ struct BelowFoldInitialSelectionTests {
         #expect(collection.numberOfItems(inSection: 0) == 1)
     }
 
+    /// A title not in the library fills in row by row: the row in use keeps its tile and its place on screen.
+    @Test func rowsArrivingAboveKeepTheFocusedTileInPlace() async throws {
+        let view = BelowFoldCollectionView(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let host = FocusHost(view)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = view.frame
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let people = (1...6).map { MediaPerson(id: "\($0)", name: "Quick \($0)", role: nil, imageURL: nil) }
+        var content = BelowFoldContent()
+        content.detail = makeProvider().detailResult
+        content.cast = people
+        view.show(partial: content)
+        host.setNeedsFocusUpdate()
+        host.updateFocusIfNeeded()
+        let focus = try #require(UIFocusSystem.focusSystem(for: window))
+        try await waitUntil { (focus.focusedItem as? UIView)?.isDescendant(of: view) == true }
+        try await Task.sleep(for: .milliseconds(600))
+        let tile = try #require(focus.focusedItem as? UIView)
+
+        // Other people for the row in use, and two rows above it.
+        content.cast = people.map { MediaPerson(id: "x\($0.id)", name: "Full", role: nil, imageURL: nil) }
+        content.related = (1...8).map { item("r\($0)", .movie) }
+        content.trailers = [BelowFoldTrailer(id: "t", title: "Trailer", artworkURL: nil, durationFormatted: nil,
+                                             playbackKey: nil, providerID: providerID)]
+        view.show(partial: content)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(focus.focusedItem === tile)
+        let frame = tile.convert(tile.bounds, to: window)
+        #expect(abs(frame.midY - window.bounds.midY) < 120, "the focused tile rests at \(frame.midY)")
+        #expect((view.subviews.compactMap { $0 as? UICollectionView }.first)?.numberOfSections == 5)
+    }
+
     private func load(_ view: BelowFoldCollectionView, item: MediaItem, full: Bool) async throws {
         var loaded = false
         if full {

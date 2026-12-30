@@ -20,10 +20,12 @@ nonisolated enum HouseholdDefaults {
     ]
     static let profileKeychainPrefixes = ["plexProfileSession", "plexPin_", "plexProfilePlexToken_"]
 
-    /// Always per Apple TV user: iCloud sync follows that user's Apple account.
+    /// Always per Apple TV user: iCloud sync follows that user's Apple account, and the system
+    /// drops the app icon on a reinstall, which the shared copy survives.
     static let thisUserKeys: Set<String> = [
         SyncCatalog.enabledKey, SyncCatalog.stateKey, SyncCatalog.accountStateKey,
-        SyncCatalog.accountPrintKey, SyncCatalog.heldKey, joinedKey
+        SyncCatalog.accountPrintKey, SyncCatalog.heldKey, joinedKey,
+        AppIcon.storageKey
     ]
     private static let systemPrefixes = ["Apple", "NS", "com.apple.", "SK"]
     /// Any of these means a sign-in or source was set up here. Persisted keys, so they never change.
@@ -105,7 +107,10 @@ nonisolated enum HouseholdDefaults {
     @MainActor private static var defaults: UserDefaults?
     @MainActor private static var domain: String?
     @MainActor private static var sharedFromExistingInstall = false
-    @MainActor private static var lastSaved: String?
+    /// Keychain writes can take seconds, so a routine save waits its turn here, off the main thread.
+    private static let writes = DispatchQueue(label: "com.rivulet.household-defaults", qos: .utility)
+    /// Touched only on `writes`.
+    nonisolated(unsafe) private static var lastSaved: String?
     @MainActor private static var pendingSave: Task<Void, Never>?
 
     @MainActor static var matchSetting: Bool {
@@ -146,7 +151,7 @@ nonisolated enum HouseholdDefaults {
             let change = restored(local: local, shared: shared.values, profilesPerUser: profilesFollowUser)
             for (key, value) in change.set { defaults.set(value, forKey: key) }
             for key in change.remove { defaults.removeObject(forKey: key) }
-            lastSaved = blob
+            writes.sync { lastSaved = blob }
         }
         defaults.set(true, forKey: joinedKey)
         DiagLog.notice(.launch, "Household defaults: \(action), profiles per user \(profilesFollowUser)")
@@ -185,18 +190,29 @@ nonisolated enum HouseholdDefaults {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             pendingSave = nil
-            save()
+            guard let (values, fromExistingInstall) = currentValues() else { return }
+            nonisolated(unsafe) let snapshot = values
+            writes.async { write(snapshot, fromExistingInstall: fromExistingInstall) }
         }
     }
 
+    /// Returns once written, after any save still in the queue.
     @MainActor private static func save() {
-        guard let defaults, let domain,
-              let blob = encode(values: snapshot(defaults.persistentDomain(forName: domain) ?? [:]),
-                                fromExistingInstall: sharedFromExistingInstall),
-              blob != lastSaved else { return }
-        if KeychainHelper.set(blob, forKey: keychainKey) {
-            lastSaved = blob
-            sharedCopyFound = true
-        }
+        guard let (values, fromExistingInstall) = currentValues() else { return }
+        if writes.sync(execute: { write(values, fromExistingInstall: fromExistingInstall) }) { sharedCopyFound = true }
+    }
+
+    @MainActor private static func currentValues() -> (values: [String: Any], fromExistingInstall: Bool)? {
+        guard let defaults, let domain else { return nil }
+        return (snapshot(defaults.persistentDomain(forName: domain) ?? [:]), sharedFromExistingInstall)
+    }
+
+    /// Call on `writes`. True when the Keychain holds a new copy.
+    @discardableResult
+    private static func write(_ values: [String: Any], fromExistingInstall: Bool) -> Bool {
+        guard let blob = encode(values: values, fromExistingInstall: fromExistingInstall),
+              blob != lastSaved, KeychainHelper.set(blob, forKey: keychainKey) else { return false }
+        lastSaved = blob
+        return true
     }
 }

@@ -302,11 +302,24 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     /// header, watchlist check and episode list; Play, then the player). They share one request.
     private let recentReads = RecentReads<PlexMediaContainerWrapper>(lifetime: 10)
 
-    private func recentRead(_ url: URL, authToken: String) async throws -> PlexMediaContainerWrapper {
+    /// `uncheckedURL` is the same read without `checkFiles`, which waits on the disk: a sleeping
+    /// drive would hold the whole answer (#1008), so past 10 s the read goes without it.
+    private func recentRead(_ url: URL, uncheckedURL: URL? = nil, authToken: String) async throws -> PlexMediaContainerWrapper {
         let headers = plexHeaders(authToken: authToken)
         return try await recentReads.value(for: "\(authToken)|\(url.absoluteString)") {
-            try await self.request(url, headers: headers)
+            guard let uncheckedURL else { return try await self.request(url, headers: headers) }
+            do {
+                return try await self.request(url, headers: headers, timeout: 10)
+            } catch let error where Self.fileCheckStalled(error) {
+                return try await self.request(uncheckedURL, headers: headers)
+            }
         }
+    }
+
+    /// The server gave no answer in time, or a server error, rather than a refusal.
+    private static func fileCheckStalled(_ error: Error) -> Bool {
+        if case PlexAPIError.httpError(let status, _) = error { return status >= 500 }
+        return (error as? URLError)?.code == .timedOut
     }
 
     /// Call after anything that changes what the server would answer (watch state, ratings,
@@ -695,15 +708,17 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             // and the Guid array is the only place a Plex-agent item carries one.
             URLQueryItem(name: "includeGuids", value: "1"),
             URLQueryItem(name: "includeReviews", value: "1"),
-            // Without it a version whose file was deleted looks playable (#645).
-            URLQueryItem(name: "checkFiles", value: "1")
         ]
-
+        guard let uncheckedURL = components.url else {
+            throw PlexAPIError.invalidURL
+        }
+        // Without it a version whose file was deleted looks playable (#645).
+        components.queryItems?.append(URLQueryItem(name: "checkFiles", value: "1"))
         guard let url = components.url else {
             throw PlexAPIError.invalidURL
         }
 
-        let container = try await recentRead(url, authToken: authToken)
+        let container = try await recentRead(url, uncheckedURL: uncheckedURL, authToken: authToken)
 
         guard var item = container.MediaContainer.Metadata?.first else {
             throw PlexAPIError.notFound
@@ -2293,8 +2308,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         }
 
         do {
-            let (_, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            _ = try await session.data(for: request)
         } catch {
             // Best-effort — don't block on failure
             print("[Plex] Failed to stop transcode session \(sessionId): \(error.localizedDescription)")
@@ -3435,84 +3449,16 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         return users
     }
 
-    /// Get the access token for a specific server URL using the user's auth token
-    /// This is used after switching users to get a server-specific access token
-    func getServerAccessToken(authToken: String, serverURL: String, serverName: String? = nil) async -> String? {
+    /// Get the access token for the selected server using the user's auth token.
+    /// This is used after switching users to get a server-specific access token.
+    func getServerAccessToken(authToken: String, serverURL: String, machineID: String?,
+                              serverName: String? = nil) async -> String? {
         do {
             let servers = try await getServers(authToken: authToken)
-
-            // Extract the machine identifier from plex.direct URL if present
-            // Format: https://IP.MACHINEID.plex.direct:PORT
-            var targetMachineId: String?
-            if serverURL.contains(".plex.direct") {
-                let components = serverURL.components(separatedBy: ".")
-                if components.count >= 3 {
-                    // The machine ID is the second-to-last component before "plex.direct"
-                    targetMachineId = components[1]
-                }
-            }
-
-            // Find a server that matches
-            for server in servers {
-
-                // Check if machine identifier matches
-                if let targetMachineId = targetMachineId,
-                   let serverMachineId = server.machineIdentifier,
-                   serverMachineId == targetMachineId {
-                    if let accessToken = server.accessToken {
-                        return accessToken
-                    }
-                }
-
-                // Also check by clientIdentifier (sometimes used interchangeably)
-                if let targetMachineId = targetMachineId,
-                   server.clientIdentifier == targetMachineId {
-                    if let accessToken = server.accessToken {
-                        return accessToken
-                    }
-                }
-
-                // Check connections - look for matching plex.direct URL or same host
-                for connection in server.connections ?? [] {
-                    // Direct match
-                    if serverURL == connection.uri {
-                        if let accessToken = server.accessToken {
-                            return accessToken
-                        }
-                    }
-
-                    // Check if connection URI contains the same plex.direct identifier
-                    if let targetMachineId = targetMachineId,
-                       connection.uri.contains(targetMachineId) {
-                        if let accessToken = server.accessToken {
-                            return accessToken
-                        }
-                    }
-
-                    // Partial match for same server
-                    if serverURL.contains(connection.uri) || connection.uri.contains(serverURL) {
-                        if let accessToken = server.accessToken {
-                            return accessToken
-                        }
-                    }
-                }
-
-                // If we found a server with accessToken (last resort - only 1 server in list)
-                if servers.count == 1, let accessToken = server.accessToken {
-                    return accessToken
-                }
-            }
-
-            // A raw-address fallback URL matches no advertised uri: match address and port,
-            // only when one server has them (two LANs can share a private address)
-            // and it carries the selected server's name.
-            if let url = URL(string: serverURL), let host = url.host {
-                let matches = servers.filter { server in
-                    (server.connections ?? []).contains { $0.address == host && $0.port == url.port }
-                }
-                if matches.count == 1, matches[0].name == serverName, let accessToken = matches[0].accessToken {
-                    return accessToken
-                }
+            if let server = Self.serverForAccessToken(
+                in: servers, serverURL: serverURL, machineID: machineID, serverName: serverName),
+               let accessToken = server.accessToken {
+                return accessToken
             }
 
             // No per-server token. The plex.tv token makes PMS treat the user as a
@@ -3523,6 +3469,22 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             DiagLog.error(.profile, "Server access token fetch failed: \(DiagLog.describe(error))")
             return nil
         }
+    }
+
+    /// The server whose token belongs to the selected server: the saved machineIdentifier only.
+    /// With no saved id, one unambiguous uri (else address and port) that carries the saved name.
+    nonisolated static func serverForAccessToken(in servers: [PlexDevice], serverURL: String,
+                                                 machineID: String?, serverName: String?) -> PlexDevice? {
+        if let machineID { return servers.first { $0.machineIdentifier == machineID } }
+        guard let url = URL(string: serverURL), let host = url.host else { return nil }
+        let byURI = servers.filter { server in (server.connections ?? []).contains { $0.uri == serverURL } }
+        let matches = byURI.isEmpty
+            ? servers.filter { server in
+                (server.connections ?? []).contains { $0.address == host && $0.port == url.port }
+            }
+            : byURI
+        guard matches.count == 1, matches[0].name == serverName else { return nil }
+        return matches[0]
     }
 
     /// Switch to a home user profile (validates PIN if protected)

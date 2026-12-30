@@ -7,6 +7,7 @@
 //
 //  Which file of a multi-version item plays. One rule for Plex and every
 //  MediaProvider: 2D before 3D, then resolution tier, dynamic range, bitrate.
+//  A server that keeps the user's own order (AIOStreams) is followed instead.
 //
 
 import Foundation
@@ -27,9 +28,12 @@ nonisolated enum VersionRanking {
         let bitrate: Int
         /// False for a version the server lists but cannot read; never picked while another plays.
         var present = true
+        /// The server's place for this version. Two keys that carry one compare by it alone.
+        var serverRank: Int?
 
         static func < (a: Key, b: Key) -> Bool {
-            (a.is3D ? 0 : 1, a.tier, a.range, a.bitrate) < (b.is3D ? 0 : 1, b.tier, b.range, b.bitrate)
+            if let first = a.serverRank, let second = b.serverRank { return first > second }
+            return (a.is3D ? 0 : 1, a.tier, a.range, a.bitrate) < (b.is3D ? 0 : 1, b.tier, b.range, b.bitrate)
         }
     }
 

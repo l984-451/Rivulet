@@ -41,6 +41,7 @@ final class MusicListingModel: ObservableObject {
     func setSort(_ sort: MusicSort, reversed: Bool = false) { listing.setSort(sort, reversed: reversed) }
     func setFilter(_ filter: MusicListFilter) { listing.setFilter(filter) }
     func setFavoritesOnly(_ on: Bool) { listing.setFavoritesOnly(on) }
+    func setQuery(_ text: String) { listing.setQuery(text) }
     func loadThrough(_ offset: Int) async { await listing.loadThrough(offset) }
     func refresh() { listing.refresh() }
     func playAll(shuffled: Bool) { listing.playAll(shuffled: shuffled) }

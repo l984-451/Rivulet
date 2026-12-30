@@ -316,6 +316,7 @@ final class ShelfRowCell: UICollectionViewCell {
         headerAlpha = 1
         liftedHeader?.transform = .identity
         liftedHeader = nil
+        liftFocus = (nil, 0)
         // Belongs to the row this cell WAS showing; carrying it into a
         // different row would restore focus to an unrelated tile index.
         lastFocusedItemIndex = nil
@@ -517,8 +518,12 @@ final class ShelfRowCell: UICollectionViewCell {
 
     static func clearFocusAppearance(in view: UIView) {
         view.layer.removeAllAnimations()
-        if !view.transform.isIdentity { view.transform = .identity }
-        if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        if let scaled = view as? RestingScaleView {
+            scaled.transform = scaled.resting
+        } else {
+            if !view.transform.isIdentity { view.transform = .identity }
+            if !CATransform3DIsIdentity(view.layer.transform) { view.layer.transform = CATransform3DIdentity }
+        }
         view.motionEffects.forEach { view.removeMotionEffect($0) }
         view.subviews.forEach { clearFocusAppearance(in: $0) }
     }
@@ -744,7 +749,7 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
         if let old = liftedHeader, old !== header {
             animate { old.transform = .identity }
         }
-        liftedHeader = header
+        liftedHeader = nil
         guard let header else { return }
         var overlaps = false
         if let item = focusedItem,
@@ -755,26 +760,29 @@ extension ShelfRowCell: UICollectionViewDataSource, UICollectionViewDelegate {
             let text = header.convert(header.bounds, to: self)
             overlaps = tile.minX < text.maxX && tile.maxX > text.minX
         }
+        // Held only while lifted: the header may be recycled to another row before this one is.
+        if overlaps { liftedHeader = header }
         let transform = overlaps ? CGAffineTransform(translationX: 0, y: -tileKind.focusRise) : .identity
         guard header.transform != transform else { return }
         animate { header.transform = transform }
+    }
+
+    func collectionView(_ collectionView: UICollectionView,
+                        shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
+        allowsFocusMove(from: context.previouslyFocusedIndexPath?.item, to: context.nextFocusedView,
+                        heading: context.focusHeading)
     }
 
     /// Keep a Left press at the window edge from escaping to the sidebar
     /// while older items exist offscreen-left (they're virtualized out of the
     /// focus chain). Mirror of the home's orthogonal-row interceptor: block
     /// the escape, shift the window one pitch, and let the engine re-poll.
-    func collectionView(_ collectionView: UICollectionView,
-                        shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
-        guard context.focusHeading == .left,
-              let prev = context.previouslyFocusedIndexPath,
-              prev.item > 0
+    func allowsFocusMove(from item: Int?, to next: UIView?, heading: UIFocusHeading) -> Bool {
+        guard heading == .left, let item, item > 0,
+              next?.isDescendant(of: rowCollectionView) != true
         else { return true }
-        let nextIsInside = context.nextFocusedView?.isDescendant(of: collectionView) ?? false
-        guard !nextIsInside else { return true }
 
-        setOffset(clampedTo: snappedOffset(toShow: prev.item - 1), animated: false)
-        collectionView.layoutIfNeeded()
+        prepareFocusRestoreLayout(on: item - 1)
         DispatchQueue.main.async { [weak self] in
             self?.setNeedsFocusUpdate()
             self?.updateFocusIfNeeded()

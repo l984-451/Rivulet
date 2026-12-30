@@ -41,6 +41,9 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
     /// The preflighted master for `originalURL`, when the caller holds one;
     /// served instead of refetching (see `PreflightedMaster`).
     private let preflightedMaster: PreflightedMaster?
+    /// Leaves out the Dolby Vision codec, which AVPlayer refuses on a TV without it and for
+    /// profile 7 on any. The init segment must lose its record too (`HLSTrustRelay`).
+    private let hidesDolbyVision: Bool
 
     /// Why the resource loader refused or failed a request, if it did.
     ///
@@ -68,11 +71,12 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
     }
 
     init(metadata: PlexMetadata, headers: [String: String], originalURL: URL,
-         preflightedMaster: PreflightedMaster? = nil) {
+         preflightedMaster: PreflightedMaster? = nil, hidesDolbyVision: Bool = false) {
         self.metadata = metadata
         self.headers = headers
         self.originalScheme = originalURL.scheme ?? "http"
         self.preflightedMaster = preflightedMaster
+        self.hidesDolbyVision = hidesDolbyVision
 
         // Base URL = scheme + host + path (without last component, without query)
         // e.g., "http://server:32400/video/:/transcode/universal/start.m3u8?foo=bar"
@@ -188,6 +192,9 @@ final class HLSManifestEnricher: NSObject, AVAssetResourceLoaderDelegate, @unche
     /// out of here and a silent regression costs the whole session.
     func patchMasterPlaylist(_ manifest: String) -> String {
         var lines = manifest.components(separatedBy: "\n")
+        if hidesDolbyVision {
+            lines = lines.map { $0.replacingOccurrences(of: #",CODECS="dv[^"]*""#, with: "", options: .regularExpression) }
+        }
 
         // 1. Inject audio track metadata
         let audioTag = buildAudioTag()

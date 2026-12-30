@@ -40,6 +40,14 @@ final class VersionRankingTests: XCTestCase {
         XCTAssertEqual(VersionRanking.choose(.source("3d"), from: [named3D, flat])?.id, "3d")
     }
 
+    func test_serverRank_beatsEveryRuleOfOurs() {
+        var first = source("first", height: 720, bitrate: 1), second = source("second", height: 2160, bitrate: 9)
+        first.serverRank = 0
+        second.serverRank = 1
+        XCTAssertEqual(VersionRanking.ordered([second, first]).map(\.id), ["first", "second"])
+        XCTAssertEqual(VersionRanking.choose(.best, from: [second, first])?.id, "first")
+    }
+
     func test_is3D_name() {
         for name in ["Avatar 3D (2009)", "Movie.3D.HSBS.mkv", "Movie (SBS)", "Movie - MVC", "movie.htab.mkv"] {
             XCTAssertTrue(VersionRanking.is3D(name: name), name)
@@ -113,6 +121,16 @@ final class VersionRankingTests: XCTestCase {
         let selection = VersionRanking.select(.best, in: media)
         XCTAssertEqual(selection.media.first?.id, 2)
         XCTAssertEqual(selection.serverIndex, 1)
+        XCTAssertEqual(VersionRanking.select(.source("1"), in: media).media.first?.id, 2)
+    }
+
+    func test_select_skipsATrashedVersionWithoutCheckFiles() throws {
+        // Hub and list answers carry `deletedAt` but no `exists` (measured on PMS 1.43.5, #1037).
+        let media = try plexMedia("""
+        [{"id":1,"videoResolution":"4k","bitrate":9000,"deletedAt":1798464000,"Part":[{"id":1,"key":"/a"}]},
+         {"id":2,"videoResolution":"1080","bitrate":2000,"Part":[{"id":2,"key":"/b"}]}]
+        """)
+        XCTAssertEqual(VersionRanking.select(.best, in: media).media.first?.id, 2)
         XCTAssertEqual(VersionRanking.select(.source("1"), in: media).media.first?.id, 2)
     }
 

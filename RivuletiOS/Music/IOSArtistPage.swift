@@ -12,6 +12,7 @@ struct IOSArtistPage: View {
     @State private var bioExpanded = false
     @State private var sort: MusicSort = .year
     @State private var reversed = false
+    @State private var query = ""
     @AppStorage("iosMusicLayout.artistAlbums") private var layout = "grid"
     @ObservedObject private var now = IOSMusicNowState.shared
 
@@ -23,7 +24,8 @@ struct IOSArtistPage: View {
             default: (a.sortTitle ?? a.title).localizedStandardCompare(b.sortTitle ?? b.title) == .orderedAscending
             }
         }
-        return reversed ? albums.reversed() : albums
+        let ordered = reversed ? albums.reversed() : albums
+        return query.isEmpty ? ordered : ordered.filter { $0.title.localizedStandardContains(query) }
     }
 
     var body: some View {
@@ -42,6 +44,7 @@ struct IOSArtistPage: View {
             if detail == nil { IOSMusicStatus(isLoading: !failed, failed: failed, isEmpty: false) { Task { await load() } } }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text("Search Albums"))
         .toolbar { toolbar }
         .task { await load() }
         .onDisappear { MusicActions.cancelPendingPlay() }
@@ -112,6 +115,7 @@ struct IOSArtistPage: View {
                                 .frame(width: 110)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu { IOSMusicArtistMenu(artist: similar) }
                     }
                 }
                 .scrollTargetLayout()

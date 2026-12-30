@@ -191,6 +191,10 @@ enum SettingsDescriptorStore {
             icon: "star.leadinghalf.filled",
             description: "Choose the one rating shown at the top of a movie or show's details. If a title doesn't have the rating you choose, Rotten Tomatoes is shown instead."
         ),
+        "upcomingEpisodes": SettingDescriptor(
+            icon: "calendar",
+            description: "Lists a TV show's next episodes, with their air dates, after the ones you have."
+        ),
         "themeMusic": SettingDescriptor(
             icon: "music.note",
             description: "Plays a show's theme song quietly on its details."
@@ -276,6 +280,46 @@ enum SettingsDescriptorStore {
             icon: "hifispeaker.2",
             description: "Keeps the height channels of object-based soundtracks, lossless over HDMI. Some soundtracks need 7.1.4 or 9.1.6."
         ),
+        "seerrServer": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Request movies and shows you don't have through your Seerr server, from Search and from their pages."
+        ),
+        "seerrAddress": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Seerr's address, such as 192.168.1.10:5055 or https://seerr.example.com."
+        ),
+        "seerrSignInPlex": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with the Plex account in use. Requests follow that user's rights in Seerr."
+        ),
+        "seerrSignInQuickConnect": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Shows a code to enter in Jellyfin > Settings > Quick Connect on a device that's already signed in. No password to type."
+        ),
+        "seerrSignInJellyfin": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with a Jellyfin or Emby user name and password."
+        ),
+        "seerrSignedIn": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "The Seerr user requests are made as. They follow that user's rights and may wait for approval."
+        ),
+        "seerrSignOut": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the Seerr session on this Apple TV."
+        ),
+        "seerrAPIKey": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in as Seerr's admin with the key from Settings > General in Seerr. Requests are approved automatically."
+        ),
+        "seerrCheck": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Checks the address and the sign-in."
+        ),
+        "seerrRemove": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the address, the session and the API key on this Apple TV."
+        ),
         "upscaleLowResolution": SettingDescriptor(
             icon: "sparkles.tv",
             description: "Sharpens SD and 720p video with Apple's machine learning upscaler. Uses more power, and stops if the Apple TV can't keep up. HDR, Dolby Vision and Live TV are not changed."
@@ -302,7 +346,7 @@ enum SettingsDescriptorStore {
         ),
         UniversalPlayerViewModel.hidePlaybackControlsOnStartKey: SettingDescriptor(
             icon: "play.rectangle",
-            description: "Choose whether the playback controls appear when a video starts."
+            description: "Choose whether the playback controls appear when a video starts or resumes."
         ),
         "skipLength": SettingDescriptor(
             icon: "forward.fill",
@@ -312,9 +356,17 @@ enum SettingsDescriptorStore {
             icon: "backward.fill",
             description: "How far a single Left press skips back during playback."
         ),
+        "beforeMovies": SettingDescriptor(
+            icon: "film.stack",
+            description: "Choose whether trailers and custom pre-rolls play before Plex movies."
+        ),
         "cinemaTrailers": SettingDescriptor(
             icon: "film.stack",
-            description: "On Plex, plays trailers and your server's pre-roll video before a movie you start from the beginning. Your server's Cinema Trailers settings choose what plays."
+            description: "Plays cinema trailers chosen by your Plex Media Server before starting a movie."
+        ),
+        "playMoviePreRolls": SettingDescriptor(
+            icon: "film",
+            description: "Play custom movie pre-roll videos configured on your Plex Media Server before starting a movie."
         ),
         "atTheCredits": SettingDescriptor(
             icon: "rectangle.stack",
@@ -735,6 +787,7 @@ enum SettingsDescriptorStore {
     /// call `UIColor(_:)`. These are the same system colors either way.
     static func pageInfo(for page: SettingsPage) -> (icon: String, color: UIColor) {
         switch page {
+        case .seerr: return ("tray.and.arrow.down.fill", .systemIndigo)
         case .root: return ("gearshape.fill", .systemGray)
         case .appearance: return ("paintbrush.fill", .systemPurple)
         case .playback: return ("play.fill", .systemBlue)
@@ -760,7 +813,7 @@ enum SettingsDescriptorStore {
         case .profilePickerPicker: return ("person.2.circle", .systemBlue)
         case .skipModePicker: return ("forward.end", .systemBlue)
         case .creditsPicker: return ("list.and.film", .systemPurple)
-        case .cinemaTrailersPicker: return ("film.stack", .systemPurple)
+        case .beforeMovies, .cinemaTrailersPicker: return ("film.stack", .systemPurple)
         case .skipIntervalPicker: return ("forward.fill", .systemBlue)
         case .skipBackIntervalPicker: return ("backward.fill", .systemBlue)
         case .heightSpeakersPicker: return ("hifispeaker.2", .systemCyan)

@@ -62,6 +62,7 @@ nonisolated struct EmbyUser: Decodable, Sendable {
 
     nonisolated struct Configuration: Decodable, Sendable {
         let latestItemsExcludes: [EmbyID]?
+        let hidePlayedInLatest: Bool?
     }
 
     nonisolated struct Policy: Decodable, Sendable {
@@ -144,6 +145,7 @@ nonisolated struct EmbyItem: Decodable, Sendable {
     let extraType: String?
     let container: String?
     let localTrailerCount: Int?
+    let partCount: Int?
     let specialFeatureCount: Int?
     /// Internet trailers (YouTube links from TMDB), asked for by `detailFields`.
     let remoteTrailers: [EmbyRemoteTrailer]?

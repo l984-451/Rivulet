@@ -86,7 +86,7 @@ struct MacGeneralSettingsView: View {
                 Task {
                     await MacArtworkCache.shared.clear()
                     URLCache.shared.removeAllCachedResponses()
-                    await PlexThumbnailService.shared.clearAllCache()
+                    PlexThumbnailService.shared.clearAllCache()
                     ArtworkTitleCheck.clearDisk()
                     await browse.watchStateDidChange()
                     isClearing = false

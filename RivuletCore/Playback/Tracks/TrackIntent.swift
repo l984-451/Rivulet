@@ -367,7 +367,9 @@ enum TrackIntentResolver {
 
             // 1. + hearingImpaired + codec, then text or image like the codec
             if let codec, !codec.isEmpty {
-                let sameHI = base.filter { $0.isHearingImpaired == hearingImpaired }
+                // No track with the picked SDH flag: the picked format still counts (#1016).
+                let matching = base.filter { $0.isHearingImpaired == hearingImpaired }
+                let sameHI = matching.isEmpty ? base : matching
                 if let exact = sameHI.first(where: { TrackCodec.matches($0.codec, codec) }) { return exact }
                 let image = TrackCodec.isImageSubtitle(codec)
                 if let kind = sameHI.first(where: { TrackCodec.isImageSubtitle($0.codec) == image }) { return kind }

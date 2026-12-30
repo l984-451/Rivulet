@@ -55,6 +55,7 @@ final class PlexSession: ObservableObject {
             MusicQueue.shared.clear()
             PlexExtraServers.shared.clear()
             self?.clearContent()
+            self?.browse.forgetSavedHome()
             // The registry drops the Plex servers, and Home shows whatever else is signed in.
             Task { await self?.authChanged() }
         }
@@ -435,10 +436,13 @@ final class PlexSession: ObservableObject {
     }
 
     static func directPlayURL(serverURL: String, token: String, partKey: String) -> URL? {
-        guard let base = URL(string: serverURL),
-              var components = URLComponents(url: base.appending(path: partKey), resolvingAgainstBaseURL: false) else {
+        // An online trailer's key carries its own query, which `appending(path:)` would encode into the path.
+        let key = partKey.split(separator: "?", maxSplits: 1)
+        guard let base = URL(string: serverURL), let path = key.first,
+              var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false) else {
             return nil
         }
+        if key.count == 2 { components.percentEncodedQuery = String(key[1]) }
         var query = components.queryItems ?? []
         query.append(URLQueryItem(name: "X-Plex-Token", value: token))
         query.append(URLQueryItem(name: "X-Plex-Client-Identifier", value: PlexAPI.clientIdentifier))

@@ -23,6 +23,9 @@ struct MacDetailHeader: View {
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    /// Seerr's state for a title not in the library; nil otherwise or when Seerr is off.
+    @State private var request: SeerrRequestModel?
+    @State private var findingVersions = false
 
     private var height: CGFloat { min(max(width * 0.42, 380), 640) }
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
@@ -59,7 +62,17 @@ struct MacDetailHeader: View {
         .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
         .task(id: item.ref) { await loadWatchlistState() }
         .task(id: [detail?.item.ref, playTarget?.ref]) { await loadVersions() }
+        .task(id: item.ref) { await loadSeerr() }
+        .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+            Task { await loadSeerr() }
+        }
         .onReceive(watchlist.$watchlistItems.dropFirst()) { _ in Task { await loadWatchlistState() } }
+    }
+
+    private func loadSeerr() async {
+        guard let model = SeerrRequestModel(item: item) else { request = nil; return }
+        request = model
+        await model.load()
     }
 
     private var metadataItems: [String] {
@@ -100,6 +113,8 @@ struct MacDetailHeader: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
+            // A title not in the library: Request in Play's place.
+            if let request { MacSeerrRequestButton(model: request) }
             if canPlay {
                 playButton
                 if let target = playTarget, target.isInProgress {
@@ -107,7 +122,11 @@ struct MacDetailHeader: View {
                         Label("From Beginning", systemImage: "arrow.counterclockwise")
                     }
                 }
-                if !versionOptions.isEmpty { versionMenu }
+                if let subject = versionSubject, subject.versionLoader != nil {
+                    findVersionsButton(subject)
+                } else if let subject = versionSubject, !versionOptions.isEmpty {
+                    MacVersionMenu(options: versionOptions, subject: subject.item)
+                }
                 if item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
                         if actions.preparingID == MacActions.shuffleID(providerID: item.ref.providerID, itemID: item.ref.itemID) {
@@ -120,8 +139,9 @@ struct MacDetailHeader: View {
                     .accessibilityLabel("Shuffle")
                 }
             }
-            // A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS.
-            if item.isMetadataOnly, browse.supportsWatchlist(item) {
+            // A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS,
+            // unless Seerr is showing Request in Play's place.
+            if item.isMetadataOnly, request == nil, browse.supportsWatchlist(item) {
                 watchlistButton
             } else if browse.supportsWatchlist(item) {
                 let onList = onList ?? false
@@ -197,29 +217,24 @@ struct MacDetailHeader: View {
         .opacity(playTarget == nil && isLoading ? 0.6 : 1)
     }
 
-    /// Plays one of the title's files, or another copy's, instead of the best one.
-    private var versionMenu: some View {
-        let options = versionOptions
-        return Menu {
-            ForEach(Array(zip(options.indices, VersionPicker.labels(for: options))), id: \.0) { index, label in
-                Button(label) { pick(options[index]) }
+    /// Asks a server that holds a title's versions back; the menu takes this button's place.
+    private func findVersionsButton(_ subject: MediaItemDetail) -> some View {
+        Button {
+            findingVersions = true
+            Task {
+                let loaded = await VersionPicker.loadVersions(of: subject)
+                findingVersions = false
+                if let loaded, versionSubject?.item.ref == subject.item.ref { versionSubject = loaded }
             }
         } label: {
-            Label("Version", systemImage: "square.stack.3d.up")
+            if findingVersions {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Find Versions", systemImage: "square.stack.3d.up")
+            }
         }
-        .fixedSize()
-        .help("Play a different version")
-    }
-
-    private func pick(_ option: VersionPicker.Option) {
-        guard let subject = versionSubject?.item else { return }
-        switch VersionPicker.pick(option, playTarget: nil, shown: subject) {
-        case .version(let id): playback.play(subject, sourceID: id)
-        case .item(let copy, let id):
-            // The copy carries this page's resume point when that is further in.
-            let offset = copy.userState.viewOffset
-            playback.play(copy, sourceID: id, startOffset: offset > 0 ? offset : nil)
-        }
+        .disabled(findingVersions)
+        .help("Find Versions")
     }
 
     /// Versions' files first, then the other libraries' and servers' copies.

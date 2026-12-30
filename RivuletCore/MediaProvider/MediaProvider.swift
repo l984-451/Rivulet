@@ -112,6 +112,11 @@ protocol MediaProvider: Sendable, Identifiable {
     /// One page of a row's See All grid, through `hub.pagingKey`. Default (and a row with no key):
     /// the row's own items as the only page.
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem>
+    /// The same page for the row itself, without what the server keeps out of the row (Jellyfin and Emby
+    /// can hide watched titles from Recently Added). Default: `hubPage`.
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem>
+    /// The rows `rowPage` continues group episodes, so an episode's card stands for its show. Default: false.
+    var rowsGroupByShow: Bool { get }
     /// The server's items for these titles, in title order, each once, at most `limit`, each carrying the
     /// matched ids in `externalIDs`. Home's heroes and Discover. Default: none.
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem]
@@ -241,6 +246,10 @@ protocol MediaProvider: Sendable, Identifiable {
     /// Best effort: a backend without the data returns an empty value.
     func playbackExtras(for itemRef: MediaItemRef, sourceID: String?) async -> PlaybackExtras
 
+    /// The later files of `source` when the title is split into parts (Jellyfin and Emby pt1/pt2), as items
+    /// of their own. Empty for one file, on Plex (its stacks come in the item's Parts) and on failure.
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef]
+
     /// Server-made scrub stills for the version (Jellyfin trickplay), or nil. Default: nil.
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)?
 
@@ -251,6 +260,7 @@ protocol MediaProvider: Sendable, Identifiable {
 extension MediaProvider {
     func themeVideoURL(for itemRef: MediaItemRef) async throws -> URL? { nil }
     func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong? { nil }
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] { [] }
 
     func resolveStream(for itemRef: MediaItemRef, sourceID: String?, maxBitrate: Int?,
                        startTime: TimeInterval) async throws -> StreamInfo {
@@ -325,6 +335,8 @@ extension MediaProvider {
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
         PagedResult(items: page.offset == 0 ? hub.items : [], total: hub.items.count, nextPage: nil)
     }
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> { try await hubPage(hub, page: page) }
+    var rowsGroupByShow: Bool { false }
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem] { [] }
     func imageURL(_ url: URL, width: Int, height: Int) -> URL { url }
     func logoURL(for item: MediaItem) async -> URL? {

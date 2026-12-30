@@ -30,6 +30,8 @@ extension ProviderPlayback {
     /// that won't transcode plays the file.
     func reloaded(quality choice: StreamingQuality, plan forced: StreamPlan?, at time: TimeInterval,
                   tracks: TrackPicks? = nil) async throws -> ProviderPlayback {
+        // A split title plays its files as they are.
+        guard stack == nil else { return self }
         var next = self
         let sourceID = stream.source.id
         var settled = quality

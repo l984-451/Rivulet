@@ -147,7 +147,8 @@ extension PlexPlaybackRequest {
     /// True when Plex stacks the playing version from several files (#399). A transcode or a
     /// download plays the first file only, so those stay single.
     var isStacked: Bool {
-        !isLocal && providerPlayback == nil && (item.Media?.first?.Part?.count ?? 0) > 1
+        if let providerPlayback { return !isLocal && providerPlayback.stack != nil }
+        return !isLocal && (item.Media?.first?.Part?.count ?? 0) > 1
     }
 
     /// `checkFiles=1` marked the playing version's file gone. A hint for the failure message only:
@@ -158,7 +159,9 @@ extension PlexPlaybackRequest {
 
     /// Every file of a stacked title, nil for one file or when a file has no length.
     var stackedParts: StackedParts<StackedPartFile>? {
-        guard isStacked, plan == .original, let parts = item.Media?.first?.Part else { return nil }
+        guard isStacked, plan == .original else { return nil }
+        if let providerPlayback { return providerPlayback.stack }
+        guard let parts = item.Media?.first?.Part else { return nil }
         var files: [(file: StackedPartFile, duration: TimeInterval?)] = []
         for part in parts {
             guard let key = part.key, let file = PlexSession.directPlayURL(serverURL: serverURL, token: token, partKey: key)
@@ -174,14 +177,7 @@ extension PlexPlaybackRequest {
         if let localSidecars { return localSidecars }
         if let providerPlayback {
             // A provider's sidecars are its external tracks, with their own URL and auth.
-            guard plan == .original else { return [] }
-            return providerPlayback.stream.source.subtitleTracks.filter { !$0.isEmbedded }.compactMap { track in
-                guard let url = track.externalURL else { return nil }
-                return SubtitleSidecar(
-                    url: url, name: track.extendedTitle ?? track.title, language: track.language,
-                    isForced: track.isForced, isHearingImpaired: track.isHearingImpaired,
-                    isDefault: track.isDefault, formatHint: track.codec)
-            }
+            return plan == .original ? providerPlayback.stream.source.sidecarSubtitles : []
         }
         guard plan == .original, let streams = (part ?? item.Media?.first?.Part?.first)?.Stream else { return [] }
         return streams.filter { $0.isSubtitle && $0.key != nil }.compactMap { stream in

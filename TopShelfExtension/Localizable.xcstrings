@@ -21,6 +21,12 @@
             "value" : "Continuer à regarder"
           }
         },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжить просмотр"
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -53,6 +59,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ajouts récents"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Недавно добавленные"
           }
         },
         "zh-Hans" : {
@@ -93,6 +105,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "S%1$lld, É%2$lld · %3$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld сез. %2$lld сер. · %3$@"
           }
         },
         "zh-Hans" : {

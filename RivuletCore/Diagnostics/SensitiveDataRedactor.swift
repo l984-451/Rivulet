@@ -35,6 +35,7 @@ nonisolated enum SensitiveDataRedactor {
         "apikey",
         "x-api-key",
         "access_token",
+        "secret",
         "refresh_token",
         "mac",
         "signature",

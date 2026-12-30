@@ -28,6 +28,7 @@ struct MacPlaybackSettingsView: View {
     @AppStorage(AutoplayCountdown.storageKey) private var autoplayCountdown = AutoplayCountdown.fiveSeconds.rawValue
     @AppStorage(AutoplayLimit.storageKey) private var autoplayLimit = AutoplayLimit.off.rawValue
     @AppStorage(CinemaExtras.countKey) private var cinemaTrailers = 0
+    @AppStorage(CinemaExtras.preRollsKey) private var playPreRolls = CinemaExtras.defaultPlayPreRolls
     @AppStorage(MusicAudioProcessor.loudnessLevelingKey) private var loudnessLeveling = false
 
     var body: some View {
@@ -90,12 +91,15 @@ struct MacPlaybackSettingsView: View {
             }
 
             Section {
-                Picker("Trailers Before Movies", selection: $cinemaTrailers) {
+                Picker("Trailers", selection: $cinemaTrailers) {
                     Text("Off").tag(0)
                     ForEach(CinemaExtras.countOptions.dropFirst(), id: \.self) { Text("\($0)").tag($0) }
                 }
+                Toggle("Play Pre-Rolls", isOn: $playPreRolls)
+            } header: {
+                Text("Before Movies")
             } footer: {
-                Text("Plays trailers and pre-roll videos from your Plex server's Cinema Trailers settings before a movie that starts from the beginning.")
+                Text("Play trailers and pre-rolls from your Plex server when starting a movie from the beginning.")
             }
 
             Section {

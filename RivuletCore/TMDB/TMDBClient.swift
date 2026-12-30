@@ -264,6 +264,19 @@ final class TMDBClient: @unchecked Sendable {
         return merged.isEmpty ? nil : merged
     }
 
+    /// The season holding a show's next dated episode; nil when TMDB has none (an ended show) or fails.
+    func airingSeason(showTmdbId: Int) async -> TMDBSeason? {
+        struct Details: Decodable {
+            struct Next: Decodable { let season_number: Int }
+            let next_episode_to_air: Next?
+        }
+        guard let details: Details = try? await request(endpoint: "tmdb/details/\(showTmdbId)", type: .tv),
+              let next = details.next_episode_to_air else { return nil }
+        return try? await request(endpoint: "tmdb/season/\(showTmdbId)", queryItems: [
+            URLQueryItem(name: "season", value: String(next.season_number)),
+        ])
+    }
+
     /// Regulars first, guests; dedupe by person id (a regular also
     /// appear in guest_stars for some shows).
     static func mergedEpisodeCast(_ response: TMDBEpisodeCreditsResponse) -> [TMDBCredit] {

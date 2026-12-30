@@ -67,6 +67,19 @@ final class JellyfinClientTests: XCTestCase {
         } catch { XCTFail("got \(error)") }
     }
 
+    /// A reverse proxy with the server down, or a server still starting.
+    func test_gatewayErrors_mapToUnreachable() async {
+        for status in [502, 503, 504] {
+            server.reset()
+            server.respond("/UserViews", status: status)
+            do {
+                let _: JFQueryResult = try await client().get("UserViews")
+                XCTFail("expected a throw for \(status)")
+            } catch MediaProviderError.unreachable {
+            } catch { XCTFail("\(status) -> \(error)") }
+        }
+    }
+
     func test_post_acceptsEmpty204() async throws {
         server.respond("/Sessions/Playing", status: 204)
         try await client().post("Sessions/Playing")

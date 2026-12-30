@@ -13,7 +13,7 @@
 import Foundation
 
 struct StreamInfo: Sendable {
-    let source: MediaSource
+    var source: MediaSource
     let playSessionID: String?
     /// false during HLS transcode where tracks come from the manifest, not from MediaSource fields.
     let trackInfoAvailable: Bool

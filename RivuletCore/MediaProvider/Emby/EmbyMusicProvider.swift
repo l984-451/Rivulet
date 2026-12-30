@@ -295,7 +295,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
             }
             if let playSession {
                 let device: String
-                if let found = EmbyProvider.queryValue("DeviceId", in: transcode) { device = found } else { device = await client.deviceID }
+                if let found = EmbyProvider.queryValue("DeviceId", in: transcode) { device = found } else { device = client.deviceID }
                 provider.transcodeSessions.withLock { $0[playSession] = device }
             }
             url = transcode
@@ -386,6 +386,7 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
     static func filterItems(_ filter: MusicFilter, sort: MusicSort = .title, type: ListType = .track) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
         if let genreID = filter.genreID { items.append(URLQueryItem(name: "GenreIds", value: genreID)) }
+        if let query = filter.query { items.append(URLQueryItem(name: "SearchTerm", value: query)) }
         var flags: [String] = []
         if filter.favoritesOnly { flags.append("IsFavorite") }
         if sort == .mostPlayed, type == .track { flags.append("IsPlayed") }

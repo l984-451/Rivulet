@@ -23,6 +23,7 @@ final class ExpandedDetailContainerView: UIView {
     var onScrollProgress: ((CGFloat) -> Void)?
     /// Forwarded up to the host VC to present the About popups.
     var onSelectSynopsis: ((MediaItemDetail) -> Void)?
+    var onSelectUpcoming: ((UpcomingEpisode) -> Void)?
     var onSelectAdvisory: ((ContentAdvisory) -> Void)?
 
     // MARK: - Layout constants
@@ -390,6 +391,7 @@ final class ExpandedDetailContainerView: UIView {
             }
         }
         belowFoldCollection.onSelectSynopsis = { [weak self] d in self?.onSelectSynopsis?(d) }
+        belowFoldCollection.onSelectUpcoming = { [weak self] e in self?.onSelectUpcoming?(e) }
         belowFoldCollection.onSelectAdvisory = { [weak self] a in self?.onSelectAdvisory?(a) }
 
         // Logo + season pills sit ABOVE the collection (content scrolls under).

@@ -196,6 +196,30 @@ nonisolated struct PlexNumber: Codable, Sendable {
     }
 }
 
+/// An optional Int that some servers send as a string ("26").
+@propertyWrapper
+nonisolated struct PlexLenientInt: Codable, Hashable, Sendable {
+    var wrappedValue: Int?
+
+    init(wrappedValue: Int?) { self.wrappedValue = wrappedValue }
+
+    init(from decoder: Decoder) throws {
+        wrappedValue = try PlexNumber(from: decoder).value.flatMap(Int.init(exactly:))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(wrappedValue)
+    }
+}
+
+nonisolated extension KeyedDecodingContainer {
+    /// A wrapped property is decoded as required, so a missing key needs this.
+    func decode(_ type: PlexLenientInt.Type, forKey key: Key) throws -> PlexLenientInt {
+        try decodeIfPresent(type, forKey: key) ?? PlexLenientInt(wrappedValue: nil)
+    }
+}
+
 nonisolated struct PlexStreamListWrapper: Codable, Sendable {
     let MediaContainer: Inner
     nonisolated struct Inner: Codable, Sendable {

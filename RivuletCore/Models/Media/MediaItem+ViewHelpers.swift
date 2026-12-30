@@ -72,3 +72,12 @@ extension MediaItem {
         return String(localized: "S\(String(format: "%02d", s))E\(String(format: "%02d", e))")
     }
 }
+
+extension AttributedString {
+    /// A summary led by a bold label ("S2, E4"), for one `Text` instead of two joined with `+`.
+    init(boldPrefix prefix: String, _ text: String) {
+        var bold = AttributedString(prefix)
+        bold.inlinePresentationIntent = .stronglyEmphasized
+        self = bold + AttributedString(text)
+    }
+}

@@ -35,4 +35,6 @@ struct MusicFilter: Sendable, Hashable {
     var favoritesOnly = false
     /// Flips the sort's natural direction (title A to Z, date and year newest first, most played first). Random ignores it.
     var reversed = false
+    /// Words the title starts with, as the list's search field. Plex matches artists' names on tracks too.
+    var query: String?
 }

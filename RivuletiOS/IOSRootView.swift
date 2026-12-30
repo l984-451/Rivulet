@@ -14,8 +14,14 @@ struct IOSRootView: View {
     @AppStorage("iosLastTab") private var lastTab = "home"
     private var selectedTab: String {
         get { sceneTab ?? lastTab }
-        nonmutating set { sceneTab = newValue; lastTab = newValue }
+        nonmutating set {
+            if newValue != selectedTab { leftTab = (selectedTab, .now) }
+            sceneTab = newValue
+            lastTab = newValue
+        }
     }
+    /// The tab last switched away from, and when.
+    @State private var leftTab: (tab: String, at: Date)?
     /// The tab after Home: Discover, or the library picked in Account > Library.
     @AppStorage(IOSSecondTab.key) private var secondTab = IOSSecondTab.discover
     @AppStorage(IOSSecondTab.titleKey) private var secondTabStoredTitle = ""
@@ -183,6 +189,9 @@ struct IOSRootView: View {
             switch phase {
             case .background:
                 backgroundedAt = .now
+                // The app switcher snapshots at other widths, and a popover that lost its
+                // tab bar item to one crashes when it is presented again.
+                showingLibraryMenu = false
             case .active:
                 // The one foreground trigger: re-test a connection left for a while, then refetch stale content.
                 let longAway = backgroundedAt.map { Date.now.timeIntervalSince($0) > 5 * 60 } ?? false
@@ -218,6 +227,7 @@ struct IOSRootView: View {
         // library tabs vanish, and the one in use folds into the Library tab. Back at
         // regular width it returns to its own tab.
         .onChange(of: showsSidebarLibraries) { _, sidebar in
+            showingLibraryMenu = false
             if sidebar { placeLibraryTab() } else { foldSidebarTab() }
         }
         // Without Plex there is no Discover tab, at launch or after signing out: Home takes its place.
@@ -316,15 +326,30 @@ struct IOSRootView: View {
         }
     }
 
+    /// The selected tab, or Home while that one is hidden: selecting a hidden tab crashes UIKit,
+    /// at launch too (RIVULET-FN). `selectedTab` keeps it, so a tab still loading comes back.
+    private var shownTab: String {
+        let hidden = selectedTab == "live-tv" && !showsLiveTV || selectedTab == "discover" && !showsSecondTab
+        return hidden ? "home" : selectedTab
+    }
+
     /// The tab view's selection. Only a tap in the tab bar or sidebar writes through it; the
     /// root's own switches set `selectedTab`. Under the top bar, a tap on Library, from another
     /// tab or on Library itself, also opens the library menu. That item is the whole section and
     /// selects whichever of its tabs was picked last, so any of them counts.
     private var tabSelection: Binding<String> {
-        Binding(get: { selectedTab }, set: { tab in
+        Binding(get: { shownTab }, set: { tab in
             // The tab view reports its starting selection once, unchanged, on first appearance.
-            let startup = !tabViewReported && tab == selectedTab
+            let startup = !tabViewReported && tab == shownTab
             tabViewReported = true
+            // Home standing in for a hidden tab is not a pick.
+            if startup, tab != selectedTab { return }
+            // As the portrait sidebar closes on a pick, the tab view writes back the library just left,
+            // then the new one again (#983). Neither is a tap.
+            if let leftTab, Self.isSidebarTab(leftTab.tab), Self.isSidebarTab(selectedTab),
+               tab == leftTab.tab || tab == selectedTab, Date.now.timeIntervalSince(leftTab.at) < 0.5 {
+                return
+            }
             // A library the user dragged into the top bar is its own item: it selects, no menu.
             let ownItem = tabCustomization[tab: tab].tabBarVisibility == .visible
             if !startup, !ownItem, tab == "library" || Self.isSidebarTab(tab), showsSidebarLibraries, tabBarPlacement == .topBar {

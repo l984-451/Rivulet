@@ -68,6 +68,8 @@ struct MacDetailView: View {
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(pastArt ? .visible : .hidden, for: .windowToolbar)
         .toolbar {
+            // With no title drawn, only a spacer keeps Refresh at the trailing end.
+            ToolbarSpacer(.flexible)
             ToolbarItem {
                 Button { Task { await load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r", modifiers: [.command, .shift])

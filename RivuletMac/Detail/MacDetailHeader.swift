@@ -75,10 +75,18 @@ struct MacDetailHeader: View {
                 // Mirrored and blurred under the glass sidebar, as in the Apple TV app. The art only:
                 // the title block is laid over it after, so it never runs under the sidebar.
                 .backgroundExtensionEffect()
-            HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 16) {
                 titleBlock.frame(maxWidth: 560, alignment: .leading)
-                Spacer(minLength: 24)
-                credit
+                // The credit gives way to the buttons, then their labels do, so none is cut short.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .bottom) {
+                        buttons(actionRow)
+                        Spacer(minLength: 24)
+                        credit
+                    }
+                    buttons(actionRow)
+                    buttons(actionRow.labelStyle(.iconOnly))
+                }
             }
             .padding(.horizontal, MacMetrics.pageMargin)
             .padding(.bottom, 32)
@@ -166,8 +174,14 @@ struct MacDetailHeader: View {
                 .foregroundStyle(.white.opacity(0.8))
                 .lineLimit(1)
             }
-            actionRow.padding(.top, 8)
-            if let target = playTarget, target.id != item.id, let code = target.episodeCode {
+        }
+    }
+
+    /// The buttons at their own width, over the episode Play starts unless the synopsis names it.
+    private func buttons(_ row: some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            row.fixedSize()
+            if summary?.prefix == nil, let target = playTarget, target.id != item.id, let code = target.episodeCode {
                 Text([code, target.title].joined(separator: " · "))
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.75))
@@ -279,7 +293,7 @@ struct MacDetailHeader: View {
                 }
             }
             if item.isPlayable, browse.canDownload(item) {
-                MacDownloadButton(item: item)
+                MacDownloadButton(item: item).buttonBorderShape(.circle)
             }
             // Its actions (watched, refresh metadata) need the title on a server.
             if !item.isMetadataOnly {

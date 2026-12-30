@@ -5,6 +5,17 @@
 	<key>AVInitialRouteSharingPolicy</key>
 	<string>LongFormAudio</string>
 	<!-- Apple-hosted asset packs (the speech model), fetched by AssetPackExtension. -->
+	<!-- tvOS wants alternate icons as an array of image stack names; actool's setting writes
+	     iOS's dictionary form, which App Store Connect rejects (ITMS-90471). -->
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundleAlternateIcons</key>
+		<array>
+			<string>AppIconSimpleColor</string>
+			<string>AppIconSimpleWhite</string>
+			<string>AppIconPixel</string>
+		</array>
+	</dict>
 	<key>BAAppGroupID</key>
 	<string>group.com.bain.Rivulet</string>
 	<key>BAHasManagedAssetPacks</key>

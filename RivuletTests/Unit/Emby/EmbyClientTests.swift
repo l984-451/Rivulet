@@ -45,6 +45,17 @@ final class EmbyClientTests: XCTestCase {
         XCTAssertEqual(server.headerProblems, [])
     }
 
+    private struct DecodeThread: Decodable, Sendable {
+        let isMain: Bool
+        init(from decoder: Decoder) throws { isMain = pthread_main_np() != 0 }
+    }
+
+    func test_get_decodesOffTheMainThread() async throws {
+        server.respond("/Items", body: "{}")
+        let decoded: DecodeThread = try await client().get("Items")
+        XCTAssertFalse(decoded.isMain)
+    }
+
     // MARK: - URLs
 
     func test_url_neverAddsOrStripsEmbyPrefix() async throws {
@@ -110,6 +121,12 @@ final class EmbyClientTests: XCTestCase {
                            status: 500, body: EmbyLiveFixtures.sqliteBody)
         await assertThrows(.backendSpecific(underlying: "Emby HTTP 500 on Users/u/Views: \(EmbyLiveFixtures.htmlEscapedBody4_8_11Plain)"),
                            status: 500, body: EmbyLiveFixtures.htmlEscapedBody4_8_11)
+    }
+
+    func test_gatewayErrors_mapToUnreachable() async {
+        for status in [502, 503, 504] {
+            await assertThrows(.unreachable, status: status, body: "Bad Gateway")
+        }
     }
 
     func test_plainText_decodesEntitiesOnce() {

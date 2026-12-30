@@ -321,8 +321,16 @@ final class PlexNetworkManagerURLTests: XCTestCase {
         XCTAssertFalse(urlString.contains("maxVideoBitrate="))
         XCTAssertFalse(urlString.contains("videoResolution=720x480"))
         XCTAssertTrue(urlString.contains("videoResolution=4096x2160"))
-        XCTAssertTrue(urlString.contains("directPlay=1"))
         XCTAssertTrue(urlString.contains("audioBitrate=1024"))
+    }
+
+    /// PMS refuses `start.m3u8` once it has decided on direct play, and answers 400
+    /// with a subtitle selected. `directStream=1` is what keeps the video copied.
+    func testBuildHLSDirectPlayURLAsksForARemuxNotDirectPlay() {
+        let q = query(networkManager.buildHLSDirectPlayURL(
+            serverURL: testServerURL, authToken: testAuthToken, ratingKey: testRatingKey))
+        XCTAssertEqual(q["directPlay"], "0")
+        XCTAssertEqual(q["directStream"], "1")
     }
 
     // MARK: - Quality Step Cap Tests

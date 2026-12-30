@@ -474,7 +474,7 @@ final class SearchTabBarCell: UICollectionViewCell {
 // MARK: - Top Results card
 
 /// A Top Results card, as the Apple TV app's search draws them: a frosted rounded card with the
-/// poster on the left, the title (two lines) and a grey detail line. A guide programme says whether
+/// poster on the left, the title (two lines) and a grey detail line. A guide program says whether
 /// it is on now in red; its image keeps the 2:3 slot without being cropped (`showLive`).
 @MainActor
 final class SearchLockupCell: UICollectionViewCell {
@@ -482,7 +482,7 @@ final class SearchLockupCell: UICollectionViewCell {
     static let height: CGFloat = 184
 
     private let card = UIView()
-    /// The 2:3 slot: a colour field, the artwork, and for a guide programme its channel's logo.
+    /// The 2:3 slot: a colour field, the artwork, and for a guide program its channel's logo.
     private let slot = UIView()
     private let field = UIImageView()
     private let thumbnail = UIImageView()
@@ -610,9 +610,9 @@ final class SearchLockupCell: UICollectionViewCell {
         }
     }
 
-    /// A guide programme in the 2:3 slot, never cropped: a portrait image (a real poster) fills
+    /// A guide program in the 2:3 slot, never cropped: a portrait image (a real poster) fills
     /// it; a wide one is shown whole across the slot on a colour field of itself, with the
-    /// channel's logo in the band below; with no programme image, the logo on its own field. The
+    /// channel's logo in the band below; with no program image, the logo on its own field. The
     /// image's own shape decides, since many guides declare no icon sizes.
     private func showLive(_ live: LiveSearchResult) {
         let program = live.featured.program
@@ -621,7 +621,7 @@ final class SearchLockupCell: UICollectionViewCell {
         guard begin(key: "live|\(art?.absoluteString ?? "")|\(channelLogo?.absoluteString ?? "")") else { return }
         imageTask = Task { [weak self] in
             guard let art else {
-                // No programme image: the channel's logo, whole, on a field of its colours.
+                // No program image: the channel's logo, whole, on a field of its colours.
                 guard let channelLogo else { return }
                 async let field = LiveCardCell.colorField(for: channelLogo)
                 let image = await ImageCacheManager.shared.image(for: channelLogo)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
-// Home row section headers. `.swiftUIInfiniteRow`: 31pt semibold, white 0.55 (MediaRowMetrics).
-// `.swiftUIWatchlist`: 30pt bold, full white. Neither shows a count.
+// Home row section headers. `.swiftUIInfiniteRow`: 31pt semibold, white 0.49 (MediaRowMetrics).
+// `.pageTitle`, a collection page's own title: 30pt bold, full white. Neither shows a count.
 
 import UIKit
 
@@ -12,7 +12,7 @@ final class HubHeaderView: UICollectionReusableView {
 
     enum Style {
         case swiftUIInfiniteRow
-        case swiftUIWatchlist
+        case pageTitle
     }
 
     private let titleLabel = UILabel()
@@ -82,7 +82,7 @@ final class HubHeaderView: UICollectionReusableView {
         case .swiftUIInfiniteRow:
             titleLabel.font = MediaRowMetrics.headerFont
             titleLabel.textColor = color ?? MediaRowMetrics.headerColor
-        case .swiftUIWatchlist:
+        case .pageTitle:
             titleLabel.font = .systemFont(ofSize: MediaRowMetrics.sectionTitleSize, weight: .bold)
             titleLabel.textColor = .white
         }

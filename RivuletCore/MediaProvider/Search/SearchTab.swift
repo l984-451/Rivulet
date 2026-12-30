@@ -26,7 +26,7 @@ nonisolated enum SearchTab: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .topResults: .all
         case .movies: .movies
-        case .shows: .shows
+        case .shows: .series
         case .episodes: .episodes
         case .liveTV: nil
         }

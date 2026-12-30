@@ -54,8 +54,8 @@ class PlayerContainerViewController: UIViewController {
     private var upNextEpisodesCache: [PlexMetadata] = []
 
     /// The end-of-episode Up Next page. Built on first use and added above
-    /// every other chrome layer while `postVideoState != .hidden`; removed
-    /// (not just hidden) when it goes away so its buttons cannot hold focus.
+    /// every other chrome layer while `postVideoState == .showingEpisodeSummary`;
+    /// removed (not just hidden) when it goes away so its buttons cannot hold focus.
     private var postVideoOverlay: PostVideoOverlayView?
     /// Darkens the video behind the Up Next card, as `chromeScrim` does behind the rail.
     private var postVideoScrim: SideScrimView?
@@ -190,6 +190,10 @@ class PlayerContainerViewController: UIViewController {
 
             let railView = PlayerRailView()
             let bar = PlayerProgressBarView()
+            let initialChromeAlpha: CGFloat = vm.showControls ? 1 : 0
+            chromeScrim.alpha = initialChromeAlpha
+            railView.alpha = initialChromeAlpha
+            bar.alpha = initialChromeAlpha
             let proxy = ScrubberFocusProxyView()
             let pill = SkipPillButton()
             // Alpha-driven visibility (see applyChromeVisibility): alpha 0 also
@@ -423,6 +427,8 @@ class PlayerContainerViewController: UIViewController {
     /// out when no HDMI handshake is coming.
     private func fadeOutThenDismiss(animated flag: Bool, completion: (() -> Void)?) {
         isFadingOut = true
+        // Home is behind this exit: fetch its Continue Watching now, so the row is current when it shows.
+        Task { await PlexDataStore.shared.refreshContinueWatchingBeforeReturn() }
 
         // Reset display criteria at the start of the fade so the HDMI handshake
         // runs behind it. Without this the engine drops them in `engine.stop()`,
@@ -725,7 +731,7 @@ class PlayerContainerViewController: UIViewController {
         vm.$playbackState
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak vm] state in
-                guard let self, let vm else { return }
+                guard let self, vm != nil else { return }
                 let loading = state == .loading || state == .idle
                 // Startup can pass through a split-second .paused before
                 // the first .playing; the paused presentation (indicator,
@@ -1555,7 +1561,9 @@ class PlayerContainerViewController: UIViewController {
     /// Mount or unmount the Up Next page and hand it focus. The focus update is
     /// required: `preferredFocusEnvironments` alone changes nothing.
     private func applyPostVideoState(_ state: PostVideoState) {
-        if state != .hidden {
+        // `.loading` hides chrome alone: the card and scrim mount together with a
+        // real card, so the last episode never raises a scrim for a fetch that finds nothing (#497).
+        if state == .showingEpisodeSummary {
             let overlay = postVideoOverlay ?? makePostVideoOverlay()
             if overlay.superview == nil {
                 let scrim = SideScrimView()
@@ -1672,7 +1680,9 @@ class PlayerContainerViewController: UIViewController {
         // lasts one visit (an open panel still counts as in the rail).
         if railVisible && !railWasVisible { rail?.resetFocusMemory() }
         railWasVisible = railVisible
-        let paused = vm.playbackState == .paused && !ambient && hasPlayedSinceLoad
+        // Without the pause screen a pause keeps the picture at full brightness, as in the Apple TV app.
+        let pausedDim = vm.playbackState == .paused && !ambient && hasPlayedSinceLoad
+            && UniversalPlayerViewModel.pauseScreenEnabled
         // The pause screen carries the title and the time left, so nothing of
         // the chrome stays up under it.
         let scrubberVisible = chromeVisible
@@ -1715,9 +1725,9 @@ class PlayerContainerViewController: UIViewController {
             remoteInput.cancelPendingPress()
         }
 
-        // The skip pill: over the video while the controls are hidden (unless Menu
-        // dismissed it), in the rail's tool row while they are up (#556).
-        let skipAvailable = vm.showsSkipPill && !isLoading && !ambient && vm.postVideoState == .hidden
+        // The skip pill: over the video while the controls are hidden (until Menu
+        // or its fade hides it), in the rail's tool row while they are up (#556).
+        let skipAvailable = vm.showsSkipPill && (!isLoading || vm.isPlayingCinemaExtra) && !ambient && vm.postVideoState == .hidden
         let pillInRail = skipAvailable && railVisible && !paneOpen
         let skipVisible = pillInRail || (skipAvailable && !chromeVisible && !vm.skipPillDismissed)
         let pillHomeChanged = pillInRail == (rail?.skipPillSlot.isHidden ?? !pillInRail)
@@ -1726,6 +1736,7 @@ class PlayerContainerViewController: UIViewController {
         let ownsFocus = vm.skipPillOwnsFocus
         let ownershipChanged = ownsFocus != lastSkipPillOwnsFocus
         lastSkipPillOwnsFocus = ownsFocus
+        vm.updateSkipPillFade()
 
         // The panel anchors to the rail, so it goes when the rail does.
         if !railVisible {
@@ -1737,7 +1748,7 @@ class PlayerContainerViewController: UIViewController {
             (progressBar, scrubberVisible && !paneOpen ? 1 : 0),
             (rail, railAlpha),
             (skipPill, skipVisible ? 1 : 0),
-            (pausedDimView, paused ? 1 : 0),
+            (pausedDimView, pausedDim ? 1 : 0),
             // The pause screen covers the frame the captions belong to (#428).
             (captionOverlay, ambient ? 0 : 1),
         ]
@@ -1775,7 +1786,13 @@ class PlayerContainerViewController: UIViewController {
         // Model alpha is now 1 for a visible pill, so the engine will accept it
         // as a focus target. Re-resolve toward/away from the pill (or off the
         // anchor) exactly once.
-        if ownershipChanged || anchorNeedsFocusUpdate {
+        // While a clip opens, Skip is the one control that works, so it takes focus.
+        let skipLandsInRail = pillHomeChanged && pillInRail && isLoading
+        if skipLandsInRail, let skipPill {
+            rail?.setFocusLanding(skipPill)
+            vm.enterControlsFocus()
+        }
+        if ownershipChanged || anchorNeedsFocusUpdate || skipLandsInRail {
             setNeedsFocusUpdate()
             updateFocusIfNeeded()
         }
@@ -2021,6 +2038,7 @@ extension PlayerContainerViewController: PlayerRemoteInputHost {
     var playbackFailed: Bool { viewModel?.playbackState.isFailed ?? true }
     var descriptionUp: Bool { descriptionOverlay != nil }
     var controlsVisible: Bool { viewModel?.showControls ?? false }
+    var startsWithControlsHidden: Bool { viewModel?.startsWithControlsHidden ?? false }
     var controlsFocusActive: Bool { viewModel?.controlsFocusActive ?? false }
     var controlsOwnFocus: Bool { viewModel.map { $0.controlsFocusActive || $0.isRailPanelOpen } ?? false }
     var scrubberFocused: Bool { scrubberProxy?.isFocused == true }
@@ -2119,7 +2137,7 @@ extension PlayerContainerViewController: PlayerRemoteInputHost {
                 vm.closePostVideo()
             } else if vm.skipCountdownSeconds > 0 {
                 vm.cancelSkipCountdown()
-            } else if vm.skipPillOwnsFocus {
+            } else if vm.skipPillOwnsFocus, vm.playbackState != .loading {
                 vm.dismissSkipPill()
             } else {
                 return false

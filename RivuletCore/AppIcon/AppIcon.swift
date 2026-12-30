@@ -3,7 +3,8 @@
 
 import Foundation
 
-/// The home screen icons. The system remembers the chosen one, so nothing is stored here.
+/// The home screen icons. The choice is kept here too: asking the system blocks the main thread
+/// for seconds on some Apple TVs, so it is asked once per install.
 @MainActor
 enum AppIcon: String, CaseIterable, Identifiable {
     case standard, simpleColour, simpleWhite, pixel
@@ -29,12 +30,19 @@ enum AppIcon: String, CaseIterable, Identifiable {
         }
     }
 
+    nonisolated static let storageKey = "appIcon"
+
     static var current: AppIcon {
-        allCases.first { $0.assetName == HostPlatform.alternateIconName() } ?? .standard
+        if let saved = UserDefaults.standard.string(forKey: storageKey).flatMap(AppIcon.init) { return saved }
+        let name = HostPlatform.alternateIconName()
+        let icon = allCases.first { $0.assetName == name } ?? .standard
+        UserDefaults.standard.set(icon.rawValue, forKey: storageKey)
+        return icon
     }
 
     func apply() {
-        guard HostPlatform.alternateIconName() != assetName else { return }
+        guard AppIcon.current != self else { return }
         HostPlatform.setAlternateIconName(assetName)
+        UserDefaults.standard.set(rawValue, forKey: Self.storageKey)
     }
 }

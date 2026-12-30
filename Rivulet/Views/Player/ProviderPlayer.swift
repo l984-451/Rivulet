@@ -41,11 +41,11 @@ enum ProviderPlayer {
     /// Play `item` from its own provider. A show or a season resolves to the
     /// episode Play means first, the same way the Plex path does. `playQueue`
     /// is the playlist `item` starts. `configure` sees the view model before it
-    /// presents (Watch Together).
+    /// presents (Watch Together). `startIsTitleTime`: as in `PlaybackStart`.
     @MainActor
     static func play(_ item: MediaItem, fromBeginning: Bool, sourceID: String? = nil,
                      playQueue: PlayQueue<PlaylistEntry>? = nil, explicitStartOffset: TimeInterval? = nil,
-                     configure: ((UniversalPlayerViewModel) -> Void)? = nil,
+                     startIsTitleTime: Bool = false, configure: ((UniversalPlayerViewModel) -> Void)? = nil,
                      from presenter: UIViewController, onDismiss: (() -> Void)?,
                      onFailedToStart: (() -> Void)? = nil) {
         guard let provider = MediaProviderRegistry.shared.provider(for: item.ref.providerID) else {
@@ -92,8 +92,8 @@ enum ProviderPlayer {
                 let (art, thumb) = await loadingImages
                 let viewModel = UniversalPlayerViewModel(
                     providerPlayback: playback,
-                    startOffset: explicitStartOffset ?? startOffset(detailOffset: playback.detail.item.userState.viewOffset,
-                                                                   fromBeginning: fromBeginning),
+                    startOffset: explicitStartOffset.map { startIsTitleTime ? $0 : playback.titleTime($0) }
+                        ?? startOffset(detailOffset: playback.detail.item.userState.viewOffset, fromBeginning: fromBeginning),
                     playQueue: playQueue,
                     loadingArtImage: art,
                     loadingThumbImage: thumb,

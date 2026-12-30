@@ -43,11 +43,14 @@ enum MemoryDiagnostics {
     private static var observer: NSObjectProtocol?
 
     /// Current memory numbers: `footprint_mb` is what jetsam measures; `available_mb` is the headroom left.
+    /// While playing, also the route and content tags (`playback_route`, `content_*`), since log rows lack scope tags.
     static func snapshot() -> [String: Any] {
-        [
+        var data: [String: Any] = [
             "footprint_mb": DiagnosticsHistory.footprintMB(),
             "available_mb": Int(os_proc_available_memory() / 1_048_576),
         ]
+        data.merge(AppHangContext.playbackFields) { current, _ in current }
+        return data
     }
 
     /// Hooks the memory warning. Call once, after Sentry starts.

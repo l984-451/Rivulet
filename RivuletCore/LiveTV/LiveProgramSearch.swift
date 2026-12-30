@@ -5,7 +5,7 @@
 //  LiveProgramSearch.swift
 //  Rivulet
 //
-//  Search over the loaded guide: one result per programme title and start
+//  Search over the loaded guide: one result per program title and start
 //  time, with every channel airing it then. Local only, no source is asked: what
 //  the guide has not loaded yet is not found. Data only; each app draws the
 //  results its own way.
@@ -13,7 +13,7 @@
 
 import Foundation
 
-/// One airing of a programme: when it starts, and every channel showing it then (a simulcast).
+/// One airing of a program: when it starts, and every channel showing it then (a simulcast).
 nonisolated struct LiveSearchResult: Identifiable, Sendable, Hashable {
     struct Airing: Sendable, Hashable {
         let program: UnifiedProgram
@@ -27,7 +27,7 @@ nonisolated struct LiveSearchResult: Identifiable, Sendable, Hashable {
 
     /// The airing the result is drawn from: the first channel in the lineup.
     var featured: Airing { airings[0] }
-    /// The same programme at the same time on other channels.
+    /// The same program at the same time on other channels.
     var otherAirings: ArraySlice<Airing> { airings.dropFirst() }
 
     func isOnNow(at now: Date) -> Bool {
@@ -37,6 +37,12 @@ nonisolated struct LiveSearchResult: Identifiable, Sendable, Hashable {
     /// Starts after `now`. Neither this nor `isOnNow` once it has ended: a page left open keeps
     /// such a result out of both rows.
     func isUpcoming(at now: Date) -> Bool { featured.program.startTime > now }
+
+    /// The result without `channelIDs`, nil when no other channel shows it.
+    func leavingOut(channelIDs: Set<String>) -> LiveSearchResult? {
+        let others = airings.filter { !channelIDs.contains($0.channel.id) }
+        return others.isEmpty ? nil : LiveSearchResult(id: id, airings: others)
+    }
 
     /// The Live TV card: the channel and what is on it while the featured airing is on, else the
     /// airing's start. `moreChannels` says how many other channels show it then.
@@ -61,9 +67,9 @@ nonisolated enum LiveProgramSearch {
     /// What besides the title a search looks in. The title is always searched.
     struct Fields: OptionSet, Sendable, Hashable {
         let rawValue: Int
-        /// The programme's episode title (XMLTV `<sub-title>`).
+        /// The program's episode title (XMLTV `<sub-title>`).
         static let episodeTitles = Fields(rawValue: 1 << 0)
-        /// The programme's description (XMLTV `<desc>`).
+        /// The program's description (XMLTV `<desc>`).
         static let descriptions = Fields(rawValue: 1 << 1)
 
         static let episodeTitlesKey = "liveTVSearchEpisodeTitles"
@@ -87,7 +93,7 @@ nonisolated enum LiveProgramSearch {
     }
 
     /// The guide grouped by title, each searched text normalized once. Rebuilt when the guide or
-    /// the fields change, not per query: normalizing every programme on every keystroke is what
+    /// the fields change, not per query: normalizing every program on every keystroke is what
     /// this avoids.
     struct Index: Sendable {
         fileprivate struct IndexedAiring: Sendable {
@@ -160,6 +166,11 @@ nonisolated enum LiveProgramSearch {
         matches(query, in: index, now: now, limit: limit).map(\.result)
     }
 
+    @concurrent static func searchInBackground(_ query: String, in index: Index, now: Date,
+                                               limit: Int) async -> [LiveSearchResult] {
+        search(query, in: index, now: now, limit: limit)
+    }
+
     /// `search`, with where each result matched.
     static func matches(_ query: String, in index: Index, now: Date = Date(),
                         limit: Int = resultLimit) -> [(result: LiveSearchResult, field: MatchField)] {
@@ -180,19 +191,21 @@ nonisolated enum LiveProgramSearch {
         for (order, entry) in index.entries.enumerated() {
             var field = MatchField.title
             var best = rank(entry.normalized)
-            var matching = entry.airings
+            // Only what has not ended, so a past episode's match cannot hide a later airing's.
+            let airings = entry.airings.filter { $0.airing.program.endTime > now }
+            var matching = airings
             if best < .wordPrefix {
                 // The best field any airing matches in, and only the airings matching there.
-                let byEpisode = entry.airings.map { rank($0.episodeTitle) }
-                let byDescription = entry.airings.map { rank($0.description) }
+                let byEpisode = airings.map { rank($0.episodeTitle) }
+                let byDescription = airings.map { rank($0.description) }
                 if let top = byEpisode.max(), top >= .wordPrefix {
                     field = .episodeTitle
                     best = top
-                    matching = entry.airings.indices.filter { byEpisode[$0] >= .wordPrefix }.map { entry.airings[$0] }
+                    matching = airings.indices.filter { byEpisode[$0] >= .wordPrefix }.map { airings[$0] }
                 } else if let top = byDescription.max(), top >= .wordPrefix {
                     field = .description
                     best = top
-                    matching = entry.airings.indices.filter { byDescription[$0] >= .wordPrefix }.map { entry.airings[$0] }
+                    matching = airings.indices.filter { byDescription[$0] >= .wordPrefix }.map { airings[$0] }
                 } else {
                     continue
                 }
@@ -258,6 +271,7 @@ final class LiveProgramSearcher {
     }
 
     private let store: LiveTVDataStore
+    private var channelIndex: (key: LiveTVDataStore.ProgramSearchToken, value: LiveChannelSearch.Index)?
     private var index: (key: IndexKey, value: LiveProgramSearch.Index)?
     /// The build in flight. Searches that arrive meanwhile wait for it instead of starting their
     /// own, and an older build finishing late never replaces a newer index.
@@ -275,7 +289,19 @@ final class LiveProgramSearcher {
                 limit: Int = LiveProgramSearch.resultLimit) async -> [LiveSearchResult] {
         guard hasGuide else { return [] }
         let key = IndexKey(guide: store.programSearchToken, fields: LiveProgramSearch.Fields.current)
-        return LiveProgramSearch.search(query, in: await index(for: key), now: now, limit: limit)
+        return await LiveProgramSearch.searchInBackground(query, in: await index(for: key), now: now, limit: limit)
+    }
+
+    /// Channels whose name, call sign or number matches, best first.
+    func channels(_ query: String) async -> [UnifiedChannel] {
+        guard !store.channels.isEmpty else { return [] }
+        let key = store.programSearchToken
+        if channelIndex?.key != key {
+            let built = await LiveChannelSearch.indexInBackground(store.channels)
+            channelIndex = (key, built)
+        }
+        guard let index = channelIndex?.value else { return [] }
+        return await LiveChannelSearch.searchInBackground(query, in: index)
     }
 
     private func index(for key: IndexKey) async -> LiveProgramSearch.Index {

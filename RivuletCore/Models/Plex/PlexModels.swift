@@ -21,7 +21,7 @@ enum PlexAPI: Sendable {
     /// Host-injected, defaulting to the tvOS app's values. The iOS app
     /// overrides both at launch (RivuletiOSApp.init), before any request is
     /// built. Injection rather than `#if os(...)` because shared code carries
-    /// no platform conditionals (CLAUDE.md, Platform Boundary), and rather
+    /// no platform conditionals (Docs/agent/platform-boundary.md), and rather
     /// than `UIDevice.systemName` because that reports "iPadOS" on some iPad
     /// versions and "iOS" on others — Plex would see one app as two platforms.
     static var deviceName = "Apple TV"
@@ -243,6 +243,29 @@ nonisolated struct PlexMediaContainerWrapper: Codable, Sendable {
     var MediaContainer: PlexMediaContainer
 }
 
+extension PlexMediaContainer {
+    /// A server sends `librarySectionID` as a number. Plex Discover (metadata.provider.plex.tv)
+    /// sends the section's type there instead ("movie"), which names no section here; reading it
+    /// strictly rejected the whole answer.
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        size = try c.decodeIfPresent(Int.self, forKey: .size)
+        totalSize = try c.decodeIfPresent(Int.self, forKey: .totalSize)
+        librarySectionID = c.lenientInt(forKey: .librarySectionID)
+        librarySectionTitle = try c.decodeIfPresent(String.self, forKey: .librarySectionTitle)
+        Metadata = try c.decodeIfPresent([PlexMetadata].self, forKey: .Metadata)
+        Hub = try c.decodeIfPresent([PlexHub].self, forKey: .Hub)
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// A number sent as a number or as numeric text; anything else reads as absent.
+    nonisolated func lenientInt(forKey key: Key) -> Int? {
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
+        return (try? decodeIfPresent(String.self, forKey: key)).flatMap { $0.flatMap(Int.init) }
+    }
+}
+
 /// Container for extras API response
 nonisolated struct PlexExtrasMediaContainer: Codable, Sendable {
     var size: Int?
@@ -356,8 +379,12 @@ nonisolated struct PlexMedia: Codable, Sendable {
     let container: String?
     let videoFrameRate: String?
     let Part: [PlexPart]?
-    /// A version the server still lists but whose file is gone (known only after `checkFiles=1`).
-    var isMissing: Bool { Part?.contains { $0.exists == false || $0.accessible == false } == true }
+    /// Set while a deleted version waits in the server's trash. Every answer has it, `checkFiles` or not.
+    var deletedAt: PlexLenientText? = nil
+    /// A version the server still lists but whose file is gone: in the trash, or marked by `checkFiles=1`.
+    var isMissing: Bool {
+        deletedAt?.value != nil || Part?.contains { $0.exists == false || $0.accessible == false } == true
+    }
     // Photo EXIF, on item requests: "f/1.6", "1/5", and ISO as a string. Lenient, as every video shares this type.
     var make: PlexLenientText? = nil
     var model: PlexLenientText? = nil

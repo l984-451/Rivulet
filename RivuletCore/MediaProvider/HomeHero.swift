@@ -33,10 +33,10 @@ nonisolated enum HomeHero {
         var lists: [[MediaItem]] = []
         for source in HeroSources.Source.allCases where sources.contains(source) {
             switch source {
-            case .trending: lists.append(trending)
+            case .trending: lists.append(trending.filter(isUnwatched))
             case .continueWatching: lists.append(continueWatching.prefix(HomeFeed.railLimit).filter(hasBackdrop))
             case .recentlyAdded: lists.append(recentlyAdded(shelves, isRowHidden: isRowHidden))
-            case .watchlist: lists.append(watchlist)
+            case .watchlist: lists.append(watchlist.filter(isUnwatched))
             case .favoriteMovies, .favoriteShows:
                 let kind: MediaLibrary.LibraryKind = source == .favoriteShows ? .shows : .movies
                 lists.append(roundRobin(PersonalRows.favoriteItems(personal, kind)).filter(hasBackdrop))
@@ -45,13 +45,18 @@ nonisolated enum HomeHero {
         lists += heroPins.map { PersonalRows.playlistItems(personal, $0).filter(hasBackdrop) }
         let mixed = mix(lists)
         if !mixed.isEmpty { return mixed }
-        return trending.isEmpty ? rowItems(shelves) : trending
+        // Never blank because everything is watched: trending's unwatched, else all of it.
+        let fresh = trending.filter(isUnwatched)
+        return !fresh.isEmpty ? fresh : trending.isEmpty ? rowItems(shelves) : trending
     }
+
+    /// Library-backed sources leave out a title with nothing left to watch.
+    static func isUnwatched(_ item: MediaItem) -> Bool { !item.isFullyWatched }
 
     /// One item from each recently added row in turn, so no library's additions bury another's.
     static func recentlyAdded(_ shelves: [MediaHub], isRowHidden: (MediaHub) -> Bool = { _ in false }) -> [MediaItem] {
         let rows = shownOrAll(shelves.filter { $0.id.lowercased().contains("recentlyadded") }, isHidden: isRowHidden)
-        return roundRobin(rows.map { Array($0.items.prefix(HomeFeed.railLimit)) }).filter(hasBackdrop)
+        return roundRobin(rows.map { Array($0.items.filter(isUnwatched).prefix(HomeFeed.railLimit)) }).filter(hasBackdrop)
     }
 
     /// The rows Home shows; all of them when every one is hidden, so the hero can stand in for the rows (#597).
@@ -153,6 +158,8 @@ final class HomeHeroSources {
             }
             return await group.reduce(into: [Int: [MediaItem]]()) { $0[$1.0] = $1.1 }
         }
-        return Array(HomeHero.deduplicated(HomeHero.roundRobin(providers.indices.map { lists[$0] ?? [] })).prefix(HomeHero.cap))
+        let found = HomeHero.deduplicated(HomeHero.roundRobin(providers.indices.map { lists[$0] ?? [] }))
+        // Watched titles go last, so the cap keeps the unwatched and Home can still fall back to them.
+        return Array((found.filter(HomeHero.isUnwatched) + found.filter { !HomeHero.isUnwatched($0) }).prefix(HomeHero.cap))
     }
 }

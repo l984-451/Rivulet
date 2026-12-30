@@ -174,6 +174,14 @@ final class LiveProgramSearchTests: XCTestCase {
         XCTAssertEqual(found.first?.field, .description)
     }
 
+    func test_anEndedEpisodeTitleMatch_doesNotHideALaterDescriptionMatch() {
+        let epg = ["a": [episode("a", "Travel", subtitle: "Paris", description: nil, from: -600, to: -60),
+                         episode("a", "Travel", subtitle: "Rome", description: "From Paris to Rome", from: 60, to: 600)]]
+        let found = search("paris", channels: [channel("a", number: 1)], epg: epg, fields: [.episodeTitles, .descriptions])
+        XCTAssertEqual(found.map(\.result.featured.program.subtitle), ["Rome"])
+        XCTAssertEqual(found.map(\.field), [.description])
+    }
+
     func test_titleMatchesRankAboveEpisodeTitles_aboveDescriptions_evenWhenThoseAreOnNow() {
         let (channels, epg) = guide
         let found = search("park", channels: channels, epg: epg, fields: [.episodeTitles, .descriptions])
@@ -191,5 +199,14 @@ final class LiveProgramSearchTests: XCTestCase {
         let channels = [channel("a", number: 1)]
         let epg = ["a": (0..<60).map { program("a", "Show \($0)", from: Double($0) * 60, to: Double($0) * 60 + 60) }]
         XCTAssertEqual(search("show", channels: channels, epg: epg).count, LiveProgramSearch.resultLimit)
+    }
+
+    func test_leavingOut_dropsListedChannels_andTheResultWhenNoneIsLeft() throws {
+        let channels = [channel("a", number: 1), channel("b", number: 2)]
+        let epg = ["a": [program("a", "News", from: -60, to: 600)], "b": [program("b", "News", from: -60, to: 600)]]
+        let result = try XCTUnwrap(search("news", channels: channels, epg: epg, fields: []).first?.result)
+        XCTAssertEqual(result.leavingOut(channelIDs: ["a"])?.airings.map(\.channel.id), ["b"])
+        XCTAssertEqual(result.leavingOut(channelIDs: ["other"]), result)
+        XCTAssertNil(result.leavingOut(channelIDs: ["a", "b"]))
     }
 }

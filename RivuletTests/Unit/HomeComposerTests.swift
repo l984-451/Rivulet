@@ -113,9 +113,12 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     /// What `ownedItems(matching:limit:)` answers (or throws), and the titles it was asked for.
     var ownedItemsResult: [MediaItem] = []
     var ownedItemsError: Error?
+    /// Awaited before `ownedItems` answers, so a test can play a slow server.
+    var ownedItemsGate: (@Sendable () async -> Void)?
     private(set) var ownedRequests: [[TitleMatch]] = []
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem] {
         ownedRequests.append(titles)
+        await ownedItemsGate?()
         if let ownedItemsError { throw ownedItemsError }
         return Array(ownedItemsResult.prefix(limit))
     }
@@ -154,9 +157,16 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         recordCall("extras(\(itemRef.itemID),\(sourceID ?? "nil"))")
         return extrasResult
     }
+    /// Awaited after the answer is read, so a test can hold an older answer open.
+    var continueWatchingGate: (@Sendable () async -> Void)?
+    private var recordedContinueWatchingAsks = 0
+    var continueWatchingAsks: Int { callLock.withLock { recordedContinueWatchingAsks } }
     func continueWatching(limit: Int) async throws -> [MediaItem] {
+        callLock.withLock { recordedContinueWatchingAsks += 1 }
         if let continueWatchingError { throw continueWatchingError }
-        return continueWatchingItems
+        let items = continueWatchingItems
+        await continueWatchingGate?()
+        return items
     }
     func recentlyAdded(limit: Int) async throws -> [MediaItem] { recentlyAddedItems }
     func hubs() async throws -> [MediaHub] { [] }
@@ -203,6 +213,9 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         guard let transcodeResult else { throw MediaProviderError.transcodeRequired }
         return transcodeResult
     }
+    /// The later files of a split title.
+    var partRefs: [MediaItemRef] = []
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] { partRefs }
     /// What `progressReporter(for:sourceID:playSessionID:)` hands out.
     var reporter: any Rivulet.ProgressReporter = StubReporter()
     func progressReporter(for itemRef: MediaItemRef, sourceID: String?, playSessionID: String?) -> any Rivulet.ProgressReporter {

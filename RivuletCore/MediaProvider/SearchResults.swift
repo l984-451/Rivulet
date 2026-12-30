@@ -11,16 +11,17 @@
 import Foundation
 
 nonisolated enum SearchResults {
-    /// The library tabs: everything, or one category (`SearchTab.category`). Live TV is not a
-    /// library scope; each app searches the guide itself.
+    /// `shows` is everything that is not a movie (the Mac's TV Shows); `series` and `episodes`
+    /// split that in two for the search tabs (`SearchTab`).
     enum Scope: CaseIterable, Sendable {
-        case all, movies, shows, episodes
+        case all, movies, shows, series, episodes
 
         func includes(_ kind: MediaKind) -> Bool {
             switch self {
             case .all: true
             case .movies: kind == .movie
-            case .shows: kind == .show
+            case .shows: kind != .movie
+            case .series: kind == .show
             case .episodes: kind == .episode || kind == .season
             }
         }
@@ -72,13 +73,14 @@ nonisolated enum SearchResults {
         return merged
     }
 
-    /// Per server: Movies, TV Shows, each collection shelf, People, Episodes & Seasons. With several
-    /// servers each server's own, in `providerOrder`. People show only under All. Genres are not
-    /// search results: a genre named like the query says little about its titles.
-    static func groups(_ hits: SearchHits, scope: Scope, providerOrder: [String]) -> [Group] {
+    /// Per server: Movies, TV Shows, each collection and genre shelf, People, Episodes. With
+    /// several servers each server's own, in `providerOrder`. People show only under All. Shelves
+    /// leave out the titles `shown` above them, by default every movie and show found by name.
+    static func groups(_ hits: SearchHits, scope: Scope, providerOrder: [String],
+                       shown: Set<MediaItemRef>? = nil) -> [Group] {
         let visible = hits.titles.filter { scope.includes($0.kind) }
         let people = scope == .all ? hits.people : []
-        let shelves = hits.shelves.filter { $0.kind == .collection }.compactMap { shelf -> SearchShelf? in
+        let shelves = hits.shelves.compactMap { shelf -> SearchShelf? in
             var shelf = shelf
             shelf.items = shelf.items.filter { scope.includes($0.kind) }
             return shelf.items.isEmpty ? nil : shelf
@@ -89,8 +91,9 @@ nonisolated enum SearchResults {
         func section(_ kind: MediaKind) -> Section? {
             switch kind {
             case .movie: .movies
-            case .show: .shows
-            case .episode, .season: .episodes
+            case .season where scope == .episodes: .episodes
+            case .show, .season: .shows
+            case .episode: .episodes
             default: nil
             }
         }
@@ -105,7 +108,7 @@ nonisolated enum SearchResults {
             }
             let named = [titles(.movies), titles(.shows)].compactMap { $0 }
             let shelfGroups = distinct(shelves.filter { mine(owner(of: $0)) },
-                                       excluding: Set(named.flatMap(\.items).map(\.ref)))
+                                       excluding: shown ?? Set(named.flatMap(\.items).map(\.ref)))
                 .map { Group(providerID: server, section: $0.kind == .collection ? .collection($0.name) : .genre($0.name),
                              items: $0.items) }
             let serverPeople = people.filter { mine($0.providerID) }

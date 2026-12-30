@@ -4,12 +4,12 @@
 import SwiftUI
 import UIKit
 
-/// Call to action shown in place of content: sign in, or, when signed in with
-/// content waiting on a Home profile, choose who is watching.
+/// Call to action shown in place of content: connect a server (Live TV alone), or, when signed in
+/// with content waiting on a Home profile, choose who is watching.
 struct IOSPlexConnectView: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
-    @State private var showingSignIn = false
+    @Environment(\.openAccount) private var openAccount
     @State private var choosingProfile = false
 
     var body: some View {
@@ -28,14 +28,13 @@ struct IOSPlexConnectView: View {
             .sheet(isPresented: $choosingProfile) { IOSProfilePickerSheet() }
         } else {
             ContentUnavailableView {
-                Label("Sign In to Plex", systemImage: "person.crop.circle")
+                Label("No Media Server", systemImage: "server.rack")
             } description: {
-                Text("Sign in to watch your Plex libraries on iPhone and iPad.")
+                Text("Connect Plex, Jellyfin or Emby to watch your libraries on iPhone and iPad.")
             } actions: {
-                Button("Sign In") { showingSignIn = true }
+                Button("Connect a Server") { openAccount() }
                     .buttonStyle(.borderedProminent)
             }
-            .sheet(isPresented: $showingSignIn) { IOSPlexConnectionSheet().iosSessionObjects(plex) }
         }
     }
 }
@@ -77,16 +76,17 @@ struct IOSShellArtwork<Placeholder: View>: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // Cached art draws on the first frame, so a toolbar avatar rebuilt on every page never flashes.
         ZStack {
-            if let image {
+            if let image = image ?? url.flatMap(IOSArtworkCache.shared.cachedImage(for:)) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 placeholder()
             }
         }
         .task(id: url) {
-            image = nil
-            guard let url, let loaded = await IOSArtworkCache.shared.image(for: url), !Task.isCancelled else { return }
+            image = url.flatMap(IOSArtworkCache.shared.cachedImage(for:))
+            guard image == nil, let url, let loaded = await IOSArtworkCache.shared.image(for: url), !Task.isCancelled else { return }
             image = loaded
         }
     }

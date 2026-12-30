@@ -12,4 +12,7 @@ struct MusicPlaylist: Identifiable, Hashable, Sendable {
     let duration: TimeInterval
     /// Smart playlists are rule-driven: the server rejects added tracks.
     let isSmart: Bool
+    var addedAt: Date? = nil
+    var lastPlayedAt: Date? = nil
+    var updatedAt: Date? = nil
 }

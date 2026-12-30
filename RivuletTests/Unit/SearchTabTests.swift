@@ -63,7 +63,7 @@ final class SearchTabTests: XCTestCase {
                                 airings: [.init(program: program, channel: channel)])
     }
 
-    func test_topResults_showAProgrammeOnce_atItsFirstAiring() {
+    func test_topResults_showAProgramOnce_atItsFirstAiring() {
         let picked = SearchTopResults.pick(
             "weihnacht", titles: [], episodes: [title("e", "Weihnachtsfolge", .episode)],
             live: [live("Weihnachtsmann"), live("Weihnachtsmann", startingIn: 3600),
@@ -81,7 +81,7 @@ final class SearchTabTests: XCTestCase {
                                           "title|plex:a|m"])
     }
 
-    func test_topResults_programmesOnAirLead_theRestKeepTheirOrder() {
+    func test_topResults_programsOnAirLead_theRestKeepTheirOrder() {
         let picked = SearchTopResults.pick(
             "tatort",
             titles: [title("m", "Tatort", .movie)],

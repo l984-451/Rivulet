@@ -162,4 +162,106 @@ final class HomeHeroTests: XCTestCase {
         XCTAssertEqual(items.map(\.ref.itemID), ["w1"])
         XCTAssertEqual(plex.ownedRequests.first?.first, entry)
     }
+
+    // MARK: - Watched titles
+
+    private func played(_ base: MediaItem, offset: TimeInterval = 0, runtime: TimeInterval? = nil,
+                        children: ChildProgress? = nil) -> MediaItem {
+        var copy = MediaItem(ref: base.ref, kind: base.kind, title: base.title, sortTitle: nil, overview: nil, year: nil,
+                             runtime: runtime, parentRef: nil, grandparentRef: nil, episodeNumber: nil, seasonNumber: nil,
+                             childProgress: children,
+                             userState: MediaUserState(isPlayed: true, viewOffset: offset, isFavorite: false, lastViewedAt: nil),
+                             artwork: base.artwork, parentArtwork: nil, grandparentArtwork: nil)
+        copy.userState = MediaUserState(isPlayed: true, viewOffset: offset, isFavorite: false, lastViewedAt: nil)
+        return copy
+    }
+
+    func test_isFullyWatched_aResumePointOutranksThePlayedFlag() {
+        XCTAssertTrue(played(item("m")).isFullyWatched)
+        XCTAssertFalse(played(item("m"), offset: 1200, runtime: 6000).isFullyWatched, "a rewatch in progress")
+        XCTAssertFalse(item("m").isFullyWatched)
+    }
+
+    func test_isFullyWatched_aShowNeedsEveryEpisodePlayed() {
+        XCTAssertTrue(played(item("s"), children: ChildProgress(played: 8, total: 8)).isFullyWatched)
+        XCTAssertFalse(played(item("s"), children: ChildProgress(played: 7, total: 8)).isFullyWatched)
+        XCTAssertFalse(played(item("s"), children: ChildProgress(played: 0, total: 0)).isFullyWatched)
+    }
+
+    func test_items_leaveOutWatchedTitlesFromLibrarySources_butNotFavorites() {
+        let fav = PersonalRow(id: "plex:a|fav", providerID: "plex:a", title: "Favorite Movies",
+                              identifier: PersonalRows.favoritesIdentifier(.movies), libraryKey: "1",
+                              items: [played(item("f1"))])
+        let result = items([.trending, .watchlist, .recentlyAdded, .favoriteMovies],
+                           shelves: [shelf("movie.recentlyadded.1", [played(item("r1")), item("r2")])],
+                           watchlist: [played(item("w1")), item("w2")],
+                           trending: [played(item("t1")), item("t2")], personal: [fav])
+        XCTAssertEqual(Set(result.map(\.ref.itemID)), ["t2", "w2", "r2", "f1"])
+    }
+
+    func test_items_neverGoBlankWhenEverythingTrendingIsWatched() {
+        let result = items([.trending], trending: [played(item("t1")), played(item("t2"))])
+        XCTAssertEqual(result.map(\.ref.itemID), ["t1", "t2"])
+        let other = items([.watchlist], watchlist: [played(item("w1"))], trending: [played(item("t1")), item("t2")])
+        XCTAssertEqual(other.map(\.ref.itemID), ["t2"], "an emptied choice falls back to trending's unwatched")
+    }
+
+    @MainActor
+    func test_trendingSource_capKeepsUnwatched_andRefreshesAfterReset() async {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        plex.ownedItemsResult = (0..<8).map { played(item("w\($0)")) } + (0..<4).map { item("u\($0)") }
+        let sources = HomeHeroSources()
+        sources.trendingTitles = { (1...12).map { TitleMatch(kind: .movie, externalIDs: ["tmdb": "\($0)"], plexGUID: nil) } }
+
+        let first = await sources.trending(providers: [plex])
+        XCTAssertEqual(first.prefix(4).map(\.ref.itemID), ["u0", "u1", "u2", "u3"])
+        XCTAssertEqual(first.count, 10)
+
+        plex.ownedItemsResult = [item("u1")]
+        let stale = await sources.trending(providers: [plex])
+        XCTAssertEqual(stale.count, 10, "kept until the next refresh")
+        sources.reset()
+        let fresh = await sources.trending(providers: [plex])
+        XCTAssertEqual(fresh.map(\.ref.itemID), ["u1"], "a deleted title is gone once asked again")
+    }
+
+    // MARK: - Hero merge (tvOS)
+
+    private func meta(_ key: String) -> PlexMetadata {
+        var m = PlexMetadata()
+        m.ratingKey = key
+        return m
+    }
+
+    private func merged(_ current: [String], _ index: Int, _ fresh: [String], stands: Bool) -> (keys: [String], index: Int) {
+        let r = PlexHomeViewController.mergedHero(current: current.map(meta), index: index, fresh: fresh.map(meta),
+                                                  currentStands: stands, cap: 9)
+        return (r.items.compactMap(\.ratingKey), r.index)
+    }
+
+    @MainActor
+    func test_mergedHero_swapsWhenTheSlideIsGone_andKeepsItWhenItStands() {
+        XCTAssertEqual(merged(["a", "b"], 0, ["x", "y"], stands: false).keys, ["x", "y"], "deleted or watched: swap")
+        let kept = merged(["a", "b"], 1, ["x", "y"], stands: true)
+        XCTAssertEqual(kept.keys, ["b", "x", "y"], "still there: stays first")
+        XCTAssertEqual(kept.index, 0)
+    }
+
+    @MainActor
+    func test_mergedHero_aSmallerFreshListReplacesTheCache_andTheSlideKeepsItsPlace() {
+        XCTAssertEqual(merged(["a", "b", "c", "d"], 0, ["x"], stands: false).keys, ["x"])
+        let r = merged(["a", "b", "c"], 1, ["c", "b", "z"], stands: false)
+        XCTAssertEqual(r.keys, ["c", "b", "z"])
+        XCTAssertEqual(r.index, 1)
+        XCTAssertEqual(merged([], 0, ["x"], stands: true).keys, ["x"])
+    }
+
+    /// The fallback hero keeps what the server still has unwatched, or all it has when all are watched.
+    func test_standing_dropsDeletedAndWatched_butNeverEverything() {
+        var watched = meta("b")
+        watched.viewCount = 1
+        let items = ["a", "b", "c"].map(meta)
+        XCTAssertEqual(PlexHomeViewController.standing(items, latest: [meta("a"), watched]).compactMap(\.ratingKey), ["a"])
+        XCTAssertEqual(PlexHomeViewController.standing(items, latest: [watched]).compactMap(\.ratingKey), ["b"])
+    }
 }

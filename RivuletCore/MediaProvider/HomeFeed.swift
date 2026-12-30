@@ -28,7 +28,7 @@ nonisolated enum HomeFeed {
     }
 
     /// One server's answer.
-    struct ServerRows: Sendable, Equatable {
+    struct ServerRows: Sendable, Equatable, Codable {
         var libraries: [MediaLibrary] = []
         /// Its photo libraries, listed only; no rows are fetched for them.
         var photoLibraries: [MediaLibrary] = []
@@ -143,6 +143,10 @@ final class HomeFeedLoader {
     private var selectedID: String?
     private var secondaryIDs: [String] = []
     private var generation = 0
+    /// Counts resets: an answer asked for before one belongs to the last server or profile.
+    private var session = 0
+    /// Orders each server's Continue Watching answers: a load and a fetch of the row alone overlap.
+    private var continueWatchingOrder = AnswerOrder<String>()
     private var secondaryTask: Task<Void, Never>?
     /// The selected server's fetch; a newer load cancels it rather than leave its requests running.
     private var selectedTask: Task<HomeFeed.ServerRows, Error>?
@@ -150,6 +154,8 @@ final class HomeFeedLoader {
     /// Forgets every answer: a different server or profile.
     func reset() {
         generation += 1
+        session += 1
+        continueWatchingOrder = AnswerOrder()
         secondaryTask?.cancel()
         selectedTask?.cancel()
         servers = [:]
@@ -162,19 +168,23 @@ final class HomeFeedLoader {
         await secondaryTask?.value
     }
 
-    func load(selected: (any MediaProvider)?, secondary: [any MediaProvider]) async throws {
+    /// `saved` is the last launch's rows by provider id, shown until each server answers.
+    func load(selected: (any MediaProvider)?, secondary: [any MediaProvider],
+              saved: [String: HomeFeed.ServerRows] = [:]) async throws {
         secondaryTask?.cancel()
         selectedTask?.cancel()
         generation += 1
         let current = generation
+        let ticket = continueWatchingOrder.ask()
         selectedID = selected?.id
         secondaryIDs = secondary.map(\.id)
         let present = Set(secondaryIDs + [selected?.id].compactMap { $0 })
         let gone = servers.keys.contains { !present.contains($0) } || failures.keys.contains { !present.contains($0) }
         servers = servers.filter { present.contains($0.key) }
         failures = failures.filter { present.contains($0.key) }
+        servers.merge(saved.filter { present.contains($0.key) }) { answered, _ in answered }
         isLoadingSecondary = !secondary.isEmpty
-        if gone { publish() }
+        if gone || !saved.isEmpty { publish() }
 
         let task = Task { [weak self] in
             await withTaskGroup(of: (String, Result<HomeFeed.ServerRows, Error>).self) { group in
@@ -187,7 +197,7 @@ final class HomeFeedLoader {
                 }
                 for await (id, result) in group {
                     guard let self, self.generation == current else { return group.cancelAll() }
-                    self.record(result, for: id)
+                    self.record(result, for: id, ticket: ticket)
                     self.publish()
                 }
             }
@@ -207,22 +217,50 @@ final class HomeFeedLoader {
         do {
             let rows = try await withTaskCancellationHandler { try await fetch.value } onCancel: { fetch.cancel() }
             guard generation == current else { return }
-            record(.success(rows), for: selected.id)
+            record(.success(rows), for: selected.id, ticket: ticket)
             publish()
         } catch {
             guard generation == current else { return }
             guard !secondary.isEmpty else {
                 task.cancel()
+                // Rows still on screen need the banner that names the failed server.
+                if servers[selected.id] != nil, !isCancellationError(error) {
+                    record(.failure(error), for: selected.id, ticket: ticket)
+                    publish()
+                }
                 throw error
             }
-            record(.failure(error), for: selected.id)
+            record(.failure(error), for: selected.id, ticket: ticket)
             publish()
         }
     }
 
-    private func record(_ result: Result<HomeFeed.ServerRows, Error>, for id: String) {
+    /// Continue Watching alone, for each server already loaded: the poll and the way back to Home.
+    /// A server whose last load failed is left to the next load: asking it waits out its timeout.
+    func refreshContinueWatching(_ providers: [any MediaProvider]) async {
+        let current = session
+        let ticket = continueWatchingOrder.ask()
+        let loaded = providers.filter { servers[$0.id] != nil && failures[$0.id] == nil }
+        await withTaskGroup(of: (String, [MediaItem]?).self) { group in
+            for provider in loaded {
+                group.addTask { (provider.id, try? await provider.continueWatching(limit: HomeFeed.continueWatchingLimit)) }
+            }
+            // Each answer shows as it arrives: one slow server must not hold the others' rows.
+            for await (id, items) in group {
+                guard session == current else { return group.cancelAll() }
+                guard let items, servers[id] != nil, continueWatchingOrder.takes(ticket, for: id),
+                      servers[id]?.continueWatching != items else { continue }
+                servers[id]?.continueWatching = items
+                publish()
+            }
+        }
+    }
+
+    private func record(_ result: Result<HomeFeed.ServerRows, Error>, for id: String, ticket: Int) {
         switch result {
-        case .success(let rows):
+        case .success(var rows):
+            // A Continue Watching row asked for since this load began is the newer one.
+            if rows.continueWatching != nil, !continueWatchingOrder.takes(ticket, for: id) { rows.continueWatching = nil }
             servers[id] = rows.keeping(servers[id])
             failures[id] = nil
         case .failure(let error):

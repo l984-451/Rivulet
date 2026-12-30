@@ -56,11 +56,24 @@ enum MediaRowMetrics {
         }
         /// The size TVUIKit's own focus growth fills: the host view takes this size so the
         /// artwork rests at `art`.
-        var hostSize: CGSize {
+        var hostSize: CGSize { hostSize(restingAtArt: RoundedPoster.masksFocusEffectToContents) }
+
+        /// `restingAtArt`: TVPosterView rests its image g/2 off each end of the long side and
+        /// the same share, rounded up, off the short side. Rounding the host rests the image a
+        /// point short (259 for 260); where the focus mask is on, the host grows until the image
+        /// rests at the artwork, since an odd image width sets the shine half a point off.
+        func hostSize(restingAtArt: Bool) -> CGSize {
             let g = MediaRowMetrics.focusGrowth
             switch lockup {
             case .card:
                 return CGSize(width: art.width + g, height: art.height + g)
+            case .poster where restingAtArt:
+                let portrait = art.height >= art.width
+                let long = (portrait ? art.height : art.width) + g
+                let short = portrait ? art.width : art.height
+                var host = short.rounded()
+                while host - 2 * (g / 2 * host / long).rounded(.up) < short, host < short + g { host += 1 }
+                return portrait ? CGSize(width: host, height: long) : CGSize(width: long, height: host)
             case .poster:
                 let scale = 1 + g / max(art.width, art.height)
                 return CGSize(width: (art.width * scale).rounded(), height: (art.height * scale).rounded())
@@ -151,6 +164,8 @@ enum MediaRowMetrics {
     /// Header baseline to the resting artwork's top, and one row's artwork bottom to the next's top.
     static let headerBaselineToArt: CGFloat = 21.5
     static let shelfArtGap: CGFloat = 126
+    /// Header baseline to a cast circle's top: the system focus effect grows the circle toward the title.
+    static let headerBaselineToPerson: CGFloat = BelowFoldSectionHeader.castBaseline
 
     static var headerFont: UIFont { .systemFont(ofSize: 31, weight: .semibold) }
     /// Bold section titles (hub headers, playlist header).

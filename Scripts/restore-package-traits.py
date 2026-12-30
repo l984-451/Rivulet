@@ -37,6 +37,6 @@ if missing:
 for name, block in wanted.values():
     traits = re.findall(r"\t\t\t\t(\w+),", block)
     print(name, "traits:", ", ".join(traits))
-    # Self-built only (Scripts/enthusiast-build.py); never in a store build.
-    if name == "AetherEngine" and {"DualLayerDolbyVision", "DolbyVisionStillReshaping", "TrueHDObjectAudio", "DTSXObjectAudio"} & set(traits):
+    # Never in a store build: the self-build traits (Scripts/enthusiast-build.py) and a private-API one.
+    if name == "AetherEngine" and {"DualLayerDolbyVision", "DolbyVisionStillReshaping", "TrueHDObjectAudio", "DTSXObjectAudio", "BitstreamMediaClock"} & set(traits):
         sys.exit("AetherEngine has self-build-only traits committed; run Scripts/enthusiast-build.py with no flags")

@@ -4,7 +4,7 @@
 import Foundation
 
 /// What the shared client stores ask of an app that keeps downloads and an offline progress queue.
-/// Only iOS has either; the defaults here (`NoOfflineHost`) mean "nothing downloaded, nothing queued".
+/// iOS and Mac have both (`DownloadOfflineHost`); tvOS keeps the default (`NoOfflineHost`): nothing downloaded, nothing queued.
 @MainActor
 protocol OfflineHost: AnyObject {
     var currentProfileID: String? { get }

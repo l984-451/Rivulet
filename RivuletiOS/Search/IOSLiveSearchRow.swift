@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// A guide programme in Search: a 16:9 thumbnail (16:9 marks it as Live TV beside the library's
+/// A guide program in Search: a 16:9 thumbnail (16:9 marks it as Live TV beside the library's
 /// posters), the title, then when and where it airs, red while it is on.
 struct IOSLiveSearchRow: View {
     let result: LiveSearchResult
@@ -43,7 +43,7 @@ struct IOSLiveSearchRow: View {
     }
 }
 
-/// The programme's wide art, else the channel's logo on a blurred field of whatever art there is.
+/// The program's wide art, else the channel's logo on a blurred field of whatever art there is.
 private struct IOSLiveSearchThumbnail: View {
     let program: UnifiedProgram
     let channel: UnifiedChannel
@@ -64,5 +64,45 @@ private struct IOSLiveSearchThumbnail: View {
             }
         }
         .modifier(IOSLiveWideArt(program: program, url: $wideArt))
+    }
+}
+
+/// A channel in Search's Live TV scope: logo, "103 · Sport Plus", what is on now and how far
+/// through it is, then what is next.
+struct IOSLiveChannelSearchRow: View {
+    let channel: UnifiedChannel
+    let program: UnifiedProgram?
+    let next: UnifiedProgram?
+    let now: Date
+
+    var body: some View {
+        HStack(spacing: 12) {
+            IOSLiveLogo(url: channel.logoURL)
+                .frame(width: 96, height: 54)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: channel.numberAndName)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let program {
+                    Text(verbatim: program.displayTitle)
+                    if program.endTime > program.startTime {
+                        ProgressView(value: min(max(now.timeIntervalSince(program.startTime)
+                                                    / program.endTime.timeIntervalSince(program.startTime), 0), 1))
+                    }
+                } else {
+                    Text("No guide data").foregroundStyle(.secondary)
+                }
+                if let next {
+                    Text("Next: \(next.displayTitle) at \(next.startTime.formatted(.dateTime.hour().minute()))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Plays the channel")
     }
 }

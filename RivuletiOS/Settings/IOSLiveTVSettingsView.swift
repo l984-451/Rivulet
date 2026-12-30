@@ -41,14 +41,14 @@ struct IOSLiveTVSettingsView: View {
                 }
             }
 
-            // What Search looks in besides a programme's title (read by `LiveProgramSearch.Fields.current`).
+            // What Search looks in besides a program's title (read by `LiveProgramSearch.Fields.current`).
             Section {
                 Toggle("Search Episode Titles", isOn: $searchesEpisodeTitles)
                 Toggle("Search Descriptions", isOn: $searchesDescriptions)
             } header: {
                 Text("Search")
             } footer: {
-                Text("Search always finds programmes by name. It can also look in their episode titles and descriptions.")
+                Text("Search always finds programs by name. It can also look in their episode titles and descriptions.")
             }
         }
         .navigationTitle("Live TV")
@@ -84,13 +84,16 @@ private struct IOSLiveSourceDetailView: View {
                     if let profile = source.channelProfile, !profile.isEmpty {
                         LabeledContent("Channel Profile", value: profile)
                     }
+                    if let lastSync = source.lastSync {
+                        LabeledContent("Last Synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                    }
                 }
                 Section {
                     Button {
                         isRefreshing = true
                         Task {
                             await store.refreshChannels()
-                            await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours)
+                            await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours, force: true)
                             isRefreshing = false
                         }
                     } label: {

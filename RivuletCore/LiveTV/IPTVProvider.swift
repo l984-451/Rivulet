@@ -487,6 +487,7 @@ actor IPTVProvider: LiveTVProvider {
                  NSURLErrorDNSLookupFailed,
                  NSURLErrorNotConnectedToInternet,
                  NSURLErrorBadServerResponse,
+                 NSURLErrorCannotDecodeRawData,
                  NSURLErrorSecureConnectionFailed,
                  NSURLErrorServerCertificateHasBadDate,
                  NSURLErrorServerCertificateUntrusted,

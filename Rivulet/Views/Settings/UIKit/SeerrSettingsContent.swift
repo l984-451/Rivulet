@@ -22,7 +22,7 @@ extension SettingsContent {
                 id: "seerrAddress", title: "Server Address",
                 kind: .textEntry(value: { seerrDraft.address },
                                  placeholder: String(localized: "Server Address"),
-                                 hint: nil, suggestions: [], keyboardType: .URL,
+                                 hint: nil, suggestions: seerrAddressSuggestions, keyboardType: .URL,
                                  set: { seerrDraft.address = $0 }))
         ]
         if seerrDraft.session == nil {
@@ -111,6 +111,20 @@ extension SettingsContent {
     private static var seerrSignedInValue: String {
         if SeerrCatalog.sessionExpired { return String(localized: "Session Expired") }
         return seerrDraft.session?.user ?? ""
+    }
+
+    // MARK: - Address
+
+    /// One pill per machine: its servers' names over the address.
+    private static var seerrAddressSuggestions: [(label: String, value: String)] {
+        let registry = MediaProviderRegistry.shared
+        var servers: [(kind: MediaProviderKind, url: String)] = []
+        if let plex = PlexAuthManager.shared.selectedServerURL { servers.append((kind: .plex, url: plex)) }
+        for case let extra as PlexProvider in registry.secondaryProviders { servers.append((kind: .plex, url: extra.serverURL)) }
+        if let jellyfin = JellyfinSession.account?.serverURL.absoluteString { servers.append((kind: .jellyfin, url: jellyfin)) }
+        if let emby = EmbySession.account?.serverURL.absoluteString { servers.append((kind: .emby, url: emby)) }
+        return SeerrSettings.addressSuggestions(servers: servers)
+            .map { (label: $0.origin + "\n" + $0.address, value: $0.address) }
     }
 
     /// The address to sign in at, or a prompt for it.

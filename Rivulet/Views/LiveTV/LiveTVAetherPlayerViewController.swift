@@ -294,6 +294,25 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// Guards the Back path so a second Menu press mid-zoom cannot run the
     /// exit twice.
     private var isLeavingPlayer = false
+    /// Overlay mode: the view controller whose view stays mounted beneath the
+    /// player (the guide). When set, the player's view is added straight to
+    /// the window as a layer on top of the live guide rather than being
+    /// presented modally, so both zoom transitions composite over the guide
+    /// instead of a black window background. Nil in modal mode.
+    private weak var overlayHost: UIViewController?
+    /// Keeps the player alive while it is mounted as an overlay: nothing else
+    /// retains it (there is no modal presentation stack), and the view alone
+    /// would outlive the controller.
+    private var overlaySelfRetainer: LiveTVAetherPlayerViewController?
+    /// The container the overlay player view mounts in while it is an overlay:
+    /// a plain sibling of the host view on the window, kept interactive even
+    /// while the host is inert. It deliberately does NOT splice the responder
+    /// chain. UIKit already wires this controller's root view to the controller
+    /// (`view.next` → vc), so presses reach `pressesBegan` through that wiring
+    /// alone; a manual `bridge.next` → vc link on top of UIKit's own
+    /// `vc.next` → bridge (the view's superview) closes a vc ↔ bridge cycle and
+    /// the next responder-chain walk recurses until the stack overflows.
+    private var overlayBridge: UIView?
 
     /// The scoreboard game the programme on screen shows, kept by `updateRailContent`.
     private(set) var matchedGame: (league: League, game: ScoreGame)?
@@ -588,7 +607,7 @@ final class LiveTVAetherPlayerViewController: UIViewController {
     /// Leaves the player so the host screen is what the user returns to. The
     /// normal dismissal path (`viewDidDisappear`) releases the tuner.
     @objc func appDidEnterBackground() {
-        guard presentingViewController != nil, !isBeingDismissed else { return }
+        guard presentingViewController != nil || overlayHost != nil, !isBeingDismissed else { return }
         dismissPlayer(animated: false)
     }
 
@@ -660,6 +679,14 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         super.viewDidDisappear(animated)
         remoteInput.stop()
         guard isBeingDismissed || isMovingFromParent else { return }
+        performDepartureTeardown()
+    }
+
+    /// Everything a player exit does for the app: end the session, drop every
+    /// chrome layer, tell the host which channel ended up on screen. Shared by
+    /// the modal dismissal path (`viewDidDisappear`) and the overlay removal
+    /// path (`removeOverlay`).
+    private func performDepartureTeardown() {
         cancelRetune()
         teardownPlaybackSession()
         autoHideTimer?.invalidate()
@@ -685,6 +712,69 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         onDismiss?(channel)
     }
 
+    // MARK: - Overlay mode
+
+    /// Mounts the player as a live layer on top of `host` (the guide) inside
+    /// the same window, instead of a modal presentation. The guide stays
+    /// mounted underneath and keeps refreshing, so both zoom transitions
+    /// composite over live content rather than over a black window background.
+    ///
+    /// The host's interactivity is switched off while the overlay is up so the
+    /// focus engine stops handing presses to the guide beneath; interaction is
+    /// restored on removal. Presses still reach this controller's `pressesBegan`
+    /// through UIKit's own root-view wiring (`view.next` → vc), not a manual
+    /// splice — see `overlayBridge`.
+    func presentAsOverlay(on host: UIViewController) {
+        guard overlayHost == nil else { return }
+        overlayHost = host
+        overlaySelfRetainer = self
+        host.view.isUserInteractionEnabled = false
+        let containerView: UIView = host.view.window ?? host.view
+        // The bridge is a plain sibling of the host view on the window, so it
+        // stays interactive even while the host is inert. It must NOT splice the
+        // responder chain: UIKit already wires this controller's root view to the
+        // controller (`view.next` → vc), so presses reach `pressesBegan` through
+        // that wiring alone. A manual `bridge.next` → vc link on top of UIKit's
+        // own `vc.next` → bridge (the superview) closes a vc ↔ bridge cycle and
+        // the next responder-chain walk overflows the stack.
+        let bridge = UIView(frame: containerView.bounds)
+        bridge.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlayBridge = bridge
+        containerView.addSubview(bridge)
+        view.frame = bridge.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        bridge.addSubview(view)
+        // Pull focus out of the (now inert) guide and into this player.
+        bridge.setNeedsFocusUpdate()
+        bridge.updateFocusIfNeeded()
+        // Take first refusal on the Menu button while the overlay is up: there is
+        // no modal presentation for the system's Menu-dismiss gesture to act on,
+        // so without this the press falls through to the guide/root shell behind.
+        MenuPressInterceptor.register(self)
+        // Manual containment: run the same viewWillAppear/viewDidAppear path a
+        // presentation would, so the entry zoom, input start and the handoff
+        // cover all behave identically.
+        beginAppearanceTransition(true, animated: false)
+        endAppearanceTransition()
+    }
+
+    /// Tears down the overlay mount: drops the layer, restores the host and
+    /// runs the same departure teardown a modal dismissal would.
+    private func removeOverlay(from host: UIViewController, completion: (() -> Void)? = nil) {
+        overlayHost = nil
+        overlaySelfRetainer = nil
+        MenuPressInterceptor.resign(self)
+        host.view.isUserInteractionEnabled = true
+        beginAppearanceTransition(false, animated: false)
+        view.removeFromSuperview()
+        overlayBridge?.removeFromSuperview()
+        overlayBridge = nil
+        endAppearanceTransition()
+        remoteInput.stop()
+        performDepartureTeardown()
+        completion?()
+    }
+
     /// Leaves the player entirely, past every chrome layer. The layered
     /// `dismiss(animated:)` override below peels one layer per Menu press, so
     /// a programmatic exit clears the layers first.
@@ -693,6 +783,12 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         activePanel = nil
         railVisible = false
         timelineVisible = false
+        if overlayHost != nil {
+            // Overlay mode: there is no modal presentation to dismiss; route
+            // through the leave path that removes the overlay layer.
+            leavePlayerNow(animated: animated, completion: completion)
+            return
+        }
         super.dismiss(animated: animated, completion: completion)
     }
 
@@ -2247,6 +2343,10 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         if let onMinimize, let session = detachSession() {
             onMinimize(session)
         }
+        if let host = overlayHost {
+            removeOverlay(from: host, completion: completion)
+            return
+        }
         super.dismiss(animated: animated, completion: completion)
     }
 
@@ -2989,6 +3089,19 @@ extension LiveTVAetherPlayerViewController: PlayerRemoteInputHost {
     }
 
     var backClosesChrome: Bool { scrub.isScrubbing || railVisible || timelineVisible }
+}
+
+extension LiveTVAetherPlayerViewController: MenuBackHandling {
+    /// While the player is an overlay (not a presented modal), the system's
+    /// Menu-dismiss gesture has nothing to dismiss, so Menu would fall through
+    /// to the guide/root shell behind it. Take first refusal and collapse back
+    /// into the embedded preview — the same exit a modal dismissal runs. A panel
+    /// presented over the player keeps Menu for itself, so it is left alone.
+    func handleMenuBack() -> Bool {
+        guard overlayHost != nil, presentedViewController == nil else { return false }
+        leavePlayer(animated: true)
+        return true
+    }
 }
 
 /// How many automatic retunes a channel may make, and how far apart. Each

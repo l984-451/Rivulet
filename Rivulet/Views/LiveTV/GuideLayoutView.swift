@@ -588,7 +588,14 @@ struct GuideLayoutView: View {
         }
         // The zoom transition supplies its own animation; the system's modal
         // animation would double up on it.
-        top.present(vc, animated: vc.entryZoomRect != nil ? false : animated)
+        if vc.entryZoomRect != nil {
+            // Overlay mode: the guide stays mounted as the live under-layer,
+            // so both zoom transitions composite over live content instead of
+            // a black window background.
+            vc.presentAsOverlay(on: top)
+        } else {
+            top.present(vc, animated: animated)
+        }
     }
 
     /// Multiview with `session` (the player's channel, or the corner one) and

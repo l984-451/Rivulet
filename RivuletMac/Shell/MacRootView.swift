@@ -68,7 +68,10 @@ struct MacRootView: View {
             storedRow = row?.storageKey ?? "home"
         }
         .sheet(isPresented: $showingAccount) { MacAccountView(showsDone: true) }
-        .sheet(isPresented: $showingWhatsNew) { MacWhatsNewView(versions: whatsNewVersions, showsContinue: true) }
+        // Captured, so the body reads it: otherwise the sheet can open with the old, empty list.
+        .sheet(isPresented: $showingWhatsNew) { [whatsNewVersions] in
+            MacWhatsNewView(versions: whatsNewVersions, showsContinue: true)
+        }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
         .linkPrompts(choice: $linkChoice, problem: $linkProblem, open: open)
         // Large loads (a large channel list or guide); before the playback host, so the player covers it.

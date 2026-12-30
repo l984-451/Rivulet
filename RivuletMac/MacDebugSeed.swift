@@ -15,6 +15,7 @@ enum MacDebugSeed {
         defaults.set(server, forKey: "selectedServerURL")
         defaults.set(true, forKey: "plexHasPersistedSession")
         defaults.set(MacChangelog.currentVersion, forKey: "lastSeenBuild")
+        defaults.set(true, forKey: SetupSources.completeKey)
     }
 }
 #endif

@@ -26,7 +26,7 @@ class LiveTVDataStore: ObservableObject {
         didSet { epgGeneration += 1; rememberEventSlots() }
     }
     /// Bumped on every guide write, so a merge built off the main actor can tell it went stale.
-    private var epgGeneration = 0
+    private(set) var epgGeneration = 0
 
     /// Channels whose guide has carried an event slot (a pregame block or "No
     /// game scheduled"), so a guide gap on one means no game is on. Kept

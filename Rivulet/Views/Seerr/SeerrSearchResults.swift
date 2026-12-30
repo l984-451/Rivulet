@@ -13,6 +13,10 @@ final class SeerrSearchResults {
     static let sectionID = HomeSectionID.searchGroup("seerr")
 
     private(set) var titles: [SeerrTitle] = []
+    /// The kind the row on screen is limited to (the Movies and TV Shows tabs); nil shows both.
+    private var shownKind: SeerrTitle.Kind?
+    /// What the row on screen lists, tile for tile.
+    private var shown: [SeerrTitle] { shownKind.map { kind in titles.filter { $0.kind == kind } } ?? titles }
     /// Repaints the row's tiles after a request changes a badge.
     private let onChange: () -> Void
     private var requestObserver: NSObjectProtocol?
@@ -66,17 +70,18 @@ final class SeerrSearchResults {
 
     var hasResults: Bool { !titles.isEmpty }
 
-    /// The row, after the library's own groups.
-    func sections() -> [HomeSectionData] {
-        guard !titles.isEmpty else { return [] }
+    /// The row, after the library's own groups; only `kind`'s titles when given.
+    func sections(of kind: SeerrTitle.Kind? = nil) -> [HomeSectionData] {
+        shownKind = kind
+        guard !shown.isEmpty else { return [] }
         return [.searchGrid(id: Self.sectionID, title: String(localized: "Request"),
-                            items: titles.map(\.mediaItem))]
+                            items: shown.map(\.mediaItem))]
     }
 
     /// The tile's corner badge: its Seerr status. Nil for every other row.
     func badge(section: HomeSectionID, index: Int) -> String? {
         guard section == Self.sectionID else { return nil }
-        return titles[safe: index]?.availability.badge
+        return shown[safe: index]?.availability.badge
     }
 
     // MARK: - Long press
@@ -85,7 +90,7 @@ final class SeerrSearchResults {
     /// caller's own menu runs.
     func select(section: HomeSectionID, index: Int, from presenter: UIViewController,
                 sourceFrame: CGRect?, moreInfo: @escaping () -> Void) -> Bool {
-        guard section == Self.sectionID, let title = titles[safe: index] else { return false }
+        guard section == Self.sectionID, let title = shown[safe: index] else { return false }
         let more = TileMenuAction(title: "More Info",
                                   systemImage: "info.circle", handler: moreInfo)
         let detail = title.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }

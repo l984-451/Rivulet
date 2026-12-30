@@ -176,4 +176,26 @@ enum LiveMenu {
         ) { store.toggleFavorite(channel) })
         return [watchGroup, recordGroup, favoriteGroup].filter { !$0.isEmpty }
     }
+
+    /// Most other channels a search result's menu lists, in lineup order.
+    static let airingLimit = 6
+
+    /// An airing's menu row: when, then where ("On Now · Das Erste", "Sat 20:15 · tagesschau24").
+    /// tvOS's `LiveProgramMenu` uses it too.
+    static func airingTitle(_ airing: LiveSearchResult.Airing, now: Date = Date()) -> String {
+        let program = airing.program
+        let when = program.startTime <= now ? String(localized: "On Now") : LiveCardItem.startLabel(program, now: now)
+        return "\(when) · \(airing.channel.name)"
+    }
+
+    /// The other channels showing a search result at the same time, each opening its details.
+    static func airings(_ airings: some Collection<LiveSearchResult.Airing>, now: Date = Date(),
+                        details: @escaping (LiveProgrammeSelection) -> Void) -> [LiveMenuAction] {
+        airings.prefix(airingLimit).map { airing in
+            LiveMenuAction(id: "airing|\(airing.program.id)", title: airingTitle(airing, now: now),
+                           systemImage: "calendar") {
+                details(LiveProgrammeSelection(channel: airing.channel, program: airing.program))
+            }
+        }
+    }
 }

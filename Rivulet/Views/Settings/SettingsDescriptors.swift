@@ -374,6 +374,14 @@ enum SettingsDescriptorStore {
         ),
 
         // MARK: Live TV
+        "liveTVSearchEpisodeTitles": SettingDescriptor(
+            icon: "text.magnifyingglass",
+            description: "Search also finds programs by their episode title, not only by the program's name."
+        ),
+        "liveTVSearchDescriptions": SettingDescriptor(
+            icon: "text.alignleft",
+            description: "Search also looks in each program's description. Finds more, including programs that only mention what you typed."
+        ),
         "combineSources": SettingDescriptor(
             icon: "square.stack.3d.down.right",
             description: "Shows all Live TV sources together under one sidebar entry."

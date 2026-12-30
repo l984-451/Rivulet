@@ -25,6 +25,8 @@ struct IOSPlexDetailView: View {
     @State private var error: String?
     @State private var loadedRevision: Int?
     @State private var showingInfo = false
+    /// The system's appearance, for the info sheet: the page itself is always dark.
+    @Environment(\.colorScheme) private var systemColorScheme
     /// The synopsis at three lines and in full, to tell whether the three lines cut it off.
     @State private var summaryHeight = (shown: CGFloat.zero, full: CGFloat.zero)
 
@@ -135,6 +137,7 @@ struct IOSPlexDetailView: View {
         .frame(maxWidth: 760, alignment: .leading)
         .sheet(isPresented: $showingInfo) {
             IOSDetailInfoSheet(item: shown, detail: detail, playTarget: playTarget, summary: summary, prefix: prefix)
+                .environment(\.colorScheme, systemColorScheme)
         }
     }
 

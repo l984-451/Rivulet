@@ -162,7 +162,7 @@ struct MacDetailHeader: View {
                 Text(verbatim: tagline)
                     .font(Self.textFont.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
             if let summary, !summary.body.isEmpty { synopsis(summary) }
             if !dateAndRuntime.isEmpty || !badges.isEmpty {

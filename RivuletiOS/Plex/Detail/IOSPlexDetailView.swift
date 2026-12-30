@@ -91,8 +91,8 @@ struct IOSPlexDetailView: View {
         } else if let summary = shown.overview, !summary.isEmpty {
             summaryView(summary).padding(.horizontal, leading)
         }
-        // A catalog title (TMDB) has no seasons of its own to list.
-        if isSeries, !item.isMetadataOnly {
+        // A title not in the library has no seasons to browse; Request lists them.
+        if isSeries, !shown.isMetadataOnly {
             episodesSection(leading: leading)
         }
         IOSPlexExtrasRow(detail: detail?.adding(extras: seasonExtras))
@@ -220,20 +220,8 @@ struct IOSPlexDetailView: View {
     // MARK: - Loading
 
     private func load() async {
+        if item.isMetadataOnly { return await loadCatalogTitle() }
         do {
-            // A title on no server, from a catalog (TMDB), is that catalog's detail alone, as on tvOS.
-            if browse.provider(for: item.ref.providerID) == nil,
-               let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) {
-                // TMDB answers every failure, a cancelled request included, with "not found".
-                guard let loaded = try? await source.itemDetail(item.ref) else {
-                    if !Task.isCancelled { error = String(localized: "Try again in a moment.") }
-                    return
-                }
-                detail = loaded
-                error = nil
-                loadedRevision = browse.watchStateRevision
-                return
-            }
             let provider = try browse.provider(for: item.ref)
             let loaded = try await provider.fullDetail(for: item.ref)
             detail = loaded
@@ -258,6 +246,26 @@ struct IOSPlexDetailView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page reads
+    /// the catalog's detail at once, then the fuller one (Plex Discover or Seerr) and the recommendations.
+    private func loadCatalogTitle() async {
+        guard let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) else { return }
+        async let recs = related.isEmpty ? SeerrCatalog.related(to: item) : related
+        async let full = try? source.fullDetail(item.ref)
+        if detail == nil, let quick = try? await source.itemDetail(item.ref), !Task.isCancelled { detail = quick }
+        if let loaded = await full, !Task.isCancelled { detail = loaded }
+        let loadedRelated = await recs
+        guard !Task.isCancelled else { return }
+        if related.isEmpty { related = loadedRelated }
+        // The catalog answers every failure with "not found".
+        guard detail != nil else {
+            error = String(localized: "Try again in a moment.")
+            return
+        }
+        error = nil
+        loadedRevision = browse.watchStateRevision
     }
 
     /// Selecting a new season loads it through `.task(id: seasonKey)`; the
@@ -323,6 +331,8 @@ private struct IOSPlexDetailHeader: View {
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    /// Seerr's state for a title not in the library; nil otherwise or when Seerr is off.
+    @State private var request: SeerrRequestModel?
     @State private var findingVersions = false
 
     private var isWide: Bool { size.width > size.height }
@@ -431,6 +441,9 @@ private struct IOSPlexDetailHeader: View {
             // Play shows only where `IOSPlaybackGate` allows it.
             if canPlay {
                 playButton.layoutPriority(1)
+            } else if let request {
+                // A title not in the library: Request in Play's place.
+                IOSSeerrRequestButton(model: request).layoutPriority(1)
             } else if isCatalogTitle {
                 watchlistButton.layoutPriority(1)
             }
@@ -448,7 +461,7 @@ private struct IOSPlexDetailHeader: View {
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Shuffle")
                 }
-                if browse.supportsWatchlist(item), !isCatalogTitle {
+                if browse.supportsWatchlist(item), !(isCatalogTitle && request == nil) {
                     let onList = onList ?? false
                     circleButton(onList ? "checkmark" : "plus", label: onList ? "Remove from Watchlist" : "Add to Watchlist") {
                         actions.setWatchlisted(item, !onList)
@@ -490,9 +503,19 @@ private struct IOSPlexDetailHeader: View {
         .controlSize(.large)
         .task(id: item.ref) { await loadWatchlistState() }
         .task(id: [detail?.item.ref, playTarget?.ref]) { await loadVersions() }
+        .task(id: item.ref) { await loadSeerr() }
+        .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+            Task { await loadSeerr() }
+        }
         .onReceive(PlexWatchlistService.shared.$watchlistItems.dropFirst()) { _ in
             Task { await loadWatchlistState() }
         }
+    }
+
+    private func loadSeerr() async {
+        guard let model = SeerrRequestModel(item: item) else { request = nil; return }
+        request = model
+        await model.load()
     }
 
     /// Versions' files first, then the other libraries' and servers' copies.

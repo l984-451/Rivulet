@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
+import Combine
 import SwiftUI
 
 /// The Search tab: the system search field, scopes, recent searches and grouped results.
@@ -30,8 +31,16 @@ struct IOSPlexSearchView: View {
     @EnvironmentObject private var browse: BrowseStore
     @AppStorage("iosRecentSearches") private var recentsRaw = ""
     @State private var query = ""
+    @State private var searchRevision = 0
+    private struct SearchKey: Equatable {
+        let query: String
+        let revision: Int
+    }
     @State private var scope = Scope.all
     @State private var results = SearchHits()
+    @State private var showExpiry = false
+    /// Seerr's results: titles to request, minus what is already available.
+    @State private var requestable: [SeerrTitle] = []
     @State private var isSearching = false
     @State private var error: String?
 
@@ -46,9 +55,27 @@ struct IOSPlexSearchView: View {
             .toolbar {
                 IOSAccountToolbarItem()
             }
-            .task(id: query) { IOSExtrasStage.search(query); await search() }
+            .task(id: SearchKey(query: query, revision: searchRevision)) { IOSExtrasStage.search(query); await search() }
+            .alert("Sign In to Seerr Again", isPresented: $showExpiry) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(SeerrError.sessionExpired.localizedDescription)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: SeerrCatalog.didRequestNotification)) { note in
+                guard let update = note.object as? SeerrCatalog.RequestUpdate,
+                      let idx = requestable.firstIndex(where: { $0.kind == update.kind && $0.tmdbID == update.tmdbID }) else { return }
+                requestable[idx].availability = update.availability
+            }
+            .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+                requestable = []
+                searchRevision += 1
+            }
+            .onReceive(PlexUserProfileManager.shared.$selectedUser.dropFirst()) { _ in
+                requestable = []
+                searchRevision += 1
+            }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
-            .onDisappear { if !groups.isEmpty { remember(trimmedQuery) } }
+            .onDisappear { if !groups.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) } }
     }
 
     @ViewBuilder
@@ -59,7 +86,7 @@ struct IOSPlexSearchView: View {
             recentSearches
         } else if let error {
             ContentUnavailableView("Couldn’t Search", systemImage: "exclamationmark.triangle", description: Text(error))
-        } else if groups.isEmpty {
+        } else if groups.isEmpty, shownRequestable.isEmpty {
             if isSearching {
                 ProgressView()
             } else {
@@ -74,6 +101,13 @@ struct IOSPlexSearchView: View {
                         }
                         ForEach(group.people) { person in
                             NavigationLink(value: person) { IOSPlexSearchPersonRow(person: person) }
+                        }
+                    }
+                }
+                if !shownRequestable.isEmpty {
+                    Section("Request") {
+                        ForEach(shownRequestable) { title in
+                            NavigationLink(value: title.mediaItem) { IOSSeerrSearchRow(title: title) }
                         }
                     }
                 }
@@ -119,6 +153,15 @@ struct IOSPlexSearchView: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Seerr's results in the chosen scope.
+    private var shownRequestable: [SeerrTitle] {
+        switch scope {
+        case .all: requestable
+        case .movies: requestable.filter { $0.kind == .movie }
+        case .shows: requestable.filter { $0.kind == .tv }
+        }
+    }
+
     private var recents: [String] { recentsRaw.split(separator: "\n").map(String.init) }
 
     /// By kind; with several servers, each server's own, under its name.
@@ -146,25 +189,40 @@ struct IOSPlexSearchView: View {
 
     private func search() async {
         let value = trimmedQuery
+        let revision = searchRevision
         error = nil
         guard !value.isEmpty, browse.hasServers else {
             results = SearchHits()
+            requestable = []
             isSearching = false
             return
         }
         isSearching = true
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
+        requestable = []
+        async let seerr = SeerrCatalog.search(value)
+        var libraryError: String?
         do {
-            results = try await SearchResults.search(value, providers: browse.searchProviders)
+            let hits = try await SearchResults.search(value, providers: browse.searchProviders)
+            guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
+            results = hits
             #if DEBUG
             results.titles = IOSScreenshotMode.demoItems(results.titles, libraries: browse.libraries)
             #endif
         } catch {
             // A newer keystroke cancelled this request; the next task owns the state.
             if Task.isCancelled || isCancellationError(error) { return }
-            self.error = error.localizedDescription
+            guard revision == searchRevision, value == trimmedQuery else { return }
+            results = SearchHits()
+            libraryError = error.localizedDescription
         }
+        // Seerr answers on its own time; its section joins the results when it does.
+        let found = await seerr
+        guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
+        requestable = found
+        if SeerrCatalog.takeExpiryNotice() { showExpiry = true }
+        error = SeerrCatalog.searchError(libraryError, titles: found)
         isSearching = false
     }
 }

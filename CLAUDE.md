@@ -123,6 +123,7 @@ Read the doc before touching that area.
 | Watch Together | `Docs/agent/watch-together.md` | rooms or sync |
 | Artwork, grid, images, design | `Docs/agent/ui-and-design.md` | layout, card art, image loading, any new UI |
 | Jellyfin, Emby, multi-server, photos, folders | `Docs/agent/media-servers.md` | providers, merged rows, photo or folder libraries |
+| Seerr requests | `Docs/agent/seerr.md` | requests, Seerr sign-in, detail pages of titles not in the library |
 | Plex API gotchas, Discover API | `Docs/agent/plex-api.md` | any Plex endpoint, search, paging, watchlist |
 | Watch state, timeline reporting | `Docs/agent/watch-state.md` | progress, scrobble, Continue Watching refresh |
 | Settings and localization | `Docs/agent/settings-and-localization.md` | a setting row or any user-visible string |

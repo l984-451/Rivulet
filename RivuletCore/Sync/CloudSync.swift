@@ -16,7 +16,7 @@ final class CloudSync: ObservableObject {
     /// Set by the host at launch, before `start()`: stores that cache a synced key reload here.
     static var onPreferencesApplied: ((Set<String>) -> Void)?
     /// Every account type the vault carries; both apps sign all of them in.
-    static var accountKinds: [SyncedAccountKind] { [.plex, .liveTV, .jellyfin, .emby] }
+    static var accountKinds: [SyncedAccountKind] { [.plex, .liveTV, .jellyfin, .emby, .seerr] }
     /// Accounts or sources were signed in or out here because another device changed them.
     static var onAccountsChanged: (() -> Void)?
 
@@ -43,6 +43,8 @@ final class CloudSync: ObservableObject {
     private var identityKnown = false
     /// Bumped on every account check, so a lookup or cycle started before it can't act after it.
     private var accountCheck = 0
+    /// A sign-in that waited for a server response must still belong to the same iCloud account.
+    var activeAccountCheck: Int? { isEnabled && identityKnown ? accountCheck : nil }
     /// The key-value store already announced the switch of account; the next identity check must not repeat it.
     private var switchAnnounced = false
     private lazy var vault = AccountVault()

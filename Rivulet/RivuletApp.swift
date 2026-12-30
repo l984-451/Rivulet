@@ -17,7 +17,9 @@ import Sentry
 @main
 struct RivuletApp: App {
     init() {
+        AppleTVUsers.install()
         HostPlatform.installUIKit()
+        AudioRouteCache.start()
         AetherPlayer.discardsKeptCacheInBackground()
         MusicHost.installTV()
         PlexAPI.setPlayerTitle(UIDevice.current.name)
@@ -42,6 +44,7 @@ struct RivuletApp: App {
         // before any read. An explicit user choice still wins.
         UserDefaults.standard.register(defaults: ["showHomeHero": true])
         SkipLengthKeys.migrateLegacyKeys()
+        CinemaExtras.migratePreRollPreference()
         OpenSourceLicenses.linksLibTrueHD = AetherPlayer.buildsHeightAudio
         // Every surface is dark artwork, so menus, popups and alerts stay dark in Light mode
         // too; Settings alone follows the system. On the window: SwiftUI's preferredColorScheme

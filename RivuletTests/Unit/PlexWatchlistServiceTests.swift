@@ -181,6 +181,23 @@ final class PlexWatchlistServiceTests: XCTestCase {
         XCTAssertNil(show.posterURL)
     }
 
+    // #846: the Watchlist page opens an entry as the same TMDB title Discover would.
+    func testEntryOpensAsItsTMDBTitle() throws {
+        let poster = URL(string: "https://metadata-static.plex.tv/p.jpg")
+        let show = PlexWatchlistItem(id: "5d9c", title: "Severance", year: 2022, type: .show, posterURL: poster,
+                                     guids: ["imdb://tt11280740", "tmdb://95396"], plexGUID: "plex://show/5d9c")
+        let item = try XCTUnwrap(show.catalogItem)
+        XCTAssertEqual(item.ref, tmdbTitle(95396, .tv).ref)
+        XCTAssertEqual(item.kind, .show)
+        XCTAssertEqual(item.tmdbID, 95396)
+        XCTAssertEqual(item.year, 2022)
+        XCTAssertEqual(item.artwork.poster, poster)
+        XCTAssertEqual(PlexWatchlistItem(tmdb: item)?.guids, ["tmdb://95396"])
+
+        let noTMDB = PlexWatchlistItem(id: "x", title: "X", year: nil, type: .movie, posterURL: nil, guids: ["imdb://tt1"])
+        XCTAssertNil(noTMDB.catalogItem)
+    }
+
     func testSetListedAddsAndRemovesATMDBTitle() async throws {
         let api = StubWatchlistAPI()
         let service = PlexWatchlistService(api: api, cache: NullWatchlistCache())

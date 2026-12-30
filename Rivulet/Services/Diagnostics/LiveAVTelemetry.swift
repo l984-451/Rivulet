@@ -116,11 +116,10 @@ nonisolated struct LiveAudioRoute {
     let latency: TimeInterval
 
     static func current() -> LiveAudioRoute {
-        let session = AVAudioSession.sharedInstance()
-        let outputs = session.currentRoute.outputs
-        return LiveAudioRoute(output: outputs.first.map { kind($0.portType) } ?? "none",
-                              outputCount: outputs.count,
-                              latency: session.outputLatency)
+        let route = AudioRouteCache.current
+        return LiveAudioRoute(output: route.outputs.first.map(kind) ?? "none",
+                              outputCount: route.outputs.count,
+                              latency: route.outputLatency)
     }
 
     private static func kind(_ port: AVAudioSession.Port) -> String {

@@ -134,6 +134,8 @@ extension PlexPlaybackRequest {
     /// The search for the playing title; nil for a downloaded file.
     var subtitleSearch: (any SubtitleSearching)? {
         if let providerPlayback {
+            // A download would time against the whole title and attach to the first file.
+            guard providerPlayback.stack == nil else { return nil }
             return ProviderSubtitleSearch(provider: providerPlayback.provider, ref: providerPlayback.item.ref)
         }
         guard !isLocal, !serverURL.isEmpty, let key = item.ratingKey else { return nil }

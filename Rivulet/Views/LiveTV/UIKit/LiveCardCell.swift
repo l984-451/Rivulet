@@ -307,13 +307,20 @@ final class LiveCardCell: UICollectionViewCell {
         }
     }
 
-    private static let fieldCache = NSCache<NSURL, UIImage>()
+    private static let fieldCache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.countLimit = 500
+        cache.totalCostLimit = 8 << 20
+        return cache
+    }()
+
+    static func purgeMemory() { fieldCache.removeAllObjects() }
 
     private static func colorField(for url: URL) async -> UIImage? {
         if let cached = fieldCache.object(forKey: url as NSURL) { return cached }
         guard let source = await ImageCacheManager.shared.image(for: url, quality: .thumb)?.cgImage else { return nil }
         let field = await Task.detached(priority: .utility) { colorField(from: source) }.value
-        if let field { fieldCache.setObject(field, forKey: url as NSURL) }
+        if let field { fieldCache.setObject(field, forKey: url as NSURL, cost: ImageCacheManager.byteCost(field)) }
         return field
     }
 

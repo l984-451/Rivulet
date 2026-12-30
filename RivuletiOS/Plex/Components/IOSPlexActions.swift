@@ -56,7 +56,7 @@ private struct IOSPlexActionHost: ViewModifier {
     @EnvironmentObject private var plex: PlexSession
     @EnvironmentObject private var browse: BrowseStore
     @EnvironmentObject private var playback: IOSPlaybackController
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @State private var preparingID: String?
     @State private var pushed: MediaItem?
     @State private var failure: (title: String, message: String)?
@@ -127,7 +127,7 @@ private struct IOSPlexActionHost: ViewModifier {
                 }
             }
             .alert(
-                pendingDelete.map { String(localized: "Delete \u{201C}\($0.item.title)\u{201D}?") } ?? "",
+                pendingDelete.map { $0.item.deletePromptTitle } ?? "",
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                 presenting: pendingDelete,
                 actions: { pending in
@@ -319,7 +319,7 @@ struct IOSPlexItemMenu: View {
     var showsDelete = true
     @Environment(\.plexActions) private var actions
     @EnvironmentObject private var browse: BrowseStore
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @ObservedObject private var watchlist = PlexWatchlistService.shared
 
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }

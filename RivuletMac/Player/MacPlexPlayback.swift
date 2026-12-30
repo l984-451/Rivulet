@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import Sentry
 
 /// A title on the Mac player (Plex or any provider): timeline reports, skip markers and Up Next.
 /// Owned by `MacPlaybackController`, so it keeps reporting while in PiP. Derived from the iOS
@@ -59,9 +60,16 @@ final class MacPlexPlayback: ObservableObject {
             return { await plex.reportProgress(for: request, time: position, state: state.rawValue) }
         }
         timeline.onTerminated = { [weak self] in self?.endForServerTermination($0) }
+        // The server took back direct play mid-play (#572): its transcode carries on from the playhead.
+        timeline.onDirectPlayWithdrawn = { [weak self] reason in
+            guard let self else { return }
+            guard let step = fallBackToTranscode() else { return endForServerTermination(reason) }
+            notice = ServerRefusal.directPlayRefusedNotice(convertingTo: step)
+        }
         return timeline
     }()
     private var stallTracker = StallTracker()
+    private var stuckWatch = StuckPlaybackWatch()
     /// The player-menu pick; nil follows the Home or Away setting, item by item.
     private var sessionQuality: StreamingQuality?
     /// Server stream ids a fresh load still has to select on the engine.
@@ -117,7 +125,13 @@ final class MacPlexPlayback: ObservableObject {
     private var cinemaFeature: PlexMetadata?
     private var cinemaQueue: [PlexMetadata] = []
     /// The version the viewer picked for the movie.
-    private var cinemaFeatureVersion: VersionChoice = .best
+    /// nil once the movie's turn has begun, so a second Skip cannot restart it.
+    private var cinemaFeatureVersion: VersionChoice?
+    var fetchCinemaClips: (PlexPlaybackRequest, Int, Bool) async throws -> [PlexMetadata] = { request, count, preRolls in
+        guard let key = request.item.ratingKey else { return [] }
+        return try await PlexNetworkManager.shared.cinemaExtras(
+            serverURL: request.serverURL, authToken: request.token, ratingKey: key, count: count, includePreRolls: preRolls)
+    }
     /// Set by the controller: a failed start of the movie after its trailers.
     var onFailure: ((String) -> Void)?
     /// Set by the controller: the title ended with nothing to play next.
@@ -127,12 +141,13 @@ final class MacPlexPlayback: ObservableObject {
     /// Swaps the first server-picked clip in for the movie. Any failure plays the movie.
     private func beginCinemaExtras() async {
         let count = CinemaExtras.count
+        let playPreRolls = CinemaExtras.playPreRolls
         let movie = request
         guard movie.providerPlayback == nil, !movie.isLocal, queue == nil,
-              CinemaExtras.applies(type: movie.item.type, startOffset: movie.startTime, inPlaylist: false, count: count),
-              let key = movie.item.ratingKey,
-              let clips = try? await PlexNetworkManager.shared.cinemaExtras(
-                  serverURL: movie.serverURL, authToken: movie.token, ratingKey: key, count: count),
+              CinemaExtras.applies(type: movie.item.type, startOffset: movie.startTime, inPlaylist: false,
+                                   count: count, playPreRolls: playPreRolls),
+              WatchTogetherSession.shared.code == nil,
+              let clips = try? await fetchCinemaClips(movie, count, playPreRolls),
               let first = clips.first,
               let clip = try? await plex.upNextPlayback(for: first, quality: nil, previous: movie),
               !ended else { return }
@@ -143,11 +158,14 @@ final class MacPlexPlayback: ObservableObject {
         request = clip
     }
 
-    /// The next clip, or the movie after the last one.
+    /// The next clip, or the movie after the last one. Works while a clip is still opening.
     func advanceCinemaExtras() {
-        guard let feature = cinemaFeature else { return }
+        guard let feature = cinemaFeature, let version = cinemaFeatureVersion else { return }
+        // A clip dropped while opening must not start over what follows.
+        if player.state == .loading || player.state == .idle { player.stop() }
         if cinemaQueue.isEmpty {
-            switchItem(to: feature, queueIndex: nil, featureVersion: cinemaFeatureVersion)
+            cinemaFeatureVersion = nil
+            switchItem(to: feature, queueIndex: nil, featureVersion: version)
         } else {
             switchItem(to: cinemaQueue.removeFirst(), queueIndex: nil)
         }
@@ -239,6 +257,7 @@ final class MacPlexPlayback: ObservableObject {
         serverRefusal = refusal?.reason == .directPlayRefused ? nil : refusal
         if refusal?.blocksTranscode == true {
             player.stop()
+            advanceCinemaExtras()
             return
         }
         try? await loadPlayer(player, loadingRequest, keepingTransport, openingAudioStreamIndex)
@@ -333,6 +352,39 @@ final class MacPlexPlayback: ObservableObject {
             request = next
             await load(keepingTransport: true)
         }
+    }
+
+    /// A clock the user wants moving that stops: kicked at 20 s, then the transcode, the file,
+    /// or a reload 20 s later (#572). The engine's own retries can leave it paused for good.
+    private func watchForStuckPlayback(at now: Date) {
+        let watching = !ended && serverStopReason == nil && !isFallingBack && playbackStart.streamHasPlayed
+            && player.intendsToPlay && !player.isStarting
+            && (player.state == .playing || player.state == .paused)
+        switch stuckWatch.tick(now: now, position: player.currentTime, watching: watching) {
+        case .kick:
+            let time = player.currentTime
+            logStuckPlayback("kick", at: time)
+            Task {
+                await player.seek(to: min(time + 0.1, max(player.duration, time)))
+                player.play()
+            }
+        case .giveUp:
+            logStuckPlayback("give_up", at: player.currentTime)
+            if fallBackToTranscode() == nil, !fallBackToOriginal(at: resumeAfterFailure) { retry() }
+        case .moving, .waiting:
+            break
+        }
+    }
+
+    /// The stall a user quits out of never logs a rebuffer; this does (#572).
+    private func logStuckPlayback(_ step: String, at position: TimeInterval) {
+        print("[Playback] Stuck at \(Int(position))s: \(step)")
+        SentryBridge.log(.warn, "Playback stuck", attributes: [
+            "step": step,
+            "position_seconds": Int(position),
+            "engine_paused": player.state == .paused,
+            "route": request.plan == .original ? "aether" : "transcode",
+        ])
     }
 
     /// Auto only: two stalls in a minute, or one that lasts, drops a step.
@@ -504,9 +556,8 @@ final class MacPlexPlayback: ObservableObject {
     func selectSubtitle(_ id: Int?) {
         subtitlesPickedOff = id == nil
         let audio = mediaAudio.first { $0.id == selectedAudioID }
-        TrackIntentStore.subtitleIntent = .afterPick(
+        TrackIntentStore.savePick(
             id.flatMap { id in mediaSubtitles.first { $0.id == id } },
-            replacing: TrackIntentStore.effectiveSubtitleIntent,
             audioLanguage: audio?.languageCode ?? audio?.language)
         guard isTranscoding else { return player.selectSubtitleTrack(id: id) }
         chosenSubtitle = SubtitlePick(id)
@@ -573,8 +624,8 @@ final class MacPlexPlayback: ObservableObject {
                 return false
             }
             if let stream = next.item.Media?.first?.Part?.first?.Stream?.first(where: { $0.id == id }) {
-                TrackIntentStore.subtitleIntent = .afterPick(
-                    MediaTrack(from: stream), replacing: TrackIntentStore.effectiveSubtitleIntent,
+                TrackIntentStore.savePick(
+                    MediaTrack(from: stream),
                     audioLanguage: mediaAudio.first { $0.id == selectedAudioID }.flatMap { $0.languageCode ?? $0.language })
             }
             reloadTask?.cancel()
@@ -687,6 +738,11 @@ final class MacPlexPlayback: ObservableObject {
             .sink { [weak self] in self?.stallChanged($0) }
             .store(in: &cancellables)
 
+        Timer.publish(every: 1, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] in self?.watchForStuckPlayback(at: $0) }
+            .store(in: &cancellables)
+
         // A seek buffers by design; the grace runs from its start and from its landing.
         player.$pendingSeekTarget
             .removeDuplicates()
@@ -727,7 +783,8 @@ final class MacPlexPlayback: ObservableObject {
             timeline.transportChanged(.other)
             finishItem(at: max(player.duration, player.currentTime))
             if isPlayingCinemaExtra {
-                advanceCinemaExtras()
+                // A Skip pressed just before the end has already moved on.
+                if !switchingItem { advanceCinemaExtras() }
             } else if !WatchTogetherClient.shared.blocksLocalAdvance(self) {
                 // A guest waits on the last frame: the host decides what follows.
                 if upNextCountdown == nil { startUpNextCountdown() }
@@ -737,7 +794,7 @@ final class MacPlexPlayback: ObservableObject {
         case .failed:
             timeline.transportChanged(.other)
             if isPlayingCinemaExtra {
-                advanceCinemaExtras()
+                if !switchingItem { advanceCinemaExtras() }
             } else {
                 fallBackToTranscode()
                 fallBackToOriginal(at: resumeAfterFailure)
@@ -967,7 +1024,9 @@ final class MacPlexPlayback: ObservableObject {
                 }) else { return }
                 nextRequest = prepared
             } catch {
-                guard featureVersion != nil, !Task.isCancelled, !ended else { return }
+                guard !Task.isCancelled, !ended else { return }
+                // A clip the server can't prepare must not hold up the movie.
+                guard featureVersion != nil else { return advanceCinemaExtras() }
                 cinemaFeature = nil
                 onFailure?(PlaybackFailure.message(for: error))
                 return

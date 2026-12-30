@@ -102,18 +102,34 @@ final class RivuletTitleLinkTests: XCTestCase {
         XCTAssertEqual(outcome, .found(plex.ownedItemsResult[0]))
     }
 
-    func testTwoServersAreAmbiguousUntilTheLinkNamesOne() async {
+    func testTwoServersAreOfferedUntilTheLinkNamesOne() async {
         let plex = StubMediaProvider(id: "plex:a", kind: .plex, displayName: "Home")
         let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin, displayName: "NAS")
         plex.ownedItemsResult = [item("p1", on: "plex:a", .movie, ids: ["tmdb": "603"])]
         jf.ownedItemsResult = [item("j1", on: "jellyfin:s", .movie, ids: ["tmdb": "603"])]
 
         let ambiguous = await RivuletLinkResolver.outcome(for: matrix, server: nil, among: [plex, jf])
-        XCTAssertEqual(ambiguous, .ambiguous(title: "p1", servers: [.init(id: "plex:a", name: "Home"),
-                                                                    .init(id: "jellyfin:s", name: "NAS")]))
+        XCTAssertEqual(ambiguous, .several([
+            .init(server: .init(id: "plex:a", name: "Home"), item: plex.ownedItemsResult[0]),
+            .init(server: .init(id: "jellyfin:s", name: "NAS"), item: jf.ownedItemsResult[0]),
+        ]))
 
         let named = await RivuletLinkResolver.outcome(for: matrix, server: "jellyfin:s", among: [plex, jf])
         XCTAssertEqual(named, .found(jf.ownedItemsResult[0]))
+    }
+
+    func testAServerThatIsOffHoldsTheLinkOnlyForTheGrace() async {
+        let off = StubMediaProvider(id: "plex:a", kind: .plex)
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        off.ownedItemsGate = { try? await Task.sleep(for: .seconds(8)) }
+        jf.ownedItemsResult = [item("j1", on: "jellyfin:s", .movie, ids: ["tmdb": "603"])]
+        let clock = ContinuousClock()
+        let start = clock.now
+
+        let outcome = await RivuletLinkResolver.outcome(for: matrix, server: nil, among: [off, jf], grace: .milliseconds(200))
+
+        XCTAssertEqual(outcome, .found(jf.ownedItemsResult[0]))
+        XCTAssertLessThan(clock.now - start, .seconds(4))
     }
 
     func testTwoCopiesOnOneServerOpenTheFirst() async {
@@ -169,6 +185,19 @@ final class RivuletTitleLinkTests: XCTestCase {
         XCTAssertEqual(jf.ownedRequests.first, [TitleMatch(kind: .show, externalIDs: ["tmdb": "1399"], plexGUID: nil)])
     }
 
+    func testAnEpisodeIsFoundInTheSecondLibraryWithTheShow() async throws {
+        let title = try XCTUnwrap(RivuletLink.Title(tmdb: 1399, imdb: nil, kind: .show, season: 2, episode: 1))
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        plex.ownedItemsResult = ["hd", "4k"].map { item($0, on: "plex:a", .show, ids: ["tmdb": "1399"]) }
+        plex.childrenByParent["hd"] = [item("hd1", on: "plex:a", .season, season: 1)]
+        plex.childrenByParent["4k"] = [item("4k2", on: "plex:a", .season, season: 2)]
+        plex.childrenByParent["4k2"] = [item("e1", on: "plex:a", .episode, season: 2, episode: 1)]
+
+        let outcome = await RivuletLinkResolver.outcome(for: title, server: nil, among: [plex])
+
+        XCTAssertEqual(outcome, .found(plex.childrenByParent["4k2"]![0]))
+    }
+
     func testAServerWithTheShowButNotTheEpisodeDoesNotCount() async throws {
         let title = try XCTUnwrap(RivuletLink.Title(tmdb: 1399, imdb: nil, kind: .show, season: 2, episode: 1))
         let plex = StubMediaProvider(id: "plex:a", kind: .plex)
@@ -220,10 +249,10 @@ final class RivuletTitleLinkTests: XCTestCase {
         let named = await RivuletLinkResolver.outcome(for: matrix, server: "plex:abc123", among: [plex, jf], linkID: linkID)
         XCTAssertEqual(named, .found(plex.ownedItemsResult[0]))
 
-        // The alert hands out the id that survives a relaunch, not the hash.
+        // The copies carry the id that survives a relaunch, not the hash.
         let ambiguous = await RivuletLinkResolver.outcome(for: matrix, server: nil, among: [plex, jf], linkID: linkID)
-        XCTAssertEqual(ambiguous, .ambiguous(title: "p1", servers: [.init(id: "plex:abc123", name: "Home"),
-                                                                    .init(id: "jellyfin:s", name: "NAS")]))
+        guard case .several(let copies) = ambiguous else { return XCTFail("\(ambiguous)") }
+        XCTAssertEqual(copies.map(\.server.id), ["plex:abc123", "jellyfin:s"])
 
         XCTAssertEqual(RivuletLinkResolver.linkIDs(selectedPlex: "plex:5f3c2a", machineID: nil)("plex:5f3c2a"), "plex:5f3c2a")
     }

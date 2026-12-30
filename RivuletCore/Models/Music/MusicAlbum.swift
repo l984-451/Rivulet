@@ -23,6 +23,7 @@ struct MusicAlbum: Identifiable, Hashable, Sendable {
     let totalDuration: TimeInterval?
     let genres: [String]
     let userState: MusicUserState
+    var addedAt: Date? = nil
 }
 
 extension MusicAlbum {

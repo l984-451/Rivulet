@@ -59,6 +59,7 @@ struct MacGeneralSettingsView: View {
                     LabeledContent("Year in Review") { Button("Show…") { yearInReview = latest } }
                 }
                 LabeledContent("Licenses") { Button("Show…") { showingLicenses = true } }
+                MacSendDiagnosticsRow()
                 if !tips.isEmpty {
                     LabeledContent("Leave a Tip") {
                         HStack {
@@ -85,7 +86,7 @@ struct MacGeneralSettingsView: View {
                 Task {
                     await MacArtworkCache.shared.clear()
                     URLCache.shared.removeAllCachedResponses()
-                    await PlexThumbnailService.shared.clearAllCache()
+                    PlexThumbnailService.shared.clearAllCache()
                     ArtworkTitleCheck.clearDisk()
                     await browse.watchStateDidChange()
                     isClearing = false

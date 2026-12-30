@@ -348,7 +348,7 @@ final class ServerDataStore: ObservableObject {
     static func row(_ hub: MediaHub) -> CachedHomeHub {
         let id = rowID(hub.providerID, hub.id)
         return CachedHomeHub(id: id, title: hub.title, isContinueWatching: hub.id.hasSuffix(".continueWatching"),
-                             hubKey: nil, hubIdentifier: id, totalSize: nil, items: hub.items)
+                             hubKey: nil, hubIdentifier: id, totalSize: nil, items: hub.items, pagingKey: hub.pagingKey)
     }
 }
 

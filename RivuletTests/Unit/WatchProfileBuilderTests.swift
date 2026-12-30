@@ -77,6 +77,17 @@ final class WatchProfileBuilderTests: XCTestCase {
         XCTAssertEqual(profile.genres["drama"] ?? 0, 3 * 0.6, accuracy: 1e-9, "log2(4) + 1, unrated")
     }
 
+    /// A show counts under TMDB's TV names on its own side, and still under the movie names in `genres`.
+    func test_aShowsGenresKeepTheirTVNames() async {
+        let profile = await WatchProfileBuilder.build(from: [
+            WatchedTitle(watchedListItem("s", .show, genres: ["Reality", "Action", "Adventure"])),
+            WatchedTitle(watchedListItem("m", genres: ["Horror"]))
+        ])
+        XCTAssertEqual(Set(profile.tvGenres.keys), ["reality", "action & adventure"])
+        XCTAssertEqual(profile.tvGenres["action & adventure"], profile.tvGenres["reality"], "two names for one genre count once")
+        XCTAssertEqual(Set(profile.genres.keys), ["documentary", "action", "adventure", "horror"])
+    }
+
     func testTopGenresReturnsRequestedCount() async {
         // Construct a profile manually to avoid TMDB dependency
         var profile = FeatureProfile()

@@ -8,6 +8,7 @@ import SwiftUI
 struct MacDetailView: View {
     let item: MediaItem
     @EnvironmentObject private var browse: BrowseStore
+    @Environment(\.macActions) private var actions
 
     @State private var detail: MediaItemDetail?
     @State private var seasons: [MediaItem] = []
@@ -16,6 +17,8 @@ struct MacDetailView: View {
     @State private var episodesSeasonKey: MediaItemRef?
     /// The picked season's own extras, shown with the show's.
     @State private var seasonExtras: [MediaItemDetail.Extra] = []
+    @State private var upcoming: [UpcomingEpisode] = []
+    @AppStorage(UpcomingEpisode.key) private var showsUpcoming = true
     @State private var related: [MediaItem] = []
     @State private var members: [MediaItem] = []
     @State private var error: String?
@@ -65,6 +68,11 @@ struct MacDetailView: View {
         }
         .task(id: seasonKey) { await loadEpisodes() }
         .task(id: seasonKey) { await loadSeasonExtras() }
+        // Turning the setting off runs it again, and the load answers with none.
+        .task(id: showsUpcoming ? detail?.item.ref : nil) {
+            guard let detail, !item.isMetadataOnly else { return }
+            upcoming = await UpcomingEpisode.load(for: detail)
+        }
     }
 
     @ViewBuilder
@@ -78,8 +86,8 @@ struct MacDetailView: View {
         if detail != nil || shown.overview != nil {
             summaryView.padding(.horizontal, MacMetrics.pageMargin)
         }
-        // A catalog title (TMDB) has no seasons of its own to list.
-        if isSeries, !item.isMetadataOnly { episodesSection }
+        // A title not in the library has no seasons to browse; Request lists them.
+        if isSeries, !shown.isMetadataOnly { episodesSection }
         MacDetailExtras(detail: detail?.adding(extras: seasonExtras))
         if !members.isEmpty {
             MacRail(title: String(localized: "In This Collection"), kind: .poster, items: members) { member, width in
@@ -106,7 +114,7 @@ struct MacDetailView: View {
                 Text(verbatim: tagline).font(.headline).foregroundStyle(.secondary)
             }
             if !summary.isEmpty {
-                (Text(verbatim: episode.map { $0.prefix + " " } ?? "").bold() + Text(verbatim: summary))
+                Text(AttributedString(boldPrefix: episode.map { $0.prefix + " " } ?? "", summary))
                     .font(.body)
                     .lineLimit(summaryExpanded ? nil : 4)
                     .textSelection(.enabled)
@@ -134,9 +142,25 @@ struct MacDetailView: View {
         return (episodes.first(where: \.isInProgress) ?? episodes.first(where: { !$0.countsAsWatched }))?.id
     }
 
+    /// Dated episodes that follow the season showing.
+    private var seasonUpcoming: [UpcomingEpisode] {
+        upcoming.excluding(episodes)
+            .following(season: currentSeason?.seasonNumber, of: seasons.compactMap(\.seasonNumber))
+    }
+
     private var episodesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            seasonPicker.padding(.horizontal, MacMetrics.pageMargin)
+        let next = seasonUpcoming
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                seasonPicker
+                if let season = currentSeason, browse.canDownload(season) {
+                    Button { actions.download(season) } label: { Image(systemName: "arrow.down.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Download Season")
+                        .accessibilityLabel("Download Season")
+                }
+            }
+            .padding(.horizontal, MacMetrics.pageMargin)
             if episodesSeasonKey != seasonKey {
                 ProgressView().frame(maxWidth: .infinity).padding()
             } else if episodes.isEmpty {
@@ -149,6 +173,10 @@ struct MacDetailView: View {
                                 MacEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, width: 300)
                                     .id(episode.id)
                                     .transition(.opacity)
+                            }
+                            if !next.isEmpty {
+                                MacUpcomingDivider(height: 300 * 9 / 16)
+                                ForEach(next) { MacUpcomingCell(show: shown, episode: $0, width: 300) }
                             }
                         }
                     }
@@ -198,20 +226,8 @@ struct MacDetailView: View {
     // MARK: - Loading
 
     private func load() async {
+        if item.isMetadataOnly { return await loadCatalogTitle() }
         do {
-            // A title on no server, from a catalog (TMDB), is that catalog's detail alone, as on tvOS.
-            if browse.provider(for: item.ref.providerID) == nil,
-               let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) {
-                // TMDB answers every failure, a cancelled request included, with "not found".
-                guard let loaded = try? await source.itemDetail(item.ref) else {
-                    if !Task.isCancelled { error = String(localized: "Try again in a moment.") }
-                    return
-                }
-                detail = loaded
-                error = nil
-                loadedRevision = browse.watchStateRevision
-                return
-            }
             let provider = try browse.provider(for: item.ref)
             let loaded = try await provider.fullDetail(for: item.ref)
             detail = loaded
@@ -238,6 +254,24 @@ struct MacDetailView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page fills in
+    /// as TMDB, Plex Discover and Seerr each answer.
+    private func loadCatalogTitle() async {
+        for await page in CatalogTitlePage.updates(for: item, from: CatalogTitlePage(detail: detail, related: related)) {
+            guard !Task.isCancelled else { return }
+            if let found = page.detail { detail = found }
+            related = page.related
+        }
+        guard !Task.isCancelled else { return }
+        // The catalog answers every failure with "not found".
+        guard detail != nil else {
+            error = String(localized: "Try again in a moment.")
+            return
+        }
+        error = nil
+        loadedRevision = browse.watchStateRevision
     }
 
     /// Selecting a new season loads it through `.task(id: seasonKey)`; the same season reloads here so watch state repaints.

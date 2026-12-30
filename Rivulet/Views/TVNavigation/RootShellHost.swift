@@ -12,14 +12,8 @@
 import SwiftUI
 import UIKit
 
-/// Hosting controller for one tab's content. The subclass exists so the
-/// UIKit shell can re-point roots without naming SwiftUI types.
-final class RootShellHostingController: UIHostingController<AnyView> {
-    func adoptRoot(from other: UIViewController) {
-        guard let other = other as? RootShellHostingController else { return }
-        rootView = other.rootView
-    }
-}
+/// Hosting controller for one tab's content, so the shell can tell it from a UIKit page.
+final class RootShellHostingController: UIHostingController<AnyView> {}
 
 struct RootShellHost: UIViewControllerRepresentable {
     @Binding var selection: SidebarTab
@@ -33,6 +27,8 @@ struct RootShellHost: UIViewControllerRepresentable {
     var profileRowRequest = 0
     var sections: [ShellSidebarSection]
     let content: (SidebarTab) -> UIViewController
+    /// The SwiftUI root of a hosted tab, for refreshing a cached controller.
+    let hostedRoot: (SidebarTab) -> AnyView
 
     func makeUIViewController(context: Context) -> RootShellViewController {
         let shell = RootShellViewController()
@@ -49,10 +45,7 @@ struct RootShellHost: UIViewControllerRepresentable {
 
     func updateUIViewController(_ shell: RootShellViewController, context: Context) {
         shell.makeContent = content
-        // Only hosted tabs are rebuilt here; `refreshContentRoots` checks the
-        // cached controller's type BEFORE calling this, so a directly-mounted
-        // UIKit surface is never reconstructed just to be thrown away.
-        shell.refreshContentRoots(content)
+        shell.refreshContentRoots { tab, host in host.rootView = hostedRoot(tab) }
         shell.interactionBlocked = interactionBlocked
         shell.pillSuppressed = pillSuppressed
         shell.profilePanelOpen = profilePanelOpen

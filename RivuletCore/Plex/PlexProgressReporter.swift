@@ -15,7 +15,7 @@ actor PlexProgressReporter {
     static let shared = PlexProgressReporter()
 
     enum ProgressResult: Sendable {
-        case sent(termination: String?)
+        case sent(change: ServerSessionChange?)
         case skipped
         case failed(TimelineReport?)
     }
@@ -174,8 +174,9 @@ actor PlexProgressReporter {
                     if report.state == "stopped" { playbackSessions[report.key] = nil }
                 }
                 await PlexNetworkManager.shared.forgetRecentReads()
-                let termination = PlexNetworkManager.timelineTermination(in: data)
-                return .sent(termination: termination)
+                let change = await PlexNetworkManager.shared.sessionChange(
+                    in: data, sessionIdentifier: report.session, state: report.state, authToken: report.headers["X-Plex-Token"] ?? "")
+                return .sent(change: change)
             } catch {
                 DiagLog.error(.playback, "Plex timeline failed state=\(report.state) attempt=\(attempt) error=\(DiagLog.describe(error))")
                 guard attempt < attempts, Self.isTransient(error) else { return .failed(report) }

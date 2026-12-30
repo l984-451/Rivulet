@@ -12,7 +12,7 @@ import Foundation
 
 nonisolated struct MediaUserState: Hashable, Sendable, Codable {
     let isPlayed: Bool
-    let viewOffset: TimeInterval     // seconds; 0 if not started
+    var viewOffset: TimeInterval     // seconds; 0 if not started
     let isFavorite: Bool             // Plex starred / Jellyfin favorite
     var lastViewedAt: Date?
 }

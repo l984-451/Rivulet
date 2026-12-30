@@ -37,4 +37,20 @@ final class MemoryDiagnosticsTests: XCTestCase {
         XCTAssertEqual(SidebarTab.providerLibrary(providerID: "p", libraryID: "l").diagnosticsLabel, "library")
         XCTAssertEqual(SidebarTab.liveTV(sourceId: "abc").diagnosticsLabel, "live_tv")
     }
+
+    @MainActor
+    func test_snapshot_carriesRouteAndContentWhilePlaying_thenDropsThem() {
+        AppHangContext.setPlaybackRoute("aether")
+        AppHangContext.setContent(resolution: "4k", hdr: "dolby_vision", videoCodec: "hevc")
+        var data = MemoryDiagnostics.snapshot()
+        XCTAssertEqual(data["playback_route"] as? String, "aether")
+        XCTAssertEqual(data["content_resolution"] as? String, "4k")
+        XCTAssertEqual(data["content_hdr"] as? String, "dolby_vision")
+        XCTAssertEqual(data["content_video_codec"] as? String, "hevc")
+        AppHangContext.setPlaybackRoute(nil)
+        AppHangContext.clearContent()
+        data = MemoryDiagnostics.snapshot()
+        XCTAssertNil(data["playback_route"])
+        XCTAssertNil(data["content_resolution"])
+    }
 }

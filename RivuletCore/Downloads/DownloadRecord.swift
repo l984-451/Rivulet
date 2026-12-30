@@ -64,9 +64,12 @@ nonisolated struct DownloadRecord: Codable, Sendable, Equatable, Identifiable {
     var outputLabel: String?
     var createdAt: Date = Date()
     var completedAt: Date?
+    /// A music download's track, stored with no artwork; the saved cover is `posterFileName`. Nil for video.
+    var track: MusicTrack?
 }
 
 extension DownloadRecord {
     nonisolated var kind: MediaProviderKind? { MediaProviderKind(providerID: providerID) }
     nonisolated var isPlex: Bool { kind == .plex }
+    nonisolated var isMusic: Bool { track != nil }
 }

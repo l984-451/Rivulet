@@ -72,7 +72,7 @@ final class DeepLinkHandler: ObservableObject {
 
     @discardableResult
     func handle(_ link: RivuletLink) -> Task<Void, Never>? {
-        // Title links (tmdb= / imdb=) are resolved on the Mac only so far.
+        // Title links (tmdb= / imdb=) are resolved on iOS and the Mac only.
         guard link.title == nil else {
             DiagLog.notice(.deepLink, "Title link ignored: not supported on Apple TV")
             return nil

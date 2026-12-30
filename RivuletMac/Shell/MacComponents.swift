@@ -620,6 +620,8 @@ private struct MacPosterPlaceholder: View {
 struct MacServerFailureBanner: View {
     let failure: BrowseStore.FailedServer
     @EnvironmentObject private var browse: BrowseStore
+    @ObservedObject private var downloads = DownloadCenter.shared
+    @Environment(\.macSelect) private var select
 
     var body: some View {
         HStack(spacing: 12) {
@@ -629,6 +631,11 @@ struct MacServerFailureBanner: View {
                 Text(failure.message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
+            // No server answered: the rows are the last launch's, and only downloads play.
+            if browse.contentError != nil, !downloads.visibleRecords.isEmpty {
+                Button("Go to Downloads") { select(.downloads) }
+                    .controlSize(.small)
+            }
             Button("Retry") { Task { await browse.refresh() } }
                 .controlSize(.small)
         }
@@ -641,7 +648,11 @@ struct MacServerFailureBanner: View {
 struct MacErrorView: View {
     let title: LocalizedStringKey
     let message: String
+    /// Home and Library also offer the Downloads list when there is something in it.
+    var offersDownloads = false
     let retry: () async -> Void
+    @ObservedObject private var downloads = DownloadCenter.shared
+    @Environment(\.macSelect) private var select
 
     var body: some View {
         ContentUnavailableView {
@@ -650,6 +661,9 @@ struct MacErrorView: View {
             Text(message)
         } actions: {
             Button("Retry") { Task { await retry() } }
+            if offersDownloads, !downloads.visibleRecords.isEmpty {
+                Button("Go to Downloads") { select(.downloads) }
+            }
         }
     }
 }

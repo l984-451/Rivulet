@@ -18,6 +18,10 @@ struct RivuletMacApp: App {
         MacDebugSeed.seedSession()
         #endif
         HostPlatform.installAppKit()
+        ClientHost.offline = DownloadOfflineHost()
+        DownloadHost.freeSpace = {
+            (try? $0.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        }
         // Before the session below touches `MusicQueue.shared`.
         MusicHost.installMac()
         ClientHost.prefetchImage = { _ = await MacArtworkCache.shared.image(for: $0) }
@@ -26,6 +30,7 @@ struct RivuletMacApp: App {
         // A laptop joins other people's networks; a LAN address there may be anyone.
         PlexAuthManager.prefersSecureLocalConnections = true
         SkipLengthKeys.migrateLegacyKeys()
+        CinemaExtras.migratePreRollPreference()
         // "Mac", not the computer's name: the same entry the iOS app on a Mac shows on plex.tv,
         // and a name like "Bain’s MacBook Pro" puts a non-ASCII quote in a request header.
         PlexAPI.platform = "macOS"
@@ -43,6 +48,8 @@ struct RivuletMacApp: App {
         _ = LiveTVDataStore.shared
         CloudSync.shared.start()
         TipJar.start()
+        // Reattaches the background session and resumes unfinished downloads.
+        DownloadCenter.shared.start()
         LiveTVDataStore.shared.startBackgroundPreload()
 
         #if !DEBUG

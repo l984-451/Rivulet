@@ -95,33 +95,47 @@ struct MacSearchView: View {
                 ContentUnavailableView.search(text: trimmedQuery)
             }
         } else {
-            List {
-                ForEach(groups) { group in
-                    Section(title(of: group)) {
-                        ForEach(group.items) { item in
-                            MacTileButton(item: item) { MacSearchRow(item: item) }
-                                .listRowSeparator(.visible)
-                        }
-                        ForEach(group.people) { person in
-                            Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
-                                MacSearchPersonRow(person: person)
+            ScrollView {
+                LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 6) {
+                    ForEach(groups) { group in
+                        Section {
+                            ForEach(group.items) { item in
+                                MacTileButton(item: item) { MacSearchRow(item: item) }
                             }
-                            .buttonStyle(.plain)
-                            .listRowSeparator(.visible)
+                            ForEach(group.people) { person in
+                                Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
+                                    MacSearchPersonRow(person: person)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } header: {
+                            header(Text(verbatim: title(of: group)))
+                        }
+                    }
+                    if !shownRequestable.isEmpty {
+                        Section {
+                            ForEach(shownRequestable) { title in
+                                MacTileButton(item: title.mediaItem) { MacSeerrSearchRow(title: title) }
+                            }
+                        } header: {
+                            header(Text("Request"))
                         }
                     }
                 }
-                if !shownRequestable.isEmpty {
-                    Section("Request") {
-                        ForEach(shownRequestable) { title in
-                            MacTileButton(item: title.mediaItem) { MacSeerrSearchRow(title: title) }
-                                .listRowSeparator(.visible)
-                        }
-                    }
-                }
+                .padding(.horizontal, MacMetrics.pageMargin)
+                .padding(.bottom, MacMetrics.pageMargin)
             }
-            .listStyle(.inset)
         }
+    }
+
+    /// As many columns of result cards as the window fits.
+    private static let columns = [GridItem(.adaptive(minimum: 270), spacing: MacMetrics.tileGap, alignment: .top)]
+
+    private func header(_ title: Text) -> some View {
+        title.font(.title3.bold())
+            .padding(.top, 20)
+            .padding(.leading, 6)   // the cards' own inset
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder

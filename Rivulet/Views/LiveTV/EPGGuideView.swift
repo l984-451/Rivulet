@@ -2362,11 +2362,17 @@ struct GuideInfoBar: View {
     /// Horizontal wrap width for long text: 40% of the canvas.
     private var wrapWidth: CGFloat { canvasWidth > 0 ? canvasWidth * 0.40 : 820 }
 
+    /// Whether the foreground band shows: only while the focused tile is
+    /// the channel's currently-airing programme. Past/future tiles never
+    /// tune a stream — the preview box holds their artwork in place of the
+    /// player instead — so the little top-left band stays away for them.
+    private var showsBand: Bool { program?.isLive() == true }
+
     /// The foreground band's width for the current artwork: aspect-locked
     /// to the band height (landscape art is wide, a movie's 2:3 portrait
     /// art is narrow).
     private var bandWidth: CGFloat {
-        guard let img = infoArtImage, img.size.height > 0 else { return 0 }
+        guard showsBand, let img = infoArtImage, img.size.height > 0 else { return 0 }
         return infoArtHeight * img.size.width / img.size.height
     }
 
@@ -2528,7 +2534,7 @@ struct GuideInfoBar: View {
         // below the channel line to 5pt above the description's first row.
         // Background (not overlay) so the text paints over it.
         .background(alignment: .topLeading) {
-            if channel != nil, let img = infoArtImage {
+            if channel != nil, let img = infoArtImage, showsBand {
                 infoArtwork(img)
                     // The stack's top is the channel line's top edge; drop
                     // the band 5pt under that line (measured height + gap).

@@ -780,6 +780,7 @@ class PlexAuthManager: ObservableObject {
 
         state = .idle
         if scope != .syncedRemoval { CloudSync.shared.signedOut(accountID: Self.syncID, identity: identity, scope: scope) }
+        SeerrSettings.signedOut(of: .plex)
     }
 
     /// The vault entry id for the one Plex account.

@@ -280,6 +280,46 @@ enum SettingsDescriptorStore {
             icon: "hifispeaker.2",
             description: "Keeps the height channels of object-based soundtracks, lossless over HDMI. Some soundtracks need 7.1.4 or 9.1.6."
         ),
+        "seerrServer": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Request movies and shows you don't have through your Seerr server, from Search and from their pages."
+        ),
+        "seerrAddress": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Seerr's address, such as 192.168.1.10:5055 or https://seerr.example.com."
+        ),
+        "seerrSignInPlex": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with the Plex account in use. Requests follow that user's rights in Seerr."
+        ),
+        "seerrSignInQuickConnect": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Shows a code to enter in Jellyfin > Settings > Quick Connect on a device that's already signed in. No password to type."
+        ),
+        "seerrSignInJellyfin": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with a Jellyfin or Emby user name and password."
+        ),
+        "seerrSignedIn": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "The Seerr user requests are made as. They follow that user's rights and may wait for approval."
+        ),
+        "seerrSignOut": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the Seerr session on this Apple TV."
+        ),
+        "seerrAPIKey": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in as Seerr's admin with the key from Settings > General in Seerr. Requests are approved automatically."
+        ),
+        "seerrCheck": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Checks the address and the sign-in."
+        ),
+        "seerrRemove": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the address, the session and the API key on this Apple TV."
+        ),
         "upscaleLowResolution": SettingDescriptor(
             icon: "sparkles.tv",
             description: "Sharpens SD and 720p video with Apple's machine learning upscaler. Uses more power, and stops if the Apple TV can't keep up. HDR, Dolby Vision and Live TV are not changed."
@@ -747,6 +787,7 @@ enum SettingsDescriptorStore {
     /// call `UIColor(_:)`. These are the same system colors either way.
     static func pageInfo(for page: SettingsPage) -> (icon: String, color: UIColor) {
         switch page {
+        case .seerr: return ("tray.and.arrow.down.fill", .systemIndigo)
         case .root: return ("gearshape.fill", .systemGray)
         case .appearance: return ("paintbrush.fill", .systemPurple)
         case .playback: return ("play.fill", .systemBlue)

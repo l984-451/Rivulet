@@ -72,6 +72,20 @@ final class FocusScrollControlledCollectionView: UICollectionView {
         nativeScroll.focusChanged(to: nextView, target: target)
     }
 
+    /// Rows were added or removed around the focused one: scrolls to where it rests now, and
+    /// re-reads whether it is still the top section.
+    func keepFocusedCellInPlace() {
+        layoutIfNeeded()
+        guard let view = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView,
+              view.isDescendant(of: self), let path = ownedCell(containing: view)?.indexPath else { return }
+        focusedCellIsTopSection = topSectionIndex != nil && path.section == topSectionIndex
+        focusedEpisodeIndexPath = focusedCellIsTopSection ? path : nil
+        lastFocusedIndexPath = path
+        guard let target = restingOffset(for: view), target.y != contentOffset.y else { return }
+        nativeScroll.cancel()
+        setContentOffset(target, animated: false)
+    }
+
     func restingOffset(for view: UIView) -> CGPoint? {
         guard view.isDescendant(of: self), let cell = enclosingCell(of: view) else { return nil }
         let owner = ownedCell(containing: view)

@@ -301,6 +301,7 @@ class PlexUserProfileManager: ObservableObject {
     /// Account-level content and Live TV belong to the previous user too.
     private func contentOwnerDidChange() async {
         PlexWatchlistService.shared.reset()
+        SeerrSettings.profileChanged()
         Task { await PlexWatchlistService.shared.fetchWatchlist(force: true) }
         await Self.onProfileChanged?()
         LiveTVDataStore.shared.plexContentTokenChanged()

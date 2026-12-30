@@ -11,10 +11,17 @@
 
 import Foundation
 
-final class TMDBMetadataSource: MetadataSource {
-    private let service: TMDBDiscoverService
+protocol TMDBCatalogFetching: DiscoverFetching {
+    func fetchDetail(tmdbId: Int, type: TMDBMediaType) async -> TMDBItemDetail?
+    func fetchSection(_ section: TMDBDiscoverSection) async -> [TMDBListItem]
+}
 
-    init(service: TMDBDiscoverService = .shared) {
+extension TMDBDiscoverService: TMDBCatalogFetching {}
+
+final class TMDBMetadataSource: MetadataSource {
+    private let service: any TMDBCatalogFetching
+
+    init(service: any TMDBCatalogFetching = TMDBDiscoverService.shared) {
         self.service = service
     }
 
@@ -44,9 +51,15 @@ final class TMDBMetadataSource: MetadataSource {
     }
 
     func recommendations(for ref: MediaItemRef) async throws -> [MediaItem] {
-        // The detail surface's "Recommended for You" row reimplements this via
-        // TMDBDiscoverService.discover (genre-seeded) once detail is in hand.
-        // Stub: empty.
-        return []
+        // Both the proxy and direct TMDB transport support genre-based Discover.
+        guard ref.providerID == TMDBMediaMapper.providerID,
+              let (id, type) = TMDBMediaMapper.decodeItemID(ref.itemID),
+              let detail = await service.fetchDetail(tmdbId: id, type: type) else { return [] }
+        let genres = detail.genres.compactMap(\.id)
+        guard !genres.isEmpty, !Task.isCancelled else { return [] }
+        let titles = await service.discover(type: type, withGenres: genres, withKeywords: [])
+        var seen: Set<Int> = [id]
+        return titles.filter { $0.mediaType == type && seen.insert($0.id).inserted }
+            .map { TMDBMediaMapper.item($0) }
     }
 }

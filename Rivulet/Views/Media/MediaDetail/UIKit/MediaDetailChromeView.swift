@@ -547,6 +547,7 @@ final class MediaDetailChromeView: UIView {
     /// `MetadataSource` (TMDB) for catalog-only items.
     private func loadDetail(for item: MediaItem, token: UInt64) {
         pendingLoads += 1
+        if item.isMetadataOnly { loadFullCatalogDetail(for: item, token: token) }
         Task { [weak self] in
             guard let self else { return }
             guard var fetched = await Self.fetchDetail(item.ref) else {
@@ -570,6 +571,11 @@ final class MediaDetailChromeView: UIView {
             await MainActor.run {
                 defer { self.finishLoad(token) }
                 guard self.loadToken == token else { return }
+                if self.fullDetailToken == token, let full = self.detail {
+                    // The fuller detail came first: only the ratings can add to it.
+                    self.showFullCatalogDetail(full, addingRatings: fetched.ratings, item: item)
+                    return
+                }
                 self.detail = fetched
                 self.resolvedGenres = genres
                 self.applyDetail(item: item, detail: fetched)
@@ -577,6 +583,31 @@ final class MediaDetailChromeView: UIView {
                 if item.kind != .show, item.kind != .season { self.loadCopies(of: fetched, token: token) }
             }
         }
+    }
+
+    /// The load whose fuller catalog detail is on screen, which the quick one must not replace.
+    private var fullDetailToken: UInt64?
+
+    /// A title not in the library shows its catalog detail at once; the fuller one repaints it as it comes in.
+    private func loadFullCatalogDetail(for item: MediaItem, token: UInt64) {
+        guard let source = MetadataSourceRegistry.shared.source(for: item.ref.providerID) else { return }
+        Task { [weak self] in
+            for await full in source.fullDetails(item.ref) {
+                guard let self, self.loadToken == token else { return }
+                self.fullDetailToken = token
+                let shown = self.detail.flatMap { $0.item.ref == item.ref ? $0 : nil }
+                self.showFullCatalogDetail(full, addingRatings: shown?.ratings ?? [], item: item)
+            }
+        }
+    }
+
+    private func showFullCatalogDetail(_ detail: MediaItemDetail, addingRatings ratings: [MediaRating], item: MediaItem) {
+        var detail = detail
+        let known = Set(detail.ratings.map(\.source))
+        detail.ratings = MediaRating.ordered(detail.ratings + ratings.filter { !known.contains($0.source) })
+        self.detail = detail
+        resolvedGenres = detail.genres
+        applyDetail(item: item, detail: detail)
     }
 
     private var resolvedGenres: [String] = []
@@ -857,21 +888,28 @@ final class MediaDetailChromeView: UIView {
         sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController
     }
 
-    /// Watchlist pill (Plex Discover, by tmdb guid) and Info. No Watched: external items have no watch state.
+    /// Request (when Seerr is set up), Watchlist (Plex only), and Info. No Watched: external items have no watch state.
     private func rebuildMetadataOnlyActions(item: MediaItem) {
-        let pill = makeWatchlistPill(item: item)
-
         let info = makeCircleButton(systemImage: "text.page")
         info.onPrimaryAction = { [weak self] in
             guard let self, let detail = self.detail else { return }
             self.onShowFullDescription?(detail)
         }
 
-        actionButtonsStack.addArrangedSubview(pill)
+        // With Seerr set up, Request takes Play's place and becomes the primary focus target.
+        let request = SeerrRequestPill.make(for: item)
+        if let request {
+            actionButtonsStack.addArrangedSubview(request)
+        }
+        // The watchlist is Plex only: Jellyfin and Emby installs without Plex skip it.
+        var watchlist: FocusableActionButton?
+        if PlexAuthManager.shared.isAuthenticated {
+            let pill = makeWatchlistPill(item: item)
+            actionButtonsStack.addArrangedSubview(pill)
+            watchlist = pill
+        }
         actionButtonsStack.addArrangedSubview(info)
-        // The pill is the row's primary focus target (playFocusable feeds
-        // the carousel's land-on-primary routing).
-        playButton = pill
+        playButton = request ?? watchlist ?? info
     }
 
     /// Watchlist pill — same hardcoded geometry as the Play pill

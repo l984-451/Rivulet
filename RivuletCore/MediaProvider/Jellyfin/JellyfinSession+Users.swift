@@ -198,6 +198,7 @@ extension JellyfinSession {
         setSavedUsers(savedUsers.filter { $0.userID != userID } + [active])
         UserDefaults.standard.set(data, forKey: accountKey)
         TitleCopies.Cache.shared.removeAll()
+        SeerrSettings.profileChanged()
         MediaProviderRegistry.shared.populateFromCurrentAuth()
         MusicProviderRegistry.shared.populateFromCurrentAuth()
         onChanged?()
@@ -218,6 +219,7 @@ extension JellyfinSession {
         let token = CredentialRegistry.shared.token(for: savedScope(user))
         await CredentialRegistry.shared.clearToken(for: savedScope(user))
         setSavedUsers(savedUsers.filter { $0.userID != userID })
+        SeerrSettings.removedUser(userID, of: .jellyfin, ownsPrimary: userID == vaultUserID)
         onChanged?()
         guard revoke, let token else { return }
         endSession(token: token, serverURL: user.serverURL, transport: transport)

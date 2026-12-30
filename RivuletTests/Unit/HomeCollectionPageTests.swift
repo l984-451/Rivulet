@@ -16,13 +16,17 @@ import XCTest
 @MainActor
 final class HomeCollectionPageTests: XCTestCase {
 
-    func test_titledGrid_usesWatchlistHeaderStyle() {
+    func test_titledGrid_usesPageTitleStyle() {
         let section = HomeSectionData.grid(items: [], title: "James Bond Collection")
         XCTAssertEqual(section.id, .grid)
         XCTAssertEqual(section.kind, .grid)
         XCTAssertEqual(section.title, "James Bond Collection")
-        XCTAssertTrue(section.headerStyle == .swiftUIWatchlist)
+        XCTAssertTrue(section.headerStyle == .pageTitle)
         XCTAssertNil(section.totalSize, "a title-only header carries no count")
+    }
+
+    func test_watchlistRow_usesRowHeaderStyle() {
+        XCTAssertTrue(HomeSectionData.watchlist(items: []).headerStyle == .swiftUIInfiniteRow)
     }
 
     func test_untitledGrid_keepsRowHeaderStyle() {

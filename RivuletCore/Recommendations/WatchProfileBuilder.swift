@@ -36,10 +36,10 @@ nonisolated extension WatchedTitle {
 
     /// A list item has no cast, directors or rating. A show's watched episodes stand in for its view
     /// count (as Plex's show `viewCount`), and a favorite counts as five stars; anything else is unrated.
-    /// No TMDB id: For You reads genres, which the list already carries (tvOS's Plex scan has none either),
-    /// and TMDB's TV genre names would crowd out the ones the row can ask for.
+    /// No TMDB id: For You reads genres, which the list already carries (tvOS's Plex scan has none either).
     init(_ item: MediaItem) {
         self.init(genres: item.genres ?? [],
+                  tmdbType: item.kind == .show || item.kind == .episode ? .tv : .movie,
                   lastViewedAt: item.userState.lastViewedAt.map { Int($0.timeIntervalSince1970) },
                   viewCount: item.childProgress?.played ?? (item.userState.isPlayed ? 1 : 0),
                   userRating: item.userState.isFavorite ? 10 : nil)
@@ -55,7 +55,10 @@ nonisolated extension WatchedTitle {
 
 nonisolated struct FeatureProfile {
     var keywords: [String: Double] = [:]
+    /// Movies and shows together, under TMDB's movie names.
     var genres: [String: Double] = [:]
+    /// Shows alone, under TMDB's TV names (reality, kids, talk, ... have no movie name).
+    var tvGenres: [String: Double] = [:]
     var cast: [String: Double] = [:]
     var directors: [String: Double] = [:]
 
@@ -106,6 +109,22 @@ enum WatchProfileBuilder {
         "kids": "family"
     ]
 
+    /// Library genre names to TMDB's TV names.
+    private static let tvGenreNormalization: [String: String] = [
+        "sci-fi": "sci-fi & fantasy",
+        "scifi": "sci-fi & fantasy",
+        "science fiction": "sci-fi & fantasy",
+        "science-fiction": "sci-fi & fantasy",
+        "fantasy": "sci-fi & fantasy",
+        "action": "action & adventure",
+        "adventure": "action & adventure",
+        "action/adventure": "action & adventure",
+        "war": "war & politics",
+        "children": "kids",
+        "reality-tv": "reality",
+        "talk show": "talk"
+    ]
+
     /// Build a profile from a set of watched items.
     /// Each item is weighted by recency × rewatch × user rating.
     /// TMDB features are merged when available; absence is fine.
@@ -117,6 +136,9 @@ enum WatchProfileBuilder {
                 * rewatchBoost(viewCount: item.viewCount)
                 * ratingMultiplier(userRating: item.userRating)
             profile.add(features: features, weight: weight)
+            guard item.tmdbType == .tv else { continue }
+            let tvNames = item.genres.map { $0.lowercased() }.map { tvGenreNormalization[$0] ?? $0 }
+            for genre in Set(tvNames) { profile.tvGenres[genre, default: 0] += weight }
         }
         return profile
     }

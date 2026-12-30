@@ -11,11 +11,14 @@ struct MacThemeVideoBackdrop: NSViewRepresentable {
     let isActive: Bool
     /// True while the player covers the window.
     let isCovered: Bool
+    /// A detail page also plays the title's theme song; the hero does not.
+    var playsThemeMusic = false
 
     func makeNSView(context: Context) -> HostView { HostView() }
 
     func updateNSView(_ view: HostView, context: Context) {
         view.covered = isCovered
+        view.backdrop.playsThemeMusic = playsThemeMusic
         view.backdrop.item = item
         view.backdrop.isActive = isActive
     }

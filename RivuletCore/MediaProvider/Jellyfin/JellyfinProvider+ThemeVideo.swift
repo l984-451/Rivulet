@@ -22,3 +22,18 @@ extension JellyfinProvider {
         ).streamURL
     }
 }
+
+extension JellyfinProvider {
+    /// One of the title's theme songs (episodes and seasons inherit the series'), as the file.
+    func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong? {
+        guard itemRef.providerID == id else { return nil }
+        let result: JFQueryResult = try await client.get("Items/\(itemRef.itemID)/ThemeSongs", [
+            URLQueryItem(name: "userId", value: userID),
+            URLQueryItem(name: "inheritFromParent", value: "true")
+        ])
+        guard let songID = ThemeBackdrop.pickClip(from: (result.items ?? []).map(\.id)) else { return nil }
+        try Task.checkCancellation()
+        guard let data = await client.bytes("Audio/\(songID)/stream", [URLQueryItem(name: "static", value: "true")]) else { return nil }
+        return ThemeSong(id: "\(id)|\(songID)", data: data)
+    }
+}

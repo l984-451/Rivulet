@@ -25,6 +25,7 @@ enum IOSScreenshotMode {
         defaults.set(server, forKey: "selectedServerURL")
         defaults.set(true, forKey: "plexHasPersistedSession")
         defaults.set(IOSChangelog.currentVersion, forKey: "lastSeenBuild")
+        defaults.set(true, forKey: SetupSources.completeKey)
         // `-screenshotLiveTV <base url>`: the demo source `livetv.py` writes and `shoot.sh` serves.
         if let base = defaults.string(forKey: "screenshotLiveTV") {
             let source = LiveTVDataStore.SourceConfiguration(

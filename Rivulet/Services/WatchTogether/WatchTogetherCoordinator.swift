@@ -184,12 +184,12 @@ final class WatchTogetherCoordinator {
         viewModel = nil
         adapter = nil
         session.detach()
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             guard let detail = try? await provider.fullDetail(for: ref),
                   let root = Self.rootViewController else { return }
             let present = {
                 ProviderPlayer.play(detail.item, fromBeginning: true, sourceID: item.sourceID, explicitStartOffset: position,
-                                    configure: { [weak self] viewModel in self?.bind(viewModel, item: item) },
+                                    startIsTitleTime: true, configure: { [weak self] viewModel in self?.bind(viewModel, item: item) },
                                     from: root, onDismiss: nil)
             }
             if root.presentedViewController != nil {

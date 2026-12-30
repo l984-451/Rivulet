@@ -70,6 +70,11 @@ enum PlayerError: Error, Equatable, Sendable {
     case serverTerminated(String)
     /// The server will not play it (Plex Pass needed, file gone, no stream to offer); carries the sentence to show.
     case serverRefused(String)
+    /// Nothing answered at the server's address. No payload on these two: one would renumber
+    /// the NSError codes existing reports are grouped by.
+    case serverUnreachable
+    /// The server answered the transcode with an error each time; often passes, so it can be retried.
+    case serverCouldNotPrepare
 
     /// Technical description for logging and Sentry - includes internal details
     var technicalDescription: String {
@@ -90,6 +95,10 @@ enum PlayerError: Error, Equatable, Sendable {
             return "Server ended the session: \(reason)"
         case .serverRefused(let message):
             return "Server refused: \(message)"
+        case .serverUnreachable:
+            return "Server unreachable"
+        case .serverCouldNotPrepare:
+            return "Server answered the transcode with an error"
         }
     }
 
@@ -100,16 +109,18 @@ enum PlayerError: Error, Equatable, Sendable {
             return String(localized: "This video couldn't be played. The link may be invalid.")
         case .loadFailed(let message):
             if message.contains("HLS transcode session failed") {
-                return String(localized: "Your Plex server is taking too long to prepare the video. Please try again.")
+                return String(localized: "Your server is taking too long to prepare the video. Please try again.")
             } else if message.contains("transcode") {
-                return String(localized: "Your server couldn't prepare this video for playback. It may be busy with other streams.")
+                return PlayerError.serverCouldNotPrepare.userFacingDescription
             } else if message.contains("CoreMediaErrorDomain") || message.contains("-16172") {
                 return String(localized: "The stream from your server couldn't be played. The server may still be preparing the video.")
             } else if message.contains("loading failed") {
                 return String(localized: "The stream couldn't be loaded. Check that your server is running and reachable.")
             }
             return String(localized: "This video couldn't be loaded. Please check your connection and try again.")
-        case .networkError:
+        case .serverCouldNotPrepare:
+            return String(localized: "Your server couldn't prepare this video for playback. It may be busy with other streams.")
+        case .networkError, .serverUnreachable:
             return String(localized: "Couldn't connect to the server. Please check your network connection.")
         case .codecUnsupported:
             return String(localized: "This video format isn't supported on this device.")
@@ -150,7 +161,7 @@ enum PlayerError: Error, Equatable, Sendable {
     /// Whether the user should be offered a retry option
     var isRetryable: Bool {
         switch self {
-        case .loadFailed, .networkError, .unknown:
+        case .loadFailed, .networkError, .unknown, .serverUnreachable, .serverCouldNotPrepare:
             return true
         case .invalidURL, .codecUnsupported, .serverTerminated, .serverRefused:
             return false
@@ -194,6 +205,8 @@ enum EngineFailureKind {
     static let sourceOpenFailed = "sourceOpenFailed"
     /// Dolby Vision with no base layer the software path can decode.
     static let dolbyVisionRequiresHardware = "dolbyVisionRequiresHardware"
+    /// The origin's TLS certificate was refused (self-signed or private CA).
+    static let sourceCertificateRejected = "sourceCertificateRejected"
     /// A live probe that burned its whole reconnect budget without opening.
     static let liveSourceUnavailable = "liveSourceUnavailable"
     /// `AVPlayerItem` reached `.failed`; domain/code classify it, not the text.

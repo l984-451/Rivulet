@@ -50,6 +50,86 @@ struct MacEpisodeCell: View {
     }
 }
 
+/// Where the episodes that have not aired begin in the rail.
+struct MacUpcomingDivider: View {
+    let height: CGFloat
+
+    var body: some View {
+        VStack(spacing: 8) {
+            line
+            Image(systemName: "calendar").font(.headline)
+            line
+        }
+        .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Coming Up")
+    }
+
+    private var line: some View { Rectangle().fill(.secondary.opacity(0.4)).frame(width: 1) }
+}
+
+/// An episode that has not aired, with its date on the picture. Clicking it shows the full description.
+struct MacUpcomingCell: View {
+    let show: MediaItem
+    let episode: UpcomingEpisode
+    let width: CGFloat
+    @EnvironmentObject private var browse: BrowseStore
+    @Environment(\.displayScale) private var displayScale
+    @State private var showsDetails = false
+
+    /// The episode's still, or the show's own art while TMDB has none.
+    private var imageURL: URL? {
+        let art = show.artwork
+        return browse.imageURL(episode.stillURL ?? art.backdrop ?? art.thumbnail ?? art.poster,
+                               providerID: episode.stillURL == nil ? show.ref.providerID : TMDBMediaMapper.providerID,
+                               width: Int(width * displayScale), height: Int(width * displayScale * 9 / 16))
+    }
+
+    var body: some View {
+        Button { showsDetails = true } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                MacImage(url: imageURL)
+                    .frame(width: width, height: width * 9 / 16)
+                    .overlay(alignment: .bottomLeading) {
+                        Label(episode.airDay(), systemImage: "calendar")
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.6), in: Capsule())
+                            .padding(6)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .macTileHover()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: episode.cardLabel).font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                }
+                if let overview = episode.overview {
+                    Text(verbatim: overview).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+            .frame(width: width, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .popover(isPresented: $showsDetails) { details }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: episode.title).font(.headline)
+            Text(verbatim: episode.airLabel).font(.subheadline).foregroundStyle(.secondary)
+            Text(verbatim: episode.overview ?? String(localized: "No description yet."))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
+        }
+        .frame(width: 340, alignment: .leading)
+        .padding(16)
+    }
+}
+
 /// Cast & Crew: actors, then directors.
 struct MacDetailCast: View {
     let item: MediaItem

@@ -12,7 +12,7 @@ final class IOSDownloadActivity {
     static let shared = IOSDownloadActivity()
     private static let identifierPrefix = "com.gstudios.rivulet.downloads.activity"
 
-    private let center = IOSDownloadCenter.shared
+    private let center = DownloadCenter.shared
     private var task: BGContinuedProcessingTask?
     private var submitted = false
     /// Records shown in the running activity, kept until it ends so the bar never jumps back.
@@ -101,18 +101,5 @@ final class IOSDownloadActivity {
         guard items.count > 1 else { return (String(localized: "Downloading"), name) }
         let done = items.count - open.count
         return (String(localized: "Downloading \(min(done + 1, items.count)) of \(items.count)"), name)
-    }
-}
-
-extension DownloadRecord {
-    /// 0 to 1 across the whole download: a conversion's server half, then the transfer.
-    var overallFraction: Double {
-        let converted = quality != StreamingQuality.original.rawValue
-        switch state {
-        case .completed, .failed: return 1
-        case .preparing: return (progress ?? 0) * 0.5
-        case .downloading, .pausedByUser: return (converted ? 0.5 : 0) + (progress ?? 0) * (converted ? 0.5 : 1)
-        default: return 0
-        }
     }
 }

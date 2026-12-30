@@ -3,10 +3,18 @@
 
 import Foundation
 
+/// What the app injects for the download session: macOS and tvOS have no hook, iOS's app delegate does.
+enum DownloadHost {
+    /// Called once the background session has delivered every queued event.
+    static var backgroundEventsFinished: () -> Void = {}
+    /// Free bytes for important usage on the volume holding the URL; nil when the platform can't say (tvOS).
+    static var freeSpace: (URL) -> Int64? = { _ in nil }
+}
+
 /// The one background URLSession for downloads. Nonisolated so the finished
 /// file is moved inside the delegate callback, before the system deletes it.
-nonisolated final class IOSDownloadTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    static let shared = IOSDownloadTransfer()
+nonisolated final class DownloadTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let shared = DownloadTransfer()
     static let sessionIdentifier = "com.gstudios.rivulet.downloads"
     static let cellularKey = "downloadOverCellular"
     static let directory = URL.applicationSupportDirectory.appending(path: "Downloads", directoryHint: .isDirectory)
@@ -15,7 +23,7 @@ nonisolated final class IOSDownloadTransfer: NSObject, URLSessionDownloadDelegat
         directory.appending(path: "\(recordID).resume")
     }
 
-    /// Delivered to `IOSDownloadCenter` on the main queue, in order.
+    /// Delivered to `DownloadCenter` on the main queue, in order.
     enum Event: Sendable {
         case progress(recordID: String, taskID: Int, received: Int64)
         case finished(recordID: String, taskID: Int, fileName: String, bytes: Int64, etag: String?)
@@ -96,7 +104,7 @@ nonisolated final class IOSDownloadTransfer: NSObject, URLSessionDownloadDelegat
 
     private func send(_ event: Event) {
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { IOSDownloadCenter.shared.handle(event) }
+            MainActor.assumeIsolated { DownloadCenter.shared.handle(event) }
         }
     }
 
@@ -164,7 +172,7 @@ nonisolated final class IOSDownloadTransfer: NSObject, URLSessionDownloadDelegat
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         // Queued after the events above, so the manifest is saved first.
-        DispatchQueue.main.async { MainActor.assumeIsolated { IOSAppDelegate.backgroundEventsFinished() } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { DownloadHost.backgroundEventsFinished() } }
     }
 
     func urlSession(

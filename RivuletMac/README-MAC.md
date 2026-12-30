@@ -1,7 +1,7 @@
 # Rivulet for Mac: notes for feature agents
 
 Native SwiftUI + AppKit app. Logic lives in `RivuletCore/` (shared with iOS and tvOS, no `#if os`), GUI in
-`RivuletMac/`. Parity target: everything `RivuletiOS/` offers except Downloads (iOS only).
+`RivuletMac/`. Parity target: everything `RivuletiOS/` offers.
 Each feature owns the files listed below; do not edit another feature's file, extend through the contract.
 
 ## Navigation contract (`Shell/MacNavigation.swift`)
@@ -33,7 +33,7 @@ session behind it. Routing to copy: `IOSPlaybackController.startItem` in `Rivule
 
 `@Environment(\.macActions)` (`MacActions`, `Shell/MacActions.swift`): play, playFromBeginning, playQueue, shuffleLibrary,
 shuffleShow, addToPlaylist, open, setWatched, setWatchlisted, setFavorite, playExtra, refreshMetadata, delete, `preparingID`.
-`.macContextMenu(item)` or `MacItemMenu(item:)` gives the right-click menu (only the watchlist for a TMDB title). No download actions.
+`.macContextMenu(item)` or `MacItemMenu(item:)` gives the right-click menu (only the watchlist for a TMDB title). Download, Download Season and Remove Download are in it and in `actions.download`.
 
 ## Components (`Shell/MacComponents.swift`, `Shell/MacArtworkCache.swift`)
 
@@ -58,6 +58,7 @@ shuffleShow, addToPlaylist, open, setWatched, setWatchlisted, setFavorite, playE
 | Search | `Search/MacSearchView.swift` | `Search/IOSPlexSearchView` |
 | Player | `Player/MacPlayerView.swift`, `MacPlaybackCommands.swift` | `Player/` (`IOSPlaybackController`, `IOSPlayerChrome`, `IOSCaptionOverlay`, `IOSNowPlaying`), `Plex/IOSPlexPlayerView` |
 | Live TV | `LiveTV/MacLiveTVView.swift` | `LiveTV/` (all seven files; shared logic in `RivuletCore/LiveTV/LiveClient.swift`) |
+| Downloads | `Downloads/MacDownloadsView.swift` (the sidebar row's list, `MacDownloadButton` on the detail page), `Settings/MacDownloadSettings.swift` | `Downloads/IOSDownloadsView`, `Settings/IOSSettingsPages` (`IOSDownloadSettingsView`); the center, session and offline progress are `RivuletCore/Downloads` |
 | Settings, Account | `Settings/MacSettingsView.swift`, `MacAccountView.swift`, `MacSignInViews.swift` | `Settings/IOSAccountView`, `IOSHomeSettings`, `IOSSettingsPages`, `IOSLiveTVSettingsView`, `IOSServerSignInView`, `Shell/IOSAccountViews` (`IOSPlexConnectionSheet`) |
 | What's New | `Settings/MacWhatsNew.swift` | `Settings/IOSWhatsNew` (Mac entries keyed from the Mac tag) |
 | Shell | `Shell/MacRootView.swift`, `MacProfilePicker.swift`, `MacCommands.swift` | `IOSRootView`, `Shell/IOSAccountViews` |
@@ -66,6 +67,6 @@ shuffleShow, addToPlaylist, open, setWatched, setWatchlisted, setFavorite, playE
 
 - Strings: `String(localized:)` / SwiftUI literals; `RivuletMac/Localizable.xcstrings` (source `en`).
 - New settings keys that should sync must be added to `RivuletCore/Sync/SyncCatalog`. Mac-only keys: `MacSettingsKeys`.
-- Logic that is not view code goes to `RivuletCore/`, not here. No Downloads UI (`BrowseStore.canDownload` is true for Plex; ignore it).
+- Logic that is not view code goes to `RivuletCore/`, not here. Downloads: `DownloadCenter.shared` (observe it, never copy its records); `MacPlaybackController.play(download:)` plays a finished one.
 - `rivulet://` links: `RivuletLink` is in `RivuletCore/Links/` (also compiled into Top Shelf); `MacRootView` resolves them with `RivuletLinkResolver`.
-- Offline progress is dropped on the Mac (`NoOfflineHost`).
+- Offline progress is queued and replayed by `DownloadOfflineHost` (installed in `RivuletMacApp.init`), as on iOS.

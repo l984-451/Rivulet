@@ -28,6 +28,8 @@ final class ScrubPreviewHolder {
     func image(at seconds: Double, for playback: ProviderPlayback?) async -> CGImage? {
         // A transcode has no sheets for its (burned-in, re-timed) stream.
         guard let playback, playback.stream.source.streamKind == .directPlay else { clear(); return nil }
+        // The server's sheets are the first file's.
+        if let stack = playback.stack, stack.locate(seconds).index > 0 { return nil }
         let ref = playback.item.ref
         let sourceID = playback.stream.source.id
         let newKey = "\(ref.providerID)|\(ref.itemID)|\(sourceID)"

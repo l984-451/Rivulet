@@ -462,4 +462,83 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertEqual(latest?.continueWatching.map { $0.map(\.ref.itemID) }, [["new"]],
                        "the refresh began before the load: its older answer must not come back")
     }
+
+    // MARK: - Saved Home
+
+    private func savedRow(_ server: HomeFeedCache.Server, token: String) -> HomeFeed.ServerRows {
+        let art = MediaArtwork(poster: URL(string: "\(server.address!)/library/metadata/1/thumb/2?X-Plex-Token=\(token)"),
+                               backdrop: nil, thumbnail: nil, logo: nil)
+        let base = item("1", provider: server.id)
+        let card = MediaItem(ref: base.ref, kind: .movie, title: "Fight/Club", sortTitle: nil, overview: nil, year: 1999,
+                             releaseDate: nil, contentRating: nil, runtime: nil, isMusic: nil, parentRef: nil, grandparentRef: nil,
+                             seriesTitle: nil, episodeNumber: nil, seasonNumber: nil, childProgress: nil,
+                             userState: base.userState, artwork: art, parentArtwork: nil, grandparentArtwork: nil)
+        return HomeFeed.ServerRows(
+            libraries: [library("1", provider: server.id)], continueWatching: [card],
+            rowsByLibrary: ["1": [MediaHub(id: "\(server.id)|r", providerID: server.id, title: "Recent", style: .shelf, items: [card])]])
+    }
+
+    private func withCache(_ body: (HomeFeedCache) throws -> Void) rethrows {
+        let cache = HomeFeedCache(file: .temporaryDirectory.appending(path: "HomeFeedTests-\(UUID().uuidString).json"))
+        defer { cache.clear() }
+        try body(cache)
+    }
+
+    func test_cache_keepsNoTokenAndReturnsRowsUnderTheCurrentServer() throws {
+        try withCache { cache in
+            let old = HomeFeedCache.Server(id: "plex:hash1", key: "plex:m|7", address: "http://10.0.0.2:32400", token: "secretA")
+            cache.save([old.id: savedRow(old, token: "secretA")], servers: [old])
+            let text = try String(contentsOf: cache.file, encoding: .utf8)
+            XCTAssertTrue(text.contains("Recent"))
+            XCTAssertFalse(text.contains("secretA"))
+
+            // The next launch: another address, another token, another provider id.
+            let new = HomeFeedCache.Server(id: "plex:hash2", key: "plex:m|7", address: "https://away.plex.direct:443", token: "secretB")
+            XCTAssertEqual(cache.load([new]), [new.id: savedRow(new, token: "secretB")])
+        }
+    }
+
+    func test_cache_neverCrossesProfilesAndDropsAForeignToken() throws {
+        try withCache { cache in
+            let owner = HomeFeedCache.Server(id: "plex:m", key: "plex:m|7", address: "http://10.0.0.2:32400", token: "secretA")
+            cache.save([owner.id: savedRow(owner, token: "secretA")], servers: [owner])
+            let child = HomeFeedCache.Server(id: "plex:m", key: "plex:m|8", address: owner.address, token: "secretC")
+            XCTAssertTrue(cache.load([child]).isEmpty)
+
+            for foreign in ["someoneElse", "secretA&url=%2Fthumb%3FX-Plex-Token%3DsomeoneElse"] {
+                cache.save([owner.id: savedRow(owner, token: foreign)], servers: [owner])
+                XCTAssertFalse(try String(contentsOf: cache.file, encoding: .utf8).contains("someoneElse"), foreign)
+                XCTAssertTrue(cache.load([owner]).isEmpty)
+            }
+        }
+    }
+
+    @MainActor
+    func test_loader_showsSavedRowsThenTheServersAnswer() async throws {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        plex.libraryList = [library("1")]
+        plex.continueWatchingItems = [item("new")]
+        let loader = HomeFeedLoader()
+        var seen: [[String]] = []
+        loader.onChange = { seen.append($0.continueWatching.flatMap { $0 }.map(\.ref.itemID)) }
+        let saved = HomeFeed.ServerRows(libraries: [library("1")], continueWatching: [item("old")])
+        try await loader.load(selected: plex, secondary: [], saved: ["plex:a": saved, "plex:gone": saved])
+        XCTAssertEqual(seen, [["old"], ["new"]])
+        XCTAssertNil(loader.servers["plex:gone"])
+    }
+
+    @MainActor
+    func test_loader_savedRowsStayAndNameTheServerThatFailed() async {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        plex.librariesError = MediaProviderError.unreachable
+        let loader = HomeFeedLoader()
+        var last: HomeFeed.Assembled?
+        loader.onChange = { last = $0 }
+        do {
+            try await loader.load(selected: plex, secondary: [], saved: ["plex:a": .init(libraries: [library("1")], continueWatching: [item("old")])])
+            XCTFail("a failed launch still throws")
+        } catch {}
+        XCTAssertEqual(last?.continueWatching.first?.map(\.ref.itemID), ["old"])
+        XCTAssertNotNil(last?.failures["plex:a"])
+    }
 }

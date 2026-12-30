@@ -5,8 +5,8 @@ import Foundation
 
 /// Progress that failed to reach a server, kept next to the downloads manifest.
 @MainActor
-enum IOSOfflineProgress {
-    private static let url = IOSDownloadTransfer.directory.appending(path: "offline-progress.json")
+enum OfflineProgress {
+    private static let url = DownloadTransfer.directory.appending(path: "offline-progress.json")
     private(set) static var log = OfflineProgressLog.load(from: url)
     private static var lastReached: [String: Date] = [:]
     static var isFlushing = false
@@ -73,8 +73,8 @@ enum IOSOfflineProgress {
 
 /// The iOS answers for the shared stores' `OfflineHost`: the download center and the offline queue.
 @MainActor
-final class IOSOfflineHost: OfflineHost {
-    private var center: IOSDownloadCenter { .shared }
+final class DownloadOfflineHost: OfflineHost {
+    private var center: DownloadCenter { .shared }
     var currentProfileID: String? { center.currentProfileID }
     var currentServerID: String? { center.currentServerID }
     var visibleRecords: [DownloadRecord] { center.visibleRecords }
@@ -86,18 +86,18 @@ final class IOSOfflineHost: OfflineHost {
         center.noteProgress(for: request, offsetMs: offsetMs, watched: watched, persist: persist)
     }
 
-    var progressEntries: [OfflineProgressLog.Entry] { IOSOfflineProgress.log.entries }
+    var progressEntries: [OfflineProgressLog.Entry] { OfflineProgress.log.entries }
     var isFlushing: Bool {
-        get { IOSOfflineProgress.isFlushing }
-        set { IOSOfflineProgress.isFlushing = newValue }
+        get { OfflineProgress.isFlushing }
+        set { OfflineProgress.isFlushing = newValue }
     }
     func recordProgress(providerID: String, itemID: String, offsetMs: Int, durationMs: Int?, watched: Bool, at: Date) {
-        IOSOfflineProgress.record(providerID: providerID, itemID: itemID, offsetMs: offsetMs,
+        OfflineProgress.record(providerID: providerID, itemID: itemID, offsetMs: offsetMs,
                                   durationMs: durationMs, watched: watched, at: at)
     }
     func progressReached(_ providerID: String, itemID: String, at: Date) {
-        IOSOfflineProgress.reached(providerID, itemID: itemID, at: at)
+        OfflineProgress.reached(providerID, itemID: itemID, at: at)
     }
-    func removeProgress(_ entry: OfflineProgressLog.Entry) { IOSOfflineProgress.remove(entry) }
-    func flushProviders() async -> Bool { await IOSOfflineProgress.flushProviders() }
+    func removeProgress(_ entry: OfflineProgressLog.Entry) { OfflineProgress.remove(entry) }
+    func flushProviders() async -> Bool { await OfflineProgress.flushProviders() }
 }

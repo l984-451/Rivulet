@@ -66,17 +66,27 @@ enum PauseScreenText {
     /// The most whole sentences that `fits`, so a long summary ends on a full stop
     /// rather than an ellipsis. All of it when even the first sentence won't fit
     /// (the label then truncates).
+    ///
+    /// Candidates are prefixes of `text`, so a fitting text's shorter prefixes fit
+    /// too; binary search finds the longest, one layout per probe. Testing every
+    /// sentence end was a 7-second pause-screen hang on a long summary (#289).
     static func fittedSynopsis(_ text: String, fits: (String) -> Bool) -> String {
         guard !fits(text) else { return text }
         var sentenceEnds: [String.Index] = []
         text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { _, range, _, _ in
             sentenceEnds.append(range.upperBound)
         }
-        for end in sentenceEnds.reversed() {
-            let candidate = text[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !candidate.isEmpty, candidate.count < text.count, fits(candidate) { return candidate }
+        func candidate(_ at: Int) -> String {
+            text[..<sentenceEnds[at]].trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return text
+        var lo = 0, hi = sentenceEnds.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let probe = candidate(mid)
+            if !probe.isEmpty, probe.count < text.count, fits(probe) { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo > 0 else { return text }
+        return candidate(lo - 1)
     }
 
     /// "38 min left · Ends at 10:41 PM", nil without a duration. `endTime` formats

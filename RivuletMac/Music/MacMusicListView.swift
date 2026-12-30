@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Bain Gurley
 
+import Combine
 import SwiftUI
 
 /// One music library's destination: Recently Added, Playlists, Artists, Albums or Songs.
@@ -10,6 +11,7 @@ struct MacMusicListView: View {
     let destination: MusicLibraryDestination
     @StateObject private var model: MusicListingModel
     @Environment(\.macOpen) private var open
+    @State private var query = ""
 
     init(library: MediaLibrary, destination: MusicLibraryDestination) {
         self.library = library
@@ -26,7 +28,15 @@ struct MacMusicListView: View {
             .navigationSubtitle(model.countText ?? "")
             .macPageRefresh { model.refresh() }
             .onChange(of: generation) { model.refresh() }
+            .onReceive(DownloadCenter.shared.$records.map { $0.count { $0.state == .completed } }.removeDuplicates()) { _ in
+                if model.filter == .downloads { model.refresh() }
+            }
             .toolbar { toolbar }
+            .searchable(text: $query, prompt: Text("Search \(destination.title)"))
+            .task(id: query) {
+                if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+                if !Task.isCancelled { model.setQuery(query) }
+            }
     }
 
     @ViewBuilder
@@ -37,8 +47,14 @@ struct MacMusicListView: View {
             }
         } else if model.isLoading {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.entries.isEmpty, !query.isEmpty {
+            ContentUnavailableView.search(text: query)
         } else if model.entries.isEmpty {
-            ContentUnavailableView(model.isFavoritesOnly ? "No Favorites" : "Nothing Here", systemImage: destination.symbol ?? "music.note")
+            switch model.filter {
+            case .favorites: ContentUnavailableView("No Favorites", systemImage: destination.symbol ?? "music.note")
+            case .downloads: ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle")
+            case .all: ContentUnavailableView("Nothing Here", systemImage: destination.symbol ?? "music.note")
+            }
         } else {
             switch destination {
             case .songs: songs
@@ -124,10 +140,17 @@ struct MacMusicListView: View {
                 Button("Shuffle", systemImage: "shuffle") { model.playAll(shuffled: true) }
                     .disabled(model.entries.isEmpty)
             }
-            if destination.offersFavoritesFilter {
-                Toggle("Favorites", systemImage: model.isFavoritesOnly ? "star.fill" : "star",
-                       isOn: Binding(get: { model.isFavoritesOnly }, set: { model.setFavoritesOnly($0) }))
-                    .help("Show Favorites Only")
+            if destination.offersFilter {
+                Menu("Filter", systemImage: model.filter == .all ? "line.3.horizontal.decrease.circle"
+                                                                   : "line.3.horizontal.decrease.circle.fill") {
+                    Picker("Filter", selection: Binding(get: { model.filter }, set: { model.setFilter($0) })) {
+                        Text(destination.allTitle).tag(MusicListFilter.all)
+                        if destination.offersFavoritesFilter { Text("Favorites").tag(MusicListFilter.favorites) }
+                        Text("Downloaded").tag(MusicListFilter.downloads)
+                    }
+                    .pickerStyle(.inline)
+                }
+                .help("Filter")
             }
             if !destination.sortOptions.isEmpty {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
@@ -170,9 +193,16 @@ struct MacMusicTrackList<Header: View>: View {
                 Button("Play", systemImage: "play.fill") { onPlay(rows.min() ?? 0) }
                 Divider()
                 Button("Play Next", systemImage: "text.insert") { MusicActions.playNext { chosen } }
-                Button("Play After", systemImage: "text.append") { MusicActions.playAfter { chosen } }
+                Button("Play Last", systemImage: "text.append") { MusicActions.playAfter { chosen } }
                 if let providerID = chosen.first?.ref.providerID {
                     MacAddToPlaylistMenu(tracks: { chosen }, providerID: providerID)
+                }
+                Divider()
+                let downloads = DownloadCenter.shared
+                if chosen.allSatisfy({ downloads.musicRecord(for: $0.ref) != nil }) {
+                    Button("Remove Download", systemImage: "trash") { downloads.removeMusicDownloads(chosen.map(\.ref)) }
+                } else {
+                    Button("Download", systemImage: "arrow.down.circle") { downloads.downloadMusic(chosen) }
                 }
                 if chosen.count == 1, let track = chosen.first {
                     Divider()

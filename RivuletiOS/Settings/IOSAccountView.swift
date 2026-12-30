@@ -106,6 +106,7 @@ struct IOSAccountView: View {
                     }
                     NavigationLink("Licenses") { IOSLicensesView() }
                     NavigationLink("Leave a Tip") { IOSTipJarView() }
+                    IOSSendDiagnosticsRow()
                 }
 
                 if plex.isSignedIn, !profiles.isRestrictedProfile {
@@ -192,6 +193,15 @@ struct IOSAccountView: View {
                     } label: {
                         Label("\(server.kind.displayName) Server", systemImage: "server.rack")
                     }
+                }
+            }
+            NavigationLink {
+                IOSSeerrSettingsView()
+            } label: {
+                LabeledContent {
+                    Text(verbatim: SeerrSettings.isConfigured ? SeerrSettings.displayHost : "")
+                } label: {
+                    Label("Seerr", systemImage: "tray.and.arrow.down")
                 }
             }
         }

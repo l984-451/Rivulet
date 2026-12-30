@@ -108,7 +108,12 @@ actor XMLTVParser {
     func parse(data: Data, filter: GuideFilter? = nil) throws -> ParseResult {
         // XMLParser does NOT require main thread - actor isolation handles thread safety
         let parser = XMLTVInternalParser(filter: filter)
-        return try parser.parse(data: data.starts(with: [0x1f, 0x8b]) ? Self.gunzip(data) : data)
+        let xml = try data.starts(with: [0x1f, 0x8b]) ? Self.gunzip(data) : data
+        // An empty body or an error page: the server sent no guide at all.
+        guard xml.first(where: { ![0x20, 0x09, 0x0a, 0x0d, 0xef, 0xbb, 0xbf].contains($0) }) == UInt8(ascii: "<") else {
+            throw XMLTVParseError.notXML
+        }
+        return try parser.parse(data: xml)
     }
 
     /// Largest guide we will inflate. A week of a few hundred channels is tens
@@ -218,12 +223,15 @@ private nonisolated final class XMLTVInternalParser: NSObject, XMLParserDelegate
         parser.delegate = self
 
         if !parser.parse() {
-            // Error 5 is a feed that ends at an element boundary (cut off, or junk after </tv>):
-            // everything before it parsed, so keep it instead of losing the whole guide.
+            // Error 5 is a feed that ends at an element boundary (cut off, or junk after </tv>);
+            // error 65 is one tag whose attributes lost a space. Everything before the break
+            // parsed, so keep it instead of losing the whole guide, unless nothing parsed.
             let endedEarly = (parseError as NSError?).map {
-                $0.domain == XMLParser.errorDomain && $0.code == XMLParser.ErrorCode.prematureDocumentEndError.rawValue
+                guard $0.domain == XMLParser.errorDomain else { return false }
+                return $0.code == XMLParser.ErrorCode.prematureDocumentEndError.rawValue
+                    || $0.code == XMLParser.ErrorCode.spaceRequiredError.rawValue
             } ?? false
-            if !endedEarly {
+            if !endedEarly || (channels.isEmpty && programs.isEmpty) {
                 if let error = parseError {
                     throw error
                 }
@@ -503,6 +511,7 @@ private nonisolated final class XMLTVInternalParser: NSObject, XMLParserDelegate
 enum XMLTVParseError: LocalizedError {
     case httpError(Int)
     case parseFailed
+    case notXML
     case tooLarge
 
     var errorDescription: String? {
@@ -511,6 +520,8 @@ enum XMLTVParseError: LocalizedError {
             return String(localized: "HTTP error \(code)")
         case .parseFailed:
             return String(localized: "Failed to parse XMLTV data")
+        case .notXML:
+            return String(localized: "The guide address returned no XMLTV data")
         case .tooLarge:
             return String(localized: "The guide is too large")
         }

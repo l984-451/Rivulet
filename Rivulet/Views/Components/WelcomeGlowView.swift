@@ -38,19 +38,20 @@ final class WelcomeGlowView: UIView {
 
     private let style: Style
     private let metalView = MTKView()
-    private let renderer: Renderer?
+    private var renderer: Renderer?
     private let stars = CALayer()
 
     init(frame: CGRect = .zero, style: Style = .welcome) {
         self.style = style
-        renderer = Renderer(view: metalView, style: style)
         super.init(frame: frame)
         backgroundColor = .black
         isUserInteractionEnabled = false
+        metalView.autoResizeDrawable = style == .welcome
         metalView.frame = bounds
         metalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(metalView)
         layer.addSublayer(stars)
+        GlowAssets.whenReady { [weak self] assets in self?.attach(assets) }
         NotificationCenter.default.addObserver(self, selector: #selector(updateMotion),
                                                name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
@@ -71,6 +72,13 @@ final class WelcomeGlowView: UIView {
         }
     }
 
+    /// Shows nothing (the black backdrop) until the shared assets are built off the main thread.
+    private func attach(_ assets: GlowAssets) {
+        renderer = Renderer(view: metalView, style: style, assets: assets)
+        updateMotion()
+        setNeedsLayout()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         updateMotion()
@@ -78,7 +86,7 @@ final class WelcomeGlowView: UIView {
 
     /// Draws only while on screen, and holds one still frame under Reduce Motion.
     @objc private func updateMotion() {
-        let moving = window != nil && isAnimating && !UIAccessibility.isReduceMotionEnabled
+        let moving = Self.isVisible(window) && isAnimating && !UIAccessibility.isReduceMotionEnabled
         renderer?.isRunning = moving
         metalView.isPaused = !moving
         metalView.enableSetNeedsDisplay = !moving
@@ -87,6 +95,17 @@ final class WelcomeGlowView: UIView {
             star.removeAllAnimations()
             if moving { SplashStar.addTwinkle(to: star) }
         }
+    }
+
+    /// On a window with no player presented over it: a drawable can block while video plays behind.
+    private static func isVisible(_ window: UIWindow?) -> Bool {
+        guard let window else { return false }
+        var presented = window.rootViewController
+        while let next = presented?.presentedViewController {
+            if next is PlayerContainerViewController || next is LiveTVAetherPlayerViewController { return false }
+            presented = next
+        }
+        return true
     }
 
     /// Stars gathered around the R, thinning toward the edges.
@@ -119,6 +138,59 @@ final class WelcomeGlowView: UIView {
         var scrim: Float
     }
 
+    /// Device, queue, pipeline and textures, built once per process off the main thread.
+    nonisolated private final class GlowAssets: @unchecked Sendable {
+        let device: MTLDevice
+        let queue: MTLCommandQueue
+        let pipeline: MTLRenderPipelineState
+        let textures: [MTLTexture]
+
+        @MainActor private static var shared: GlowAssets?
+        @MainActor private static var waiters: [(GlowAssets) -> Void] = []
+        @MainActor private static var started = false
+
+        @MainActor static func whenReady(_ body: @escaping (GlowAssets) -> Void) {
+            if let shared { body(shared); return }
+            waiters.append(body)
+            guard !started else { return }
+            started = true
+            Task.detached(priority: .utility) {
+                guard let assets = GlowAssets() else { return }
+                await MainActor.run {
+                    shared = assets
+                    let pending = waiters
+                    waiters = []
+                    for body in pending { body(assets) }
+                }
+            }
+        }
+
+        init?() {
+            guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+                  let library = try? device.makeLibrary(source: WelcomeGlowShader.source, options: nil)
+            else { return nil }
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "welcomeVertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "welcomeFragment")
+            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            let loader = MTKTextureLoader(device: device)
+            // The maps are data, not pictures: no color conversion.
+            let options: [MTKTextureLoader.Option: Any] = [.SRGB: false]
+            guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor),
+                  let flow = Bundle.main.url(forResource: "WelcomeFlow", withExtension: "png")
+                    .flatMap({ try? loader.newTexture(URL: $0, options: options) }),
+                  let spill = Bundle.main.url(forResource: "WelcomeSpill", withExtension: "png")
+                    .flatMap({ try? loader.newTexture(URL: $0, options: options) }),
+                  let sky = UIImage(named: "WelcomeStars")?.cgImage
+                    .flatMap({ try? loader.newTexture(cgImage: $0, options: options) })
+            else { return nil }
+            self.device = device
+            self.queue = queue
+            self.pipeline = pipeline
+            textures = [flow, spill, sky]
+        }
+    }
+
     private final class Renderer: NSObject, MTKViewDelegate {
         private let queue: MTLCommandQueue
         private let pipeline: MTLRenderPipelineState
@@ -140,29 +212,12 @@ final class WelcomeGlowView: UIView {
         }
         private var time: Float { Float(elapsed + (runningSince.map { CACurrentMediaTime() - $0 } ?? 0)) }
 
-        init?(view: MTKView, style: Style) {
-            guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
-                  let library = try? device.makeLibrary(source: WelcomeGlowShader.source, options: nil)
-            else { return nil }
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = library.makeFunction(name: "welcomeVertex")
-            descriptor.fragmentFunction = library.makeFunction(name: "welcomeFragment")
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            let loader = MTKTextureLoader(device: device)
-            // The maps are data, not pictures: no color conversion.
-            let options: [MTKTextureLoader.Option: Any] = [.SRGB: false]
-            guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor),
-                  let flow = Bundle.main.url(forResource: "WelcomeFlow", withExtension: "png")
-                    .flatMap({ try? loader.newTexture(URL: $0, options: options) }),
-                  let spill = Bundle.main.url(forResource: "WelcomeSpill", withExtension: "png")
-                    .flatMap({ try? loader.newTexture(URL: $0, options: options) }),
-                  let sky = UIImage(named: "WelcomeStars")?.cgImage
-                    .flatMap({ try? loader.newTexture(cgImage: $0, options: options) })
-            else { return nil }
-            self.queue = queue
-            self.pipeline = pipeline
+        init(view: MTKView, style: Style, assets: GlowAssets) {
+            let device = assets.device
+            queue = assets.queue
+            pipeline = assets.pipeline
             self.style = style
-            textures = [flow, spill, sky]
+            textures = assets.textures
             if style == .blurred, MPSSupportsMTLDevice(device) {
                 let blur = MPSImageGaussianBlur(device: device, sigma: Layout.blurSigma)
                 blur.edgeMode = .clamp
@@ -173,9 +228,8 @@ final class WelcomeGlowView: UIView {
             super.init()
             view.device = device
             view.colorPixelFormat = .bgra8Unorm
-            // The blur writes the drawable; `.blurred` sets its small size itself.
+            // The blur writes the drawable; `.blurred` sets its small size in layoutSubviews.
             view.framebufferOnly = blur == nil
-            view.autoResizeDrawable = style == .welcome
             view.preferredFramesPerSecond = 30
             view.delegate = self
         }
@@ -183,7 +237,8 @@ final class WelcomeGlowView: UIView {
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         func draw(in view: MTKView) {
-            guard view.drawableSize.height > 0, let drawable = view.currentDrawable,
+            guard view.drawableSize.height > 0, WelcomeGlowView.isVisible(view.window),
+                  let drawable = view.currentDrawable,
                   let buffer = queue.makeCommandBuffer() else { return }
             let target = blur == nil ? drawable.texture : offscreenTexture(like: drawable.texture)
             let pass = MTLRenderPassDescriptor()

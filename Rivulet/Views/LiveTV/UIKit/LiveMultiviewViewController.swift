@@ -902,7 +902,7 @@ final class LiveMultiviewViewController: UIViewController {
     }
 
     /// Where each tile goes. `mainIndex` picks the focus layout: one big tile
-    /// with the rest in a column beside it, tops aligned. Otherwise a grid:
+    /// with the rest in a column beside it, each centred on the other. Otherwise a grid:
     /// side by side for two, two by two for three or four. Every tile is 16:9.
     static func plan(count: Int, mainIndex: Int?, placeholder: Bool, in rect: CGRect, gap: CGFloat) -> Plan {
         var plan = Plan()
@@ -929,7 +929,9 @@ final class LiveMultiviewViewController: UIViewController {
             let columnH = CGFloat(sideCount) * sideH + columnGaps
             let totalW = mainW + gap + sideW
             let x = rect.minX + (rect.width - totalW) / 2
-            let top = rect.minY + (rect.height - max(mainH, columnH)) / 2
+            let blockH = max(mainH, columnH)
+            let top = rect.minY + (rect.height - blockH) / 2 + (blockH - mainH) / 2
+            let sideTop = rect.minY + (rect.height - blockH) / 2 + (blockH - columnH) / 2
 
             let main = CGRect(x: x, y: top, width: mainW, height: mainH)
             // A lone empty slot is a prompt: Apple draws it at 0.48 of the main tile, centred on it.
@@ -943,7 +945,7 @@ final class LiveMultiviewViewController: UIViewController {
             }
             var side: [CGRect] = []
             for i in 0..<sideCount {
-                side.append(CGRect(x: x + mainW + gap, y: top + CGFloat(i) * (sideH + gap),
+                side.append(CGRect(x: x + mainW + gap, y: sideTop + CGFloat(i) * (sideH + gap),
                                    width: sideW, height: sideH))
             }
             var next = 0

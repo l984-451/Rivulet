@@ -28,7 +28,7 @@ nonisolated enum HomeFeed {
     }
 
     /// One server's answer.
-    struct ServerRows: Sendable, Equatable {
+    struct ServerRows: Sendable, Equatable, Codable {
         var libraries: [MediaLibrary] = []
         /// Its photo libraries, listed only; no rows are fetched for them.
         var photoLibraries: [MediaLibrary] = []
@@ -168,7 +168,9 @@ final class HomeFeedLoader {
         await secondaryTask?.value
     }
 
-    func load(selected: (any MediaProvider)?, secondary: [any MediaProvider]) async throws {
+    /// `saved` is the last launch's rows by provider id, shown until each server answers.
+    func load(selected: (any MediaProvider)?, secondary: [any MediaProvider],
+              saved: [String: HomeFeed.ServerRows] = [:]) async throws {
         secondaryTask?.cancel()
         selectedTask?.cancel()
         generation += 1
@@ -180,8 +182,9 @@ final class HomeFeedLoader {
         let gone = servers.keys.contains { !present.contains($0) } || failures.keys.contains { !present.contains($0) }
         servers = servers.filter { present.contains($0.key) }
         failures = failures.filter { present.contains($0.key) }
+        servers.merge(saved.filter { present.contains($0.key) }) { answered, _ in answered }
         isLoadingSecondary = !secondary.isEmpty
-        if gone { publish() }
+        if gone || !saved.isEmpty { publish() }
 
         let task = Task { [weak self] in
             await withTaskGroup(of: (String, Result<HomeFeed.ServerRows, Error>).self) { group in
@@ -220,6 +223,11 @@ final class HomeFeedLoader {
             guard generation == current else { return }
             guard !secondary.isEmpty else {
                 task.cancel()
+                // Rows still on screen need the banner that names the failed server.
+                if servers[selected.id] != nil, !isCancellationError(error) {
+                    record(.failure(error), for: selected.id, ticket: ticket)
+                    publish()
+                }
                 throw error
             }
             record(.failure(error), for: selected.id, ticket: ticket)

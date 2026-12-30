@@ -53,7 +53,7 @@ extension MediaItem {
     /// The copy a download keeps: refs on the download's own server key, and no credential in any
     /// artwork URL. A Plex server's art is dropped whole (its URLs only mean something with a token and
     /// the current address); other servers keep theirs minus the key.
-    func storedForDownload(providerID: String) -> MediaItem {
+    nonisolated func storedForDownload(providerID: String) -> MediaItem {
         let isPlex = providerID.hasPrefix("plex:")
         func ref(_ r: MediaItemRef?) -> MediaItemRef? { r.map { MediaItemRef(providerID: providerID, itemID: $0.itemID) } }
         func art(_ a: MediaArtwork?) -> MediaArtwork? {
@@ -72,9 +72,9 @@ extension MediaItem {
             identity: identity, genres: genres, externalIDs: externalIDs, libraryID: libraryID)
     }
 
-    private static let credentialNames: Set<String> = ["api_key", "apikey", "x-plex-token", "token"]
+    private nonisolated static let credentialNames: Set<String> = ["api_key", "apikey", "x-plex-token", "token"]
 
-    private static func scrubbed(_ url: URL?, drop: Bool) -> URL? {
+    private nonisolated static func scrubbed(_ url: URL?, drop: Bool) -> URL? {
         guard !drop, let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let kept = parts.queryItems?.filter { !credentialNames.contains($0.name.lowercased()) }
         parts.queryItems = kept?.isEmpty == true ? nil : kept

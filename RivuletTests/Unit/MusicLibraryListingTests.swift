@@ -19,6 +19,7 @@ final class MusicLibraryListingTests: XCTestCase {
 
     override func tearDown() {
         MusicProviderRegistry.shared.unregister(providerID: providerID)
+        MusicHost.downloadedMusic = { .empty }
         super.tearDown()
     }
 
@@ -115,6 +116,55 @@ final class MusicLibraryListingTests: XCTestCase {
         await wait { lost != nil }
         XCTAssertEqual(lost, true)
         XCTAssertEqual(listing.entries.count, 2)
+    }
+
+    func test_title_sort_has_a_letter_index_and_a_jump_loads_through_it() async {
+        serve(count: 450, size: MusicLibraryListing.pageSize)
+        stub.letters = [PlexFirstCharacter(title: "A", size: 100), PlexFirstCharacter(title: "B", size: 0),
+                        PlexFirstCharacter(title: "C", size: 350)]
+        listing.show(.albums)
+        await wait { self.listing.letterIndex != nil && self.listing.total != nil }
+        XCTAssertEqual(listing.letterIndex?.entries.map(\.offset), [0, 100], "an empty letter is left out")
+        await listing.loadThrough(300)
+        XCTAssertGreaterThan(listing.entries.count, 300)
+        XCTAssertEqual(Set(listing.entries.map(\.ref)).count, listing.entries.count)
+        listing.setSort(.year)
+        XCTAssertNil(listing.letterIndex, "counts follow title order only")
+    }
+
+    func test_choosing_the_sort_again_reverses_it_at_the_server() async {
+        let seen = Seen()
+        stub.albumsHandler = { sort, filter, _ in
+            seen.add(sort, filter.reversed)
+            return PagedResult(items: [], total: 0, nextPage: nil)
+        }
+        listing.show(.albums)
+        await wait { seen.count == 1 }
+        listing.setSort(.title, reversed: true)
+        await wait { seen.count == 2 }
+        XCTAssertTrue(listing.isReversed)
+        listing.setSort(.year)
+        await wait { seen.count == 3 }
+        XCTAssertEqual(seen.favorites, [false, true, false], "a new sort starts in its natural direction")
+    }
+
+    func test_downloads_filter_lists_this_servers_downloads_without_asking_it() async {
+        stub.albumsHandler = { _, _, _ in
+            XCTFail("the downloads filter reads the device")
+            return PagedResult(items: [], total: 0, nextPage: nil)
+        }
+        let elsewhere = MusicAlbum(ref: MediaItemRef(providerID: "jellyfin:other", itemID: "9"), title: "Other", sortTitle: nil,
+                                   artistRef: nil, artistName: nil, year: nil, artwork: album(0).artwork,
+                                   trackCount: nil, totalDuration: nil, genres: [], userState: .empty)
+        MusicHost.downloadedMusic = { [album = album] in
+            DownloadedMusic(tracks: [], albums: [album(1), elsewhere, album(2)], artists: [], playlists: [])
+        }
+        listing.show(.albums, filter: .downloads)
+        await wait { self.listing.total != nil }
+        XCTAssertEqual(listing.entries.map(\.ref.itemID), ["1", "2"])
+        listing.setSort(.title, reversed: true)
+        await wait { self.listing.total != nil }
+        XCTAssertEqual(listing.entries.map(\.ref.itemID), ["2", "1"])
     }
 
     func test_destination_capabilities() {

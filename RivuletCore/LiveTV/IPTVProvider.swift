@@ -59,7 +59,7 @@ actor IPTVProvider: LiveTVProvider {
     /// channel id. Surfaced via `channelLogosFromEPG()` so the data store can
     /// fill in artwork the M3U playlist didn't provide.
     private var cachedChannelLogos: [String: URL] = [:]
-    private var lastChannelFetch: Date?
+    private(set) var lastChannelFetch: Date?
     private var lastEPGFetch: Date?
 
     // Cache duration
@@ -231,7 +231,7 @@ actor IPTVProvider: LiveTVProvider {
         } catch {
             // Only capture unexpected errors to Sentry. HTTP errors mean a dead
             // user-configured URL; transport errors are the provider being down.
-            let isHTTPError = (error is M3UParseError && "\(error)".contains("httpError")) || error is XtreamError || error is TvheadendError
+            let isHTTPError = error is XtreamError || error is TvheadendError
             if !isHTTPError && Self.shouldCaptureEPGError(error) {
                 let capturedSourceType = self.sourceType
                 let capturedDisplayName = self.displayName
@@ -466,10 +466,20 @@ actor IPTVProvider: LiveTVProvider {
             }
         }
 
+        // The server answered with an empty or non-XML body.
+        if case XMLTVParseError.notXML = error { return false }
+
+        // A guide or playlist over the size cap, or a playlist URL that serves a page or an HTTP error.
+        if case XMLTVParseError.tooLarge = error { return false }
+        if error is BoundedDownload.TooLarge { return false }
+        if case M3UParseError.invalidFormat = error { return false }
+        if case M3UParseError.httpError = error { return false }
+
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {
             case NSURLErrorCancelled,
+                 NSURLErrorBadURL,
                  NSURLErrorTimedOut,
                  NSURLErrorCannotFindHost,
                  NSURLErrorCannotConnectToHost,
@@ -477,6 +487,7 @@ actor IPTVProvider: LiveTVProvider {
                  NSURLErrorDNSLookupFailed,
                  NSURLErrorNotConnectedToInternet,
                  NSURLErrorBadServerResponse,
+                 NSURLErrorCannotDecodeRawData,
                  NSURLErrorSecureConnectionFailed,
                  NSURLErrorServerCertificateHasBadDate,
                  NSURLErrorServerCertificateUntrusted,

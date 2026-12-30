@@ -15,8 +15,11 @@ import MediaAccessibility
 enum SystemMediaAccessibility {
     /// Accessibility > Subtitles and Captioning > Closed Captions + SDH.
     nonisolated static var captionsAlwaysOn: Bool {
-        MACaptionAppearanceGetDisplayType(.user) == .alwaysOn
+        captionsAlwaysOnOverride ?? (MACaptionAppearanceGetDisplayType(.user) == .alwaysOn)
     }
+
+    /// Tests force the setting here; nil reads the system.
+    nonisolated(unsafe) static var captionsAlwaysOnOverride: Bool?
 
     /// The same setting by name, for a diagnostics report.
     nonisolated static var captionDisplayName: String {

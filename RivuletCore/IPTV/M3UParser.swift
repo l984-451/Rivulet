@@ -133,7 +133,8 @@ actor M3UParser {
     /// - Parameter content: M3U playlist as string
     /// - Returns: Array of parsed channels
     func parse(content: String) throws -> [ParsedChannel] {
-        let lines = content.components(separatedBy: .newlines)
+        // A UTF-8 BOM is not whitespace and would fail the header check.
+        let lines = content.drop(while: { $0 == "\u{FEFF}" }).components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
 

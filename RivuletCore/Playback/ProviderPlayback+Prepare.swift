@@ -37,10 +37,14 @@ extension ProviderPlayback {
             stream = try await provider.resolveStream(for: item.ref, sourceID: sourceID)
             detail = try await fetched
         }
+        // A split title direct plays every part; a transcode would play the first file only.
+        let stack = await splitStack(of: detail, first: stream, provider: provider)
         let decided = await decideQuality(quality, version: version, stream: stream,
                                           sources: detail.mediaSources, throughput: throughput)
         var settled = decided.quality
-        if decided.quality.plan != .original || decided.sourceID != stream.source.id {
+        if stack != nil {
+            settled.plan = .original
+        } else if decided.quality.plan != .original || decided.sourceID != stream.source.id {
             do {
                 let start = explicitStartOffset
                     ?? startOffset(detailOffset: detail.item.userState.viewOffset, fromBeginning: fromBeginning)
@@ -59,6 +63,7 @@ extension ProviderPlayback {
         var prepared = ProviderPlayback(provider: provider, item: item, detail: detail, stream: stream, extras: extras,
                                         quality: settled)
         prepared.extrasPending = !awaitingExtras
+        if let stack { prepared.adopt(stack) }
         return prepared
     }
 

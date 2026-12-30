@@ -110,7 +110,10 @@ actor XMLTVParser {
         let parser = XMLTVInternalParser(filter: filter)
         let xml = try data.starts(with: [0x1f, 0x8b]) ? Self.gunzip(data) : data
         // An empty body or an error page: the server sent no guide at all.
-        guard xml.first(where: { ![0x20, 0x09, 0x0a, 0x0d, 0xef, 0xbb, 0xbf].contains($0) }) == UInt8(ascii: "<") else {
+        let body = xml.drop(while: { [0x20, 0x09, 0x0a, 0x0d, 0xef, 0xbb, 0xbf].contains($0) })
+        let opening = String(decoding: body.prefix(14), as: UTF8.self).lowercased()
+        guard body.first == UInt8(ascii: "<"),
+              !opening.hasPrefix("<!doctype html"), !opening.hasPrefix("<html") else {
             throw XMLTVParseError.notXML
         }
         return try parser.parse(data: xml)

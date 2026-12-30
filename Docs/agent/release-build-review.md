@@ -127,3 +127,9 @@ both be unchanged while the author has pushed a fix; a changed file count is the
 visible tell. A submitted review cannot be retracted: deleting one returns 422,
 and dismissing silently no-ops on a closed PR, leaving only a follow-up comment
 as cleanup.
+
+**Approve a first-time contributor's checks before merging.** GitHub holds every check on their PR
+until a maintainer approves it, also after our own push to their branch. Closing or merging the PR
+with checks on hold marks them failed and mails whoever pushed. After the last push, for each run in
+`gh api "repos/l984-451/Rivulet/actions/runs?head_sha=<sha>"` with conclusion `action_required`:
+`gh api -X POST repos/l984-451/Rivulet/actions/runs/<id>/approve`, wait for them to pass, then merge.

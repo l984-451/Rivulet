@@ -49,6 +49,8 @@ struct MacImage: View {
 extension EnvironmentValues {
     /// Called when a `MacImage` below has its artwork on screen (the launch splash waits on the hero's).
     @Entry var onArtworkShown: (() -> Void)?
+    /// A shelf's title; the detail page sets the Apple TV app's larger heading.
+    @Entry var macShelfTitleFont: Font = .title3.bold()
 }
 
 /// A MediaItem's artwork, resized by its server to the pixel size the tile draws at.
@@ -161,17 +163,19 @@ struct MacResolvedLogo: View {
 struct MacProgressBar: View {
     let fraction: Double
     var height: CGFloat = 4
+    /// Black inside the white Play button; white over artwork.
+    var color: Color = .white
 
     var body: some View {
         Capsule()
-            .fill(.white.opacity(0.3))
+            .fill(color.opacity(0.3))
             .frame(height: height)
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
-                    Capsule().fill(.white).frame(width: proxy.size.width * min(max(fraction, 0), 1))
+                    Capsule().fill(color).frame(width: proxy.size.width * min(max(fraction, 0), 1))
                 }
             }
-            .shadow(color: .black.opacity(0.3), radius: 2)
+            .shadow(color: .black.opacity(color == .white ? 0.3 : 0), radius: 2)
             .accessibilityHidden(true)
     }
 }
@@ -436,6 +440,7 @@ struct MacShelfHeader: View {
     /// The row's server, named while more than one is signed in.
     var badge: String?
     @Environment(\.macOpen) private var open
+    @Environment(\.macShelfTitleFont) private var titleFont
 
     var body: some View {
         HStack(spacing: 4) {
@@ -451,7 +456,7 @@ struct MacShelfHeader: View {
 
     private func label(chevron: Bool) -> some View {
         HStack(spacing: 4) {
-            Text(title).font(.title3.bold())
+            Text(title).font(titleFont)
             if let badge {
                 Text(badge)
                     .font(.caption.weight(.semibold))

@@ -49,6 +49,8 @@ struct IOSRootView: View {
     @ObservedObject private var liveTV = LiveTVDataStore.shared
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @State private var backgroundedAt: Date?
+    /// Home's pushed pages, so a `rivulet://` link can open one.
+    @State private var homePath = NavigationPath()
     /// The Library tab's selection, column and detail path, so "Go to Downloads" can open it from any tab.
     @State private var librarySelection: IOSLibrarySelection?
     @State private var libraryColumn = NavigationSplitViewColumn.sidebar
@@ -89,7 +91,7 @@ struct IOSRootView: View {
     private var launchChrome: some View {
         TabView(selection: tabSelection) {
             Tab("Home", systemImage: "house", value: "home") {
-                tabStack(homeZoom) {
+                tabStack(homeZoom, path: $homePath) {
                     IOSPlexHomeView().environment(\.launchHeroReady) { splashGate.heroIsReady() }
                 }
             }
@@ -176,6 +178,7 @@ struct IOSRootView: View {
         .onChange(of: splashGone) { presentWhatsNewIfReady() }
         .onChange(of: splashGone, initial: true) { _, gone in if gone { IOSExtrasStage.playSeasonal() } }
         .iosPlaybackHost(playback)
+        .modifier(IOSLinkHost(arrived: closeSheets, show: showLinked))
         .task { showWhatsNewIfUpdated() }
         #if DEBUG
         .task { await applyScreenshotState() }
@@ -248,6 +251,7 @@ struct IOSRootView: View {
             libraryColumn = .sidebar
             libraryPath = NavigationPath()
             sidebarPaths = [:]
+            homePath = NavigationPath()
         }
         .onChange(of: browse.libraries) { _, libraries in
             if !libraries.isEmpty, !browse.isLoadingOtherServers { dropOrphanedLibraryTab() }
@@ -619,11 +623,33 @@ struct IOSRootView: View {
         }
     }
 
+    private func closeSheets() {
+        showingAccount = false
+        showingNowPlaying = false
+        showingWhatsNew = false
+        showingLibraryMenu = false
+    }
+
+    /// A link's title opens on the Home tab, over the page there: a page swapped in at the same
+    /// depth keeps the old one's state.
+    private func showLinked(_ item: MediaItem) {
+        selectedTab = "home"
+        homePath.append(IOSPlexDetailRoute(item: item, scope: ""))
+    }
+
+    @ViewBuilder
     private func tabStack<Content: View>(
         _ namespace: Namespace.ID,
+        path: Binding<NavigationPath>? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        NavigationStack { content().iosPlexDestinations() }
+        Group {
+            if let path {
+                NavigationStack(path: path) { content().iosPlexDestinations() }
+            } else {
+                NavigationStack { content().iosPlexDestinations() }
+            }
+        }
         // A server or profile switch pops every stack: open pages hold the old one's items.
         .id(browse.sessionGeneration)
         .environment(\.plexZoomNamespace, namespace)

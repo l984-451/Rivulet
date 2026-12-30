@@ -21,6 +21,10 @@ struct MacRootView: View {
     @AppStorage("macSelectedRow") private var storedRow = "home"
     @State private var restoredRow = false
     @State private var pendingLink: RivuletLink?
+    /// The servers a link's title is on, when it is on more than one.
+    @State private var linkChoice: LinkChoice?
+    /// Why a link opened nothing.
+    @State private var linkProblem: String?
     @State private var showingAccount = false
     @State private var shellBox = MacShellBox()
     @FocusedValue(\.macPageRefresh) private var pageRefresh: MacPageRefresh?
@@ -51,7 +55,13 @@ struct MacRootView: View {
         .focusedSceneValue(\.macSelection, $selection)
         .focusedSceneValue(\.macHistory, history)
         .focusedSceneValue(\.macAccountMenu, MacAccountMenuActions(canSwitchProfile: profiles.hasMultipleProfiles, box: shellBox))
-        .onOpenURL { if let link = RivuletLink(url: $0) { pendingLink = link } }
+        .onOpenURL { url in
+            guard let link = RivuletLink(url: url) else { return }
+            // An older link's question must not answer for this one.
+            linkChoice = nil
+            linkProblem = nil
+            pendingLink = link
+        }
         .task(id: linkDeliveryKey) { await deliverLink() }
         .onChange(of: selection) { _, row in
             restoredRow = true
@@ -60,6 +70,7 @@ struct MacRootView: View {
         .sheet(isPresented: $showingAccount) { MacAccountView(showsDone: true) }
         .sheet(isPresented: $showingWhatsNew) { MacWhatsNewView(versions: whatsNewVersions, showsContinue: true) }
         .sheet(isPresented: $choosingProfile) { MacProfilePickerSheet() }
+        .linkPrompts(choice: $linkChoice, problem: $linkProblem, open: open)
         // Large loads (a large channel list or guide); before the playback host, so the player covers it.
         .overlay(alignment: .top) { LoadingPill() }
         .macPlaybackHost(playback)
@@ -416,19 +427,25 @@ struct MacRootView: View {
             if !plex.isConfigured { pendingLink = nil }
             return
         }
-        var item = await RivuletLinkResolver.item(for: link, in: browse)
-        if item == nil {
-            // A saved server address that stopped answering (cold launch): reconnect, retry once.
-            await plex.verifyConnection()
-            item = await RivuletLinkResolver.item(for: link, in: browse)
-        }
+        let outcome = await RivuletLinkResolver.resolve(link, in: browse, plex: plex)
         // The key changed while fetching (profile prompt, switch): the new task fetches again.
         guard !Task.isCancelled else { return }
         pendingLink = nil
-        guard let item else {
-            DiagLog.error(.deepLink, "Could not resolve \(link.ratingKey)")
-            return
+        switch outcome {
+        case .found(let item):
+            open(item, for: link)
+        case .several(let copies):
+            linkChoice = LinkChoice(link: link, copies: copies)
+        case .notFound:
+            DiagLog.notice(.deepLink, "Link found nothing")
+            linkProblem = String(localized: "Rivulet couldn't find this title on your servers.")
+        case .unknownServer:
+            DiagLog.notice(.deepLink, "Link names a server not signed in")
+            linkProblem = String(localized: "You aren't signed in to the server in this link.")
         }
+    }
+
+    private func open(_ item: MediaItem, for link: RivuletLink) {
         switch link.action {
         case .play: playback.play(item, startOffset: link.startOffset)
         case .detail:

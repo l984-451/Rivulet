@@ -113,9 +113,12 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     /// What `ownedItems(matching:limit:)` answers (or throws), and the titles it was asked for.
     var ownedItemsResult: [MediaItem] = []
     var ownedItemsError: Error?
+    /// Awaited before `ownedItems` answers, so a test can play a slow server.
+    var ownedItemsGate: (@Sendable () async -> Void)?
     private(set) var ownedRequests: [[TitleMatch]] = []
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem] {
         ownedRequests.append(titles)
+        await ownedItemsGate?()
         if let ownedItemsError { throw ownedItemsError }
         return Array(ownedItemsResult.prefix(limit))
     }

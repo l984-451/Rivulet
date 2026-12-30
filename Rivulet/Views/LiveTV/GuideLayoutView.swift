@@ -307,6 +307,8 @@ struct GuideLayoutView: View {
             // except the corner player: above it, the bar would make that
             // player unfocusable.
             GuideInfoBar(channel: focusedChannel, program: focusedProgram,
+                        previewPlaying: embeddedPreview.playingChannelID != nil
+                            && embeddedPreview.playingChannelID == focusedChannel?.id,
                         canvasHeight: containerSize.height, canvasWidth: containerSize.width)
                 .frame(height: EPGTheme.infoBarHeight)
                 .frame(maxWidth: .infinity, alignment: .leading)

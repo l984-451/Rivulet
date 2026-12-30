@@ -2347,6 +2347,10 @@ final class CornerView: UICollectionReusableView {
 struct GuideInfoBar: View {
     let channel: UnifiedChannel?
     let program: UnifiedProgram?
+    /// Whether the embedded preview is actually PLAYING this bar's channel.
+    /// The little artwork band dissolves in 2s after playback starts (over
+    /// 2.5s), so it never flashes ahead of the picture.
+    var previewPlaying: Bool = false
     /// Height of the whole canvas (the display), passed in by the layout's
     /// GeometryReader: the event block is bottom-justified in its top half.
     var canvasHeight: CGFloat = 0
@@ -2416,6 +2420,12 @@ struct GuideInfoBar: View {
     @State private var measuredHeaderHeight: CGFloat = 0
     @State private var measuredTimeHeight: CGFloat = 0
 
+    /// The band's dissolve state: 0 while the channel is still tuning, 1 once
+    /// it has been playing for the 2s dwell. Text geometry never depends on
+    /// it — only the artwork's opacity does.
+    @State private var bandOpacity: Double = 0
+    @State private var bandFadeTask: Task<Void, Never>?
+
     /// The focused programme's EPG artwork, drawn right-justified on the 40%
     /// line in the gap between the channel line and the event block.
     @State private var infoArtImage: UIImage?
@@ -2453,6 +2463,29 @@ struct GuideInfoBar: View {
     /// `embeddedPreviewSize`: the top half's 16:9, trailing-justified).
     static func textZoneWidth(in container: CGSize) -> CGFloat {
         max(0, container.width - GuideLayoutView.embeddedPreviewSize(in: container).width)
+    }
+
+    /// Drives the band's dissolve: once the channel has been playing for 2s,
+    /// the artwork fades in over 2.5s; stopping (focus move to a non-live tile,
+    /// a re-tune, leaving the guide) hides it immediately. A re-appear with
+    /// playback already running — e.g. Back from full screen — shows it at
+    /// once, with no repeat of the entrance ritual.
+    private func scheduleBandDissolve(playing: Bool, animated: Bool = true) {
+        bandFadeTask?.cancel()
+        bandFadeTask = nil
+        guard playing else {
+            bandOpacity = 0
+            return
+        }
+        guard animated else {
+            bandOpacity = 1
+            return
+        }
+        bandFadeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 2.5)) { bandOpacity = 1 }
+        }
     }
 
     private var content: some View {
@@ -2539,6 +2572,7 @@ struct GuideInfoBar: View {
                     // The stack's top is the channel line's top edge; drop
                     // the band 5pt under that line (measured height + gap).
                     .offset(y: measuredHeaderHeight + 5)
+                    .opacity(bandOpacity)
             }
         }
         .padding(.leading, EPGTheme.cellSpacing)
@@ -2548,6 +2582,9 @@ struct GuideInfoBar: View {
         // A measured line above the title changing height moves the push.
         .onChange(of: measuredHeaderHeight) { _, _ in recomputeTitlePush() }
         .onChange(of: measuredTimeHeight) { _, _ in recomputeTitlePush() }
+        .onChange(of: previewPlaying) { _, playing in scheduleBandDissolve(playing: playing) }
+        .onAppear { scheduleBandDissolve(playing: previewPlaying, animated: false) }
+        .onDisappear { bandFadeTask?.cancel(); bandFadeTask = nil }
         .task(id: infoArtURL) {
             guard let url = infoArtURL else { infoArtImage = nil; return }
             let image = await ImageCacheManager.shared.image(for: url, quality: .full)

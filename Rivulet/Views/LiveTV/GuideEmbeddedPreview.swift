@@ -39,6 +39,13 @@ final class GuideEmbeddedPreview: ObservableObject {
     /// whether the guide shows the embedded video box at all.
     @Published private(set) var player: AetherPlayer?
 
+    /// The channel whose stream has actually started playing in the embedded
+    /// box — set the moment a load succeeds, cleared whenever the preview
+    /// stops, re-tunes, or hands the session away. The guide's info bar uses
+    /// it to fade its little artwork band in only after real playback begins
+    /// (2s dwell, dissolve), never during a tune's loading window.
+    @Published private(set) var playingChannelID: String?
+
     /// The focused programme's artwork URL while its stream loads. While set,
     /// the guide overlays the artwork on the embedded box in place of the
     /// engine's black loading surface, so moving focus never flashes black:
@@ -122,6 +129,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         enginePlayer = nil
         tunedChannelID = nil
         player = nil
+        playingChannelID = nil
         loadingArtworkURL = nil
         staticArtworkURL = url
     }
@@ -131,6 +139,9 @@ final class GuideEmbeddedPreview: ObservableObject {
         // the picture the user is watching.
         guard channel.id != tunedChannelID else { return }
         tunedChannelID = channel.id
+        // The new channel is not yet playing: the info bar's band fades out
+        // until this tune's stream starts (the bar fades it back in).
+        playingChannelID = nil
         // A live tile is back: any held artwork (past/future hover) gives way
         // to the tune. The programme's art covers the box while the engine
         // loads — black until the first frames arrive.
@@ -193,6 +204,7 @@ final class GuideEmbeddedPreview: ObservableObject {
             // The stream is playing: the artwork overlay yields to the video.
             self.loadingArtworkURL = nil
             self.player = player
+            self.playingChannelID = channel.id
         }
     }
 
@@ -222,6 +234,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         self.enginePlayer = nil
         self.tunedChannelID = nil
         self.player = nil
+        self.playingChannelID = nil
         self.loadingArtworkURL = nil
         self.staticArtworkURL = nil
         self.keepalive = PlexLiveTimelineKeepalive()
@@ -247,6 +260,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         keepalive = session.keepalive
         player = session.player
         // A handed-back session is already playing: no artwork needed.
+        playingChannelID = session.channel.id
         loadingArtworkURL = nil
         staticArtworkURL = nil
     }
@@ -265,6 +279,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         enginePlayer = nil
         tunedChannelID = nil
         player = nil
+        playingChannelID = nil
         loadingArtworkURL = nil
         staticArtworkURL = nil
     }

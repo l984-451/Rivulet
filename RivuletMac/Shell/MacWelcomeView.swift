@@ -35,7 +35,8 @@ struct MacSetupGate: View {
                     }
             }
         }
-        .onChange(of: SetupSources.hasAnySource) { _, has in
+        // Initial too: Settings can sign out while this window is closed.
+        .onChange(of: SetupSources.hasAnySource, initial: true) { _, has in
             if !has { setupComplete = false }
         }
     }

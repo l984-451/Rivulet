@@ -72,6 +72,9 @@ private struct IOSLiveSourceDetailView: View {
                     if let profile = source.channelProfile, !profile.isEmpty {
                         LabeledContent("Channel Profile", value: profile)
                     }
+                    if let lastSync = source.lastSync {
+                        LabeledContent("Last Synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                    }
                 }
                 Section {
                     Button {

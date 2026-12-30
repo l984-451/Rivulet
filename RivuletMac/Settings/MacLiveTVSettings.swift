@@ -129,6 +129,9 @@ private struct MacLiveSourceDetailSheet: View {
                         if let profile = source.channelProfile, !profile.isEmpty {
                             LabeledContent("Channel Profile", value: profile)
                         }
+                        if let lastSync = source.lastSync {
+                            LabeledContent("Last Synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                        }
                     }
                     if source.sourceType.followsServer {
                         Section {

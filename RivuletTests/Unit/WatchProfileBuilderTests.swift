@@ -77,37 +77,15 @@ final class WatchProfileBuilderTests: XCTestCase {
         XCTAssertEqual(profile.genres["drama"] ?? 0, 3 * 0.6, accuracy: 1e-9, "log2(4) + 1, unrated")
     }
 
-    /// Shows land on the TV side of the profile in TMDB's TV names; the union
-    /// `genres` keeps every watched genre, each normalized for its own side.
-    func test_tvGenresLandOnTheTVSideOfTheProfile() async {
-        let now = Int(Date().timeIntervalSince1970)
-        let show = WatchedTitle(genres: ["Reality", "Sci-Fi"], tmdbType: .tv,
-                                lastViewedAt: now, viewCount: 1, userRating: 9.0)
-        let movie = WatchedTitle(genres: ["Sci-Fi"], tmdbType: .movie,
-                                 lastViewedAt: now, viewCount: 1, userRating: 9.0)
-        let profile = await WatchProfileBuilder.build(from: [show, movie])
-
-        // TMDB TV names, not the old movie collapses (reality → documentary, ...).
-        XCTAssertEqual(profile.tvGenres["reality"], 1.0)
-        XCTAssertEqual(profile.tvGenres["sci-fi & fantasy"], 1.0)
-        XCTAssertNil(profile.tvGenres["documentary"])
-        XCTAssertNil(profile.tvGenres["science fiction"])
-
-        XCTAssertEqual(profile.genres["reality"], 1.0)
-        XCTAssertEqual(profile.genres["sci-fi & fantasy"], 1.0, "the show's Sci-Fi")
-        XCTAssertEqual(profile.genres["science fiction"], 1.0, "the movie's Sci-Fi")
-        XCTAssertEqual(profile.maxTVGenre, 1.0)
-    }
-
-    /// A list item's kind says the media type, so a show's genres reach the TV side.
-    func test_aShowListItemsGenresLandOnTheTVSide() async {
+    /// A show counts under TMDB's TV names on its own side, and still under the movie names in `genres`.
+    func test_aShowsGenresKeepTheirTVNames() async {
         let profile = await WatchProfileBuilder.build(from: [
-            WatchedTitle(watchedListItem("s", .show, genres: ["Reality"])),
-            WatchedTitle(watchedListItem("m", genres: ["Drama"])),
+            WatchedTitle(watchedListItem("s", .show, genres: ["Reality", "Action", "Adventure"])),
+            WatchedTitle(watchedListItem("m", genres: ["Horror"]))
         ])
-        XCTAssertEqual(profile.tvGenres["reality"], 0.6, "unrated: recency 1 × rewatch 1 × 0.6")
-        XCTAssertNil(profile.tvGenres["drama"])
-        XCTAssertEqual(profile.genres["drama"], 0.6)
+        XCTAssertEqual(Set(profile.tvGenres.keys), ["reality", "action & adventure"])
+        XCTAssertEqual(profile.tvGenres["action & adventure"], profile.tvGenres["reality"], "two names for one genre count once")
+        XCTAssertEqual(Set(profile.genres.keys), ["documentary", "action", "adventure", "horror"])
     }
 
     func testTopGenresReturnsRequestedCount() async {

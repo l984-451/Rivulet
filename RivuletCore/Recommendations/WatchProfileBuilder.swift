@@ -37,7 +37,6 @@ nonisolated extension WatchedTitle {
     /// A list item has no cast, directors or rating. A show's watched episodes stand in for its view
     /// count (as Plex's show `viewCount`), and a favorite counts as five stars; anything else is unrated.
     /// No TMDB id: For You reads genres, which the list already carries (tvOS's Plex scan has none either).
-    /// The kind says the media type, so a show's genres land on the TV side of the profile.
     init(_ item: MediaItem) {
         self.init(genres: item.genres ?? [],
                   tmdbType: item.kind == .show || item.kind == .episode ? .tv : .movie,
@@ -56,17 +55,15 @@ nonisolated extension WatchedTitle {
 
 nonisolated struct FeatureProfile {
     var keywords: [String: Double] = [:]
-    /// Genres from every watched item, movies and shows together.
+    /// Movies and shows together, under TMDB's movie names.
     var genres: [String: Double] = [:]
-    /// Genres from shows alone, in TMDB's TV names, so For You can ask TMDB's
-    /// TV side for them (kids, reality, soap, talk, news, ...).
+    /// Shows alone, under TMDB's TV names (reality, kids, talk, ... have no movie name).
     var tvGenres: [String: Double] = [:]
     var cast: [String: Double] = [:]
     var directors: [String: Double] = [:]
 
     var maxKeyword: Double { keywords.values.max() ?? 0 }
     var maxGenre: Double { genres.values.max() ?? 0 }
-    var maxTVGenre: Double { tvGenres.values.max() ?? 0 }
     var maxCast: Double { cast.values.max() ?? 0 }
     var maxDirector: Double { directors.values.max() ?? 0 }
 
@@ -89,10 +86,6 @@ nonisolated struct FeatureProfile {
         Array(genres.sorted(by: { $0.value > $1.value }).prefix(n).map(\.key))
     }
 
-    func topTVGenres(_ n: Int) -> [String] {
-        Array(tvGenres.sorted(by: { $0.value > $1.value }).prefix(n).map(\.key))
-    }
-
     func topKeywords(_ n: Int) -> [String] {
         Array(keywords.sorted(by: { $0.value > $1.value }).prefix(n).map(\.key))
     }
@@ -100,26 +93,36 @@ nonisolated struct FeatureProfile {
 
 enum WatchProfileBuilder {
 
-    // Plex tags canonicalized toward TMDB's movie genre names.
-    private static let movieGenreNormalization: [String: String] = [
+    private static let genreNormalization: [String: String] = [
         "sci-fi": "science fiction",
         "scifi": "science fiction",
         "science-fiction": "science fiction",
         "sci-fi & fantasy": "science fiction",
         "action & adventure": "action",
-        "action/adventure": "action"
+        "action/adventure": "action",
+        "war & politics": "war",
+        "tv movie": "drama",
+        "news": "documentary",
+        "talk": "comedy",
+        "reality": "documentary",
+        "soap": "drama",
+        "kids": "family"
     ]
 
-    // Plex tags canonicalized toward TMDB's TV genre names. TV-native labels
-    // (reality, soap, talk, news, war & politics, tv movie, ...) pass through.
+    /// Library genre names to TMDB's TV names.
     private static let tvGenreNormalization: [String: String] = [
         "sci-fi": "sci-fi & fantasy",
         "scifi": "sci-fi & fantasy",
         "science fiction": "sci-fi & fantasy",
         "science-fiction": "sci-fi & fantasy",
+        "fantasy": "sci-fi & fantasy",
         "action": "action & adventure",
         "adventure": "action & adventure",
-        "children": "kids"
+        "action/adventure": "action & adventure",
+        "war": "war & politics",
+        "children": "kids",
+        "reality-tv": "reality",
+        "talk show": "talk"
     ]
 
     /// Build a profile from a set of watched items.
@@ -133,11 +136,9 @@ enum WatchProfileBuilder {
                 * rewatchBoost(viewCount: item.viewCount)
                 * ratingMultiplier(userRating: item.userRating)
             profile.add(features: features, weight: weight)
-            if item.tmdbType == .tv {
-                for tag in features.genres {
-                    profile.tvGenres[tag, default: 0] += weight
-                }
-            }
+            guard item.tmdbType == .tv else { continue }
+            let tvNames = item.genres.map { $0.lowercased() }.map { tvGenreNormalization[$0] ?? $0 }
+            for genre in Set(tvNames) { profile.tvGenres[genre, default: 0] += weight }
         }
         return profile
     }
@@ -151,10 +152,9 @@ enum WatchProfileBuilder {
     }
 
     static func buildFeatures(for item: WatchedTitle) async -> TMDBItemFeatures {
-        let normalization = item.tmdbType == .tv ? tvGenreNormalization : movieGenreNormalization
         func normalize(_ genre: String) -> String {
             let lower = genre.lowercased()
-            return normalization[lower] ?? lower
+            return genreNormalization[lower] ?? lower
         }
 
         var features = TMDBItemFeatures(

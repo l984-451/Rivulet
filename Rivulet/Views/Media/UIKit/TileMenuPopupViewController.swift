@@ -20,6 +20,11 @@ struct TileMenuAction {
     private(set) var resolve: (@MainActor @Sendable () async -> TileMenuAction)?
     /// Every title the row may end up with, so the panel is wide enough before it knows.
     private(set) var sizingTitles: [String] = []
+    /// A checkbox: pressing it runs the handler, and the menu stays open.
+    private(set) var checked: (@MainActor () -> Bool)?
+    /// Read again after each checkbox press.
+    private(set) var liveTitle: (@MainActor () -> String)?
+    private(set) var enabled: (@MainActor () -> Bool)?
 
     /// A literal `title` is extracted to the string catalog; a server's text goes through `verbatim:`.
     init(title: String.LocalizationValue, systemImage: String, destructive: Bool = false, handler: @escaping () -> Void) {
@@ -39,6 +44,32 @@ struct TileMenuAction {
         var action = TileMenuAction(title: title, systemImage: "", handler: {})
         action.resolve = resolve
         action.sizingTitles = titles
+        return action
+    }
+
+    /// Select runs `toggle` and the menu stays open; the box follows `checked`.
+    static func checkbox(verbatim title: String, checked: @escaping @MainActor () -> Bool,
+                         toggle: @escaping () -> Void) -> TileMenuAction {
+        var action = TileMenuAction(verbatim: title, systemImage: "circle", handler: toggle)
+        action.checked = checked
+        return action
+    }
+
+    /// A row that follows the menu's checkboxes: its title, and whether it can be pressed. `sizedFor` lists
+    /// the titles it may show.
+    static func live(systemImage: String, sizedFor titles: [String], title: @escaping @MainActor () -> String,
+                     enabled: @escaping @MainActor () -> Bool, handler: @escaping () -> Void) -> TileMenuAction {
+        var action = TileMenuAction(verbatim: titles.first ?? "", systemImage: systemImage, handler: handler)
+        action.sizingTitles = titles
+        action.liveTitle = title
+        action.enabled = enabled
+        return action
+    }
+
+    /// The same row, dimmed; Select does nothing.
+    var disabled: TileMenuAction {
+        var action = self
+        action.enabled = { false }
         return action
     }
 }
@@ -145,6 +176,7 @@ final class TileMenuPopupViewController: UIViewController {
     /// top-aligns with the tile and sits beside it.
     private let sourceFrame: CGRect?
     private var firstRow: MenuRowButton?
+    private var rows: [MenuRowButton] = []
     private var panel: UIVisualEffectView!
     /// Takes the panel's place, corner anchor and scale. UIKit re-hosts a glass view's layer, and
     /// with those on the effect view the rows drew away from the panel on a 4K 1st gen (#486).
@@ -192,8 +224,14 @@ final class TileMenuPopupViewController: UIViewController {
         for section in sections {
             for action in section {
                 let row = MenuRowButton(action: action) { [weak self] handler in
-                    self?.animateOut { handler() }
+                    guard action.checked != nil else {
+                        self?.animateOut { handler() }
+                        return
+                    }
+                    handler()
+                    self?.rows.forEach { $0.refresh() }
                 }
+                rows.append(row)
                 if firstRow == nil { firstRow = row }
                 arranged.append(row)
             }
@@ -435,6 +473,7 @@ private final class MenuRowButton: UIView {
     private let onPress: (@escaping () -> Void) -> Void
     private var handler: () -> Void
     private var isPending: Bool
+    private let action: TileMenuAction
 
     override var canBecomeFocused: Bool { true }
 
@@ -443,6 +482,7 @@ private final class MenuRowButton: UIView {
         self.onPress = onPress
         self.handler = action.handler
         self.isPending = action.resolve != nil
+        self.action = action
         self.detailLabels = action.details.map { line in
             let label = UILabel()
             label.text = line
@@ -488,6 +528,7 @@ private final class MenuRowButton: UIView {
         addSubview(text)
 
         applyUnfocusedAppearance()
+        refresh()
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: height),
@@ -513,8 +554,17 @@ private final class MenuRowButton: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func pressed() {
-        guard !isPending else { return }
+        guard !isPending, action.enabled?() != false else { return }
         onPress(handler)
+    }
+
+    /// Redraws what follows the menu's checkboxes.
+    func refresh() {
+        if let title = action.liveTitle { labelView.text = title() }
+        if let checked = action.checked {
+            iconView.image = UIImage(systemName: checked() ? "checkmark.circle.fill" : "circle")
+        }
+        alpha = action.enabled?() == false ? 0.4 : 1
     }
 
     /// The pending row becomes the real one in place.

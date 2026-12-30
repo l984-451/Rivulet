@@ -251,7 +251,6 @@ struct MacPlayerView: View {
                     value: player.pendingSeekTarget ?? player.currentTime,
                     scrubValue: $scrubValue,
                     scrubStill: session.scrubStill,
-                    sections: session.chapters.scrubBarCuts(duration: duration),
                     onCommit: { time in
                         controller.seek(to: time)
                         scheduleHide()

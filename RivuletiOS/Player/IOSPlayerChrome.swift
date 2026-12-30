@@ -7,8 +7,8 @@ import UIKit
 
 /// What the scrubber spans.
 enum IOSPlayerTimeline: Equatable {
-    /// Media time in seconds. `chapters` are the starts that cut the bar into sections.
-    case vod(position: Double, duration: Double, chapters: [Double] = [])
+    /// Media time in seconds.
+    case vod(position: Double, duration: Double)
     /// The live rewind window on the player's session axis. `range` is nil
     /// when the source has no DVR window; the programme then draws a
     /// non-interactive progress bar.
@@ -517,7 +517,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     @ViewBuilder
     private var scrubber: some View {
         switch timeline {
-        case .vod(let position, let duration, let chapters):
+        case .vod(let position, let duration):
             if duration > 0 {
                 let shown = scrubValue ?? position
                 IOSPlayerScrubber(
@@ -528,7 +528,6 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                     trailingLabel: "-" + Self.format(max(0, duration - shown)),
                     accessibilityValue: String(localized: "\(Self.format(shown)) of \(Self.format(duration))"),
                     scrubStill: actions.scrubStill,
-                    sections: chapters,
                     onCommit: commitScrub,
                     onStep: stepFromAccessibility
                 )
@@ -1065,7 +1064,7 @@ private struct IOSPlayerScrubber: View {
     /// reachable part is filled the way a buffered range is, the fill runs from
     /// its start, and a drag stays inside it. nil draws the plain bar.
     var seekable: ClosedRange<Double>? = nil
-    /// Chapter starts or programme boundaries on the bar's axis: they cut it into sections.
+    /// Programme boundaries on the bar's axis: they cut it into sections.
     var sections: [Double] = []
     let onCommit: (Double) -> Void
     let onStep: (Double) -> Void
@@ -1189,7 +1188,7 @@ extension IOSPlayerScrubber {
     }
 }
 
-/// The track cut into one rounded section per chapter or programme. No cuts: one capsule.
+/// The track cut into one rounded section per programme. No cuts: one capsule.
 private struct IOSTimelineSections: View {
     let cuts: [Double]
     private static let gap: CGFloat = 3

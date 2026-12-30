@@ -419,17 +419,3 @@ nonisolated struct PlexChapter: Codable, Sendable {
     let endTimeOffset: Int?       // End time in milliseconds
     let thumb: String?            // Chapter thumbnail path (e.g., "/library/media/202357/chapterImages/1")
 }
-
-extension [PlexChapter] {
-    /// Where chapters cut the scrub bar, in seconds. The first chapter's start is the bar's own end, and
-    /// starts under half a percent apart are one cut, so short chapters don't leave holes.
-    nonisolated func scrubBarCuts(duration: Double) -> [Double] {
-        let spacing = duration / 200
-        var cuts: [Double] = []
-        for start in compactMap({ $0.startTimeOffset.map { Double($0) / 1000 } }).sorted()
-        where start - (cuts.last ?? 0) > spacing && duration - start > spacing {
-            cuts.append(start)
-        }
-        return cuts
-    }
-}

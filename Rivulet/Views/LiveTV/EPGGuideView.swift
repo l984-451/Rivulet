@@ -2348,29 +2348,85 @@ struct GuideInfoBar: View {
     let channel: UnifiedChannel?
     let program: UnifiedProgram?
     /// Height of the whole canvas (the display), passed in by the layout's
-    /// GeometryReader: the title is pinned to its 25% mark.
+    /// GeometryReader: the event block is bottom-justified in its top half.
     var canvasHeight: CGFloat = 0
     /// Width of the whole canvas: long text wraps at 40% of it, never out to
     /// the 50% edge of the embedded player.
     var canvasWidth: CGFloat = 0
 
-    /// Push applied above the title so its top edge lands on the 25% mark of
-    /// the whole canvas (the mid-height of the embedded player's band).
+    /// Push applied above the event block (time, title, description) so the
+    /// block is bottom-justified in the top half: the reserved description
+    /// rows end on the 50% mark (the embedded player's band edge).
     @State private var titlePush: CGFloat = 0
 
     /// Horizontal wrap width for long text: 40% of the canvas.
     private var wrapWidth: CGFloat { canvasWidth > 0 ? canvasWidth * 0.40 : 820 }
 
-    /// Two lines of the title font: the block the title always occupies, so
-    /// the description's position never shifts with the title's length.
+    /// The foreground band's width for the current artwork: aspect-locked
+    /// to the band height (landscape art is wide, a movie's 2:3 portrait
+    /// art is narrow).
+    private var bandWidth: CGFloat {
+        guard let img = infoArtImage, img.size.height > 0 else { return 0 }
+        return infoArtHeight * img.size.width / img.size.height
+    }
+
+    /// The event title's wrap width: stops 3pt before the band's leading
+    /// edge so the title never runs over the artwork. A movie's 2:3 band
+    /// is narrower than landscape art, so this automatically widens for
+    /// movies. Falls back to the plain 40% wrap with no artwork.
+    private var titleWrapWidth: CGFloat {
+        guard bandWidth > 0 else { return wrapWidth }
+        return max(0, artWrapWidth - bandWidth - EPGTheme.cellSpacing - 3)
+    }
+
+    /// The artwork band's own width: its right edge sits 10pt left of the
+    /// embedded preview box's left edge (the box is trailing-justified, so
+    /// its left edge is canvasWidth − previewWidth). The bar's content is
+    /// inset `pageMargin` from the canvas's leading edge (48pt applied by
+    /// the guide layout plus the bar's own `cellSpacing`), so account for
+    /// that inset or the band's trailing edge lands on/over the player.
+    private var artWrapWidth: CGFloat {
+        guard canvasWidth > 0, canvasHeight > 0 else { return 984 }
+        let preview = GuideLayoutView.embeddedPreviewSize(in: CGSize(width: canvasWidth,
+                                                                     height: canvasHeight))
+        return max(0, canvasWidth - preview.width - EPGTheme.pageMargin - 10)
+    }
+
+    /// Three lines of the title font: the block the title always occupies,
+    /// so the description's position never shifts with the title's length.
     private var titleBlockHeight: CGFloat {
-        UIFont.systemFont(ofSize: 44, weight: .bold).lineHeight * 2
+        UIFont.systemFont(ofSize: 44, weight: .bold).lineHeight * 3
+    }
+
+    /// Three lines of the description font: always reserved, so the block's
+    /// bottom edge (and with it the time/title positions) stays put whether
+    /// the description runs one line or three, or is absent.
+    private var descriptionBlockHeight: CGFloat {
+        UIFont.systemFont(ofSize: 22).lineHeight * 3
     }
 
     /// Measured heights of the two lines above the title, so the push keeps
-    /// the title's top edge on the 18% mark whatever they render at.
+    /// the block bottom-justified whatever they render at.
     @State private var measuredHeaderHeight: CGFloat = 0
     @State private var measuredTimeHeight: CGFloat = 0
+
+    /// The focused programme's EPG artwork, drawn right-justified on the 40%
+    /// line in the gap between the channel line and the event block.
+    @State private var infoArtImage: UIImage?
+
+    /// Artwork preference for the bar: the declared landscape image, else the
+    /// icon, else the poster (same order as the guide backdrop).
+    private var infoArtURL: URL? {
+        program.flatMap { $0.landscapeURL ?? $0.iconURL ?? $0.posterURL }
+    }
+
+    /// Height of the info bar artwork: from 5pt below the channel line
+    /// down to 5pt above the description's first line — the time line,
+    /// the title block and the push spacer, joined by the stack's three
+    /// 18pt seams, with the two 5pt breathing gaps netted out (3×18 − 2×5).
+    private var infoArtHeight: CGFloat {
+        measuredTimeHeight + titleBlockHeight + titlePush + 44
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -2401,10 +2457,11 @@ struct GuideInfoBar: View {
 
             // Element order: channel line, event time, title, description.
             // The channel line stays at the top; a measured push moves the
-            // event block (time, title, description) down so the title's top
-            // edge lands on the 18% mark of the canvas. The time sits directly
-            // above the title, one stack spacing (18pt) away — the same gap as
-            // between the channel line and the old time position.
+            // event block (time, title, description) down so it is
+            // bottom-justified in the top half — the reserved three-line
+            // description ends on the 50% mark, and the title may now run
+            // three rows. The stack spacing between the block's parts stays
+            // 18pt.
             VStack(alignment: .leading, spacing: 18) {
                 if let channel {
                     Text(channelLine(channel))
@@ -2420,7 +2477,8 @@ struct GuideInfoBar: View {
                             }
                         )
                 }
-                Color.clear.frame(height: titlePush)
+                Color.clear
+                    .frame(width: 1, height: titlePush)
                 if let program {
                     Text(timeRange(program) + (program.year.map { " · \($0)" } ?? ""))
                         .font(.system(size: 22, weight: .medium))
@@ -2435,18 +2493,19 @@ struct GuideInfoBar: View {
                             }
                         )
                 }
-                // Long titles wrap over two rows. `fixedSize` is essential:
+                // Long titles wrap over three rows. `fixedSize` is essential:
                 // the bar's stack is height-constrained, and without it
                 // SwiftUI vertically compresses every Text in here to a
                 // single truncated line (the mystery "…").
                 Text(program?.title ?? String(localized: "Select a programme"))
                     .font(.system(size: 44, weight: .bold))
                     .foregroundStyle(EPGTheme.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: wrapWidth, alignment: .leading)
-                    // Reserve a full two lines' height: the description below
-                    // starts at the same Y whether the title is one line or two.
+                    .frame(maxWidth: titleWrapWidth, alignment: .leading)
+                    // Reserve a full three lines' height: the description below
+                    // starts at the same Y whether the title is one, two or
+                    // three lines.
                     .frame(height: titleBlockHeight, alignment: .top)
                 if let desc = program?.description, !desc.isEmpty {
                     Text(desc)
@@ -2454,11 +2513,27 @@ struct GuideInfoBar: View {
                         .foregroundStyle(EPGTheme.textPrimary)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: wrapWidth, alignment: .leading)
+                        .frame(width: wrapWidth, height: descriptionBlockHeight, alignment: .topLeading)
+                } else {
+                    // Keep the slot reserved even without a description, so
+                    // the time/title never shift when one is missing.
+                    Color.clear
+                        .frame(width: wrapWidth, height: descriptionBlockHeight)
                 }
                 Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
+        }
+        // The artwork band sits behind the event text, spanning from 5pt
+        // below the channel line to 5pt above the description's first row.
+        // Background (not overlay) so the text paints over it.
+        .background(alignment: .topLeading) {
+            if channel != nil, let img = infoArtImage {
+                infoArtwork(img)
+                    // The stack's top is the channel line's top edge; drop
+                    // the band 5pt under that line (measured height + gap).
+                    .offset(y: measuredHeaderHeight + 5)
+            }
         }
         .padding(.leading, EPGTheme.cellSpacing)
         .padding(.trailing, 48)
@@ -2467,17 +2542,61 @@ struct GuideInfoBar: View {
         // A measured line above the title changing height moves the push.
         .onChange(of: measuredHeaderHeight) { _, _ in recomputeTitlePush() }
         .onChange(of: measuredTimeHeight) { _, _ in recomputeTitlePush() }
+        .task(id: infoArtURL) {
+            guard let url = infoArtURL else { infoArtImage = nil; return }
+            let image = await ImageCacheManager.shared.image(for: url, quality: .full)
+            // A faster later programme must not be overwritten by this one.
+            if !Task.isCancelled { infoArtImage = image }
+        }
     }
 
-    /// Re-derives the title push whenever a measured line above the title
+    /// The info bar artwork band: its height fills the gap between the channel
+    /// line and the event block, its width follows the image's aspect, and its
+    /// right edge sits on the 48%-of-canvas mark.
+    @ViewBuilder
+    private func infoArtwork(_ image: UIImage) -> some View {
+        let width = bandWidth
+        Image(uiImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: width, height: infoArtHeight)
+            .mask(infoArtFadeMask(width: width))
+            .frame(width: artWrapWidth, alignment: .trailing)
+    }
+
+    /// The band's edge fade: the same 2.5%-all-around SDF fade with the
+    /// squircle corner curvature the embedded player's video surface wears
+    /// (`EdgeFadeHostView`'s cached mask generator), so the band melts into
+    /// the backdrop edge for edge like the player does.
+    @ViewBuilder
+    private func infoArtFadeMask(width: CGFloat) -> some View {
+        if let mask = EdgeFadeHostView.fadeMaskImage(xFraction: 0.025, yFraction: 0.025,
+                                                     cornerRadius: EPGTheme.columnCorner,
+                                                     width: Int(width.rounded()),
+                                                     height: Int(infoArtHeight.rounded())) {
+            Image(decorative: mask, scale: 1)
+                .resizable()
+                .frame(width: width, height: infoArtHeight)
+        } else {
+            RoundedRectangle(cornerRadius: EPGTheme.columnCorner)
+                .frame(width: width, height: infoArtHeight)
+        }
+    }
+
+    /// Re-derives the event block's push whenever a measured line above it
     /// changes height.
     private func recomputeTitlePush() {
         guard canvasHeight > 0 else { return }
-        // Everything above the title's top edge: page margin, the channel
-        // line, the time line, and the two 18pt stack spacings around the
-        // time line. The push spacer makes up the difference to 18%.
-        let naturalTop = EPGTheme.pageMargin + measuredHeaderHeight + measuredTimeHeight + 36
-        let push = max(0, canvasHeight * 0.18 - naturalTop)
+        // Bottom-justify the event block (time, title, description) in the
+        // top half: its last row — the reserved three-line description —
+        // ends on the 50% mark. Above the time line sits the page margin,
+        // the channel line, and the two 18pt spacings around the push
+        // spacer; within the block, two 18pt spacings separate its parts.
+        let aboveTime = EPGTheme.pageMargin + measuredHeaderHeight + 36
+        let block = measuredTimeHeight + 36 + titleBlockHeight + descriptionBlockHeight
+        // 6pt of breathing room above the grid's top edge, then the whole
+        // event block (time, title, description) lifted 20pt as a unit.
+        let push = max(0, canvasHeight * EPGTheme.guideTopFraction - 6 - aboveTime - block - 20)
         if push != titlePush { titlePush = push }
     }
 

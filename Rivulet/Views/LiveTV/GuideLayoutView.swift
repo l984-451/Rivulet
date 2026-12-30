@@ -433,26 +433,21 @@ struct GuideLayoutView: View {
 
     private func crispArtwork(_ image: UIImage, size: CGSize) -> some View {
         // The crisp layer spans from the top of the screen down to the guide's
-        // top edge (the 50% mark), centred in the top-left info zone: the
-        // top-right corner shows the embedded preview video. Its height is
-        // fixed there and its width follows the image's own aspect ratio, so
-        // nothing is cropped. The horizontal fade blends the artwork's far
-        // edge toward the video box.
+        // top edge (the 50% mark), and from the screen's left edge to the 50%
+        // horizontal mark — the embedded preview video starts there. The frame
+        // is that fixed band, so `scaledToFill` zooms the artwork to cover its
+        // width: a 2:3 (or 4:3) poster fills the band edge-to-edge, cropping
+        // vertically instead of leaving bars on the left and right.
         let height = size.height * EPGTheme.guideTopFraction
-        let width = image.size.height > 0 ? height * image.size.width / image.size.height : height
-        // Centre the artwork within the top-left info zone (the band left of
-        // the embedded preview box); clip so a wide image never reaches past
-        // the zone into the video box.
-        let zoneWidth = GuideInfoBar.textZoneWidth(in: size)
+        let width = size.width * 0.5
         return backdropImage(image)
             .frame(width: width, height: height)
             .clipped()
-            .frame(width: zoneWidth, height: height, alignment: .center)
-            .clipped()
-            // Liquid-glass wash: a light blur melts artwork that carries its
-            // own text (logos, titles) into the backdrop so the info text
-            // stays readable on top of it.
-            .blur(radius: 5, opaque: false)
+            // Liquid-glass wash: a heavy blur — close to the giant
+            // full-screen backdrop's 70, but a touch softer — melts artwork
+            // that carries its own text (logos, titles) into the backdrop so
+            // the info text stays readable on top of it.
+            .blur(radius: 20, opaque: true)
             .mask(
                 LinearGradient(colors: [.white, .clear],
                                startPoint: .leading, endPoint: .trailing)

@@ -189,7 +189,8 @@ struct IOSRootView: View {
         .environment(\.openAccount) { showingAccount = true }
         .environment(\.openDownloads, openDownloads)
         .sheet(isPresented: $showingAccount) { IOSAccountView().iosSessionObjects(plex) }
-        .sheet(isPresented: $showingWhatsNew) { IOSWhatsNewSheet(versions: whatsNewVersions) }
+        // Captured, so the body reads it: otherwise the sheet can open with the old, empty list.
+        .sheet(isPresented: $showingWhatsNew) { [whatsNewVersions] in IOSWhatsNewSheet(versions: whatsNewVersions) }
         .sheet(isPresented: $choosingProfile) { IOSProfilePickerSheet() }
         // Content is withheld until a profile is entered: ask who is watching,
         // and nothing of the locked profile's keeps playing.

@@ -2,9 +2,9 @@
 // Copyright (C) 2025-2026 Bain Gurley
 
 // Full-width cells for `.search` mode: SearchRecentsCell (the empty-query "Recently Searched" row,
-// #292), SearchStateCell (searching, error, no results) and SearchTabBarCell (the results' tabs).
-// All are unfocusable containers; their controls take focus. `.searchPrompt` hosts the recents and
-// is blank with none.
+// #292, under My Requests when Seerr is set up), SearchStateCell (searching, error, no results) and
+// SearchTabBarCell (the results' tabs). All are unfocusable containers; their controls take focus.
+// `.searchPrompt` hosts the recents and My Requests, and is blank with neither.
 
 import UIKit
 
@@ -15,6 +15,10 @@ final class SearchRecentsCell: UICollectionViewCell {
     static let reuseID = "SearchRecentsCell"
 
     var onRecentSelected: ((MediaItem) -> Void)?
+    /// My Requests (Seerr's request history); the button shows only when this is set.
+    var onRequestsSelected: ((CGRect) -> Void)? {
+        didSet { updateRequestsButton() }
+    }
 
     /// The Apple TV app's recent-search card. Its corner radius is our own.
     private enum Metrics {
@@ -38,6 +42,11 @@ final class SearchRecentsCell: UICollectionViewCell {
     }
 
     private let headerLabel = UILabel()
+    private let requestsButton = FocusableActionButton()
+    private let requestsLabel = UILabel()
+    /// The recents header sits under My Requests while it shows, at the top otherwise.
+    private var headerTopToCell: NSLayoutConstraint!
+    private var headerTopToRequests: NSLayoutConstraint!
     private let cardScroll = UIScrollView()
     private let cardStack = UIStackView()
     /// One per visible card, cancelled on reconfigure/reuse.
@@ -83,12 +92,48 @@ final class SearchRecentsCell: UICollectionViewCell {
         cardScroll.addSubview(cardStack)
         cardScroll.translatesAutoresizingMaskIntoConstraints = false
 
+        // The search state's Try Again pill, with a symbol.
+        let requestsIcon = UIImageView(image: UIImage(systemName: "clock.arrow.circlepath"))
+        requestsIcon.tintColor = .white
+        requestsIcon.preferredSymbolConfiguration = .init(pointSize: 26, weight: .medium)
+        requestsLabel.text = String(localized: "My Requests")
+        requestsLabel.font = .systemFont(ofSize: 26, weight: .medium)
+        requestsLabel.textColor = .white
+        let requestsContent = UIStackView(arrangedSubviews: [requestsIcon, requestsLabel])
+        requestsContent.spacing = 12
+        requestsContent.alignment = .center
+        requestsContent.isUserInteractionEnabled = false
+        requestsContent.translatesAutoresizingMaskIntoConstraints = false
+        requestsButton.layer.cornerRadius = 16
+        requestsButton.translatesAutoresizingMaskIntoConstraints = false
+        requestsButton.addSubview(requestsContent)
+        requestsButton.invertOnFocus = [requestsIcon, requestsLabel]
+        requestsButton.onPrimaryAction = { [weak self] in
+            guard let self else { return }
+            self.onRequestsSelected?(self.requestsButton.convert(self.requestsButton.bounds, to: nil))
+        }
+        requestsButton.isHidden = true
+
+        contentView.addSubview(requestsButton)
         contentView.addSubview(headerLabel)
         contentView.addSubview(cardScroll)
 
+        headerTopToCell = headerLabel.topAnchor.constraint(
+            equalTo: contentView.topAnchor, constant: Metrics.topPadding)
+        headerTopToRequests = headerLabel.topAnchor.constraint(
+            equalTo: requestsButton.bottomAnchor, constant: Metrics.topPadding + 20)
+
         NSLayoutConstraint.activate([
-            headerLabel.topAnchor.constraint(
-                equalTo: contentView.topAnchor, constant: Metrics.topPadding),
+            requestsButton.topAnchor.constraint(
+                equalTo: contentView.topAnchor, constant: Metrics.topPadding + 20),
+            requestsButton.leadingAnchor.constraint(
+                equalTo: contentView.leadingAnchor, constant: MediaRowMetrics.rowLeading),
+            requestsContent.leadingAnchor.constraint(equalTo: requestsButton.leadingAnchor, constant: 32),
+            requestsContent.trailingAnchor.constraint(equalTo: requestsButton.trailingAnchor, constant: -32),
+            requestsContent.topAnchor.constraint(equalTo: requestsButton.topAnchor, constant: 18),
+            requestsContent.bottomAnchor.constraint(equalTo: requestsButton.bottomAnchor, constant: -18),
+
+            headerTopToCell,
             headerLabel.leadingAnchor.constraint(
                 equalTo: contentView.leadingAnchor, constant: MediaRowMetrics.rowLeading),
 
@@ -119,7 +164,17 @@ final class SearchRecentsCell: UICollectionViewCell {
     /// (A collection view enumerates focus items as CELLS, so a non-focusable
     /// cell would hide the cards from the engine entirely.)
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
-        cardScroll.isHidden ? super.preferredFocusEnvironments : cardStack.arrangedSubviews
+        var targets: [UIFocusEnvironment] = requestsButton.isHidden ? [] : [requestsButton]
+        if !cardScroll.isHidden { targets += cardStack.arrangedSubviews }
+        return targets.isEmpty ? super.preferredFocusEnvironments : targets
+    }
+
+    private func updateRequestsButton() {
+        let shows = onRequestsSelected != nil
+        requestsButton.isHidden = !shows
+        // Off before on, so the two never hold at once.
+        (shows ? headerTopToCell : headerTopToRequests).isActive = false
+        (shows ? headerTopToRequests : headerTopToCell).isActive = true
     }
 
     override func prepareForReuse() {

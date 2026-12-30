@@ -39,7 +39,8 @@ enum SeerrRequestFlow {
         return sections
     }
 
-    /// A menu of qualities when there is a choice, else the request itself.
+    /// The destination servers, with Advanced for their profiles, when there is a choice (a plain list of
+    /// qualities if the servers can't be read), else the request itself.
     private static func ask(_ model: SeerrRequestModel, seasons: [Int]?, from presenter: UIViewController,
                             sourceFrame: CGRect?) {
         guard let choices = model.choices(for: seasons) else { return send(model, seasons: seasons, quality: nil, from: presenter) }
@@ -49,7 +50,15 @@ enum SeerrRequestFlow {
             }
         }
         Task {
+            let menu = await SeerrCatalog.destinationMenu(model.kind, options: choices)
             await waitUntilFree(presenter)
+            if let menu {
+                guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return }
+                presenter.present(SeerrRequestPopupViewController(menu: menu, sourceFrame: sourceFrame) { option in
+                    send(model, seasons: seasons, quality: option, from: presenter)
+                }, animated: false)
+                return
+            }
             // Just the choices: the title is already on screen, and a header adds a rule above them.
             present([rows], header: nil, from: presenter, sourceFrame: sourceFrame)
         }

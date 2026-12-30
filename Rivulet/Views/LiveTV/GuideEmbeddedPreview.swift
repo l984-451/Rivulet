@@ -69,6 +69,12 @@ final class GuideEmbeddedPreview: ObservableObject {
     /// gave away.
     private var keepalive = PlexLiveTimelineKeepalive()
     private var tuneTask: Task<Void, Never>?
+    /// The resolve+load task `tune()` spawns. Tracked (and cancelled on every
+    /// teardown path) so a tune abandoned mid-flight — focus moved, preview
+    /// stopped, or the viewer selecting the channel before the stream was
+    /// fetched — can never leave a half-loaded engine player behind, nor a
+    /// dangling Plex grab when its grab is released as "superseded".
+    private var tuneLoadTask: Task<Void, Never>?
 
     // MARK: - Focus
 
@@ -83,6 +89,8 @@ final class GuideEmbeddedPreview: ObservableObject {
                     suppressedChannelID: String?, artworkURL: URL? = nil) {
         tuneTask?.cancel()
         tuneTask = nil
+        tuneLoadTask?.cancel()
+        tuneLoadTask = nil
         guard let channel else { return }
         if let suppressedChannelID, channel.id == suppressedChannelID { return }
         tuneTask = Task { @MainActor [weak self] in
@@ -107,6 +115,8 @@ final class GuideEmbeddedPreview: ObservableObject {
     private func showStaticArtwork(_ url: URL?) {
         tuneTask?.cancel()
         tuneTask = nil
+        tuneLoadTask?.cancel()
+        tuneLoadTask = nil
         keepalive.stop()
         enginePlayer?.stop()
         enginePlayer = nil
@@ -129,7 +139,8 @@ final class GuideEmbeddedPreview: ObservableObject {
         let player = enginePlayer ?? AetherPlayer()
         enginePlayer = player
 
-        Task { @MainActor [weak self, weak player] in
+        tuneLoadTask?.cancel()
+        tuneLoadTask = Task { @MainActor [weak self, weak player] in
             guard let self, let player else { return }
             let resolved: URL?
             do {
@@ -194,7 +205,15 @@ final class GuideEmbeddedPreview: ObservableObject {
     func takeHandoff(for channel: UnifiedChannel) -> LiveTVSessionHandoff? {
         tuneTask?.cancel()
         tuneTask = nil
-        guard let enginePlayer, tunedChannelID == channel.id else { return nil }
+        tuneLoadTask?.cancel()
+        tuneLoadTask = nil
+        // Only a COMPLETED tune may be handed off: `self.player` is set the
+        // moment the load succeeds. Handing off a still-loading engine player
+        // would gift the full-screen player a surface that never paints — its
+        // aborted tune then releases the grab as "superseded" (the black-screen
+        // bug) — so a half-fetched tune must fall through to selectChannel's
+        // normal path, which resolves and loads a fresh session.
+        guard let enginePlayer, player != nil, tunedChannelID == channel.id else { return nil }
         let handoff = LiveTVSessionHandoff(channel: channel,
                                            player: enginePlayer,
                                            keepalive: keepalive,
@@ -218,6 +237,8 @@ final class GuideEmbeddedPreview: ObservableObject {
     func adopt(_ session: LiveTVSessionHandoff) {
         tuneTask?.cancel()
         tuneTask = nil
+        tuneLoadTask?.cancel()
+        tuneLoadTask = nil
         // Only one tuner at a time: whatever was previewing before yields.
         enginePlayer?.stop()
         keepalive.stop()
@@ -237,6 +258,8 @@ final class GuideEmbeddedPreview: ObservableObject {
     func stop() {
         tuneTask?.cancel()
         tuneTask = nil
+        tuneLoadTask?.cancel()
+        tuneLoadTask = nil
         keepalive.stop()
         enginePlayer?.stop()
         enginePlayer = nil

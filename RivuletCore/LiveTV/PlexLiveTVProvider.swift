@@ -30,7 +30,7 @@ actor PlexLiveTVProvider: LiveTVProvider {
     /// Time range the merged `cachedEPG` covers, so a cache hit is served only
     /// when it spans the requested window (see the lazy-load note in fetchEPG).
     private var cachedEPGRange: (start: Date, end: Date)?
-    private var lastChannelFetch: Date?
+    private(set) var lastChannelFetch: Date?
     private var lastEPGFetch: Date?
     private var capabilities: PlexLiveTVCapabilities?
 

@@ -349,6 +349,9 @@ protocol LiveTVProvider: Sendable {
     /// Whether the source is currently connected/available
     var isConnected: Bool { get async }
 
+    /// When the channels last came from the server, not from the cache. nil before the first time.
+    var lastChannelFetch: Date? { get async }
+
     /// Fetch all channels from this source
     func fetchChannels() async throws -> [UnifiedChannel]
 
@@ -383,6 +386,9 @@ protocol LiveTVProvider: Sendable {
 }
 
 extension LiveTVProvider {
+    /// Default: not known.
+    var lastChannelFetch: Date? { get async { nil } }
+
     /// Default: nothing cached.
     func discardGuideCache() async {}
 

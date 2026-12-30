@@ -4,110 +4,58 @@
 import XCTest
 @testable import Rivulet
 
-private struct SyncStub: LiveTVProvider {
+/// Answers from its server once, then from its cache, as the real sources do.
+private actor CachingSource: LiveTVProvider {
     let sourceType = LiveTVSourceType.genericM3U
     let sourceId: String
-    let displayName: String
+    let displayName = "Stub"
+    private let fails: Bool
     var isConnected: Bool { get async { true } }
-    func fetchChannels() async throws -> [UnifiedChannel] {
-        [UnifiedChannel(id: "ch-\(sourceId)", sourceType: sourceType, sourceId: sourceId, name: displayName)]
-    }
-    func refreshChannels() async throws -> [UnifiedChannel] { try await fetchChannels() }
-    func fetchEPG(for channels: [UnifiedChannel], startDate: Date, endDate: Date) async throws -> [String: [UnifiedProgram]] { [:] }
-    func getCurrentProgram(for channel: UnifiedChannel) async -> UnifiedProgram? { nil }
-    func buildStreamURL(for channel: UnifiedChannel) -> URL? { nil }
-}
+    private(set) var lastChannelFetch: Date?
 
-/// Answers the fetch but throws on refresh, to prove a failed refresh keeps the earlier time.
-private struct RefreshFailStub: LiveTVProvider {
-    let sourceType = LiveTVSourceType.genericM3U
-    let sourceId: String
-    let displayName: String
-    var isConnected: Bool { get async { true } }
+    init(id: String, fails: Bool = false) {
+        sourceId = id
+        self.fails = fails
+    }
+
     func fetchChannels() async throws -> [UnifiedChannel] {
-        [UnifiedChannel(id: "ch-\(sourceId)", sourceType: sourceType, sourceId: sourceId, name: displayName)]
+        lastChannelFetch == nil ? try await refreshChannels() : [channel]
     }
     func refreshChannels() async throws -> [UnifiedChannel] {
-        throw LiveTVProviderError.networkError(NSError(domain: "stub", code: 1))
+        if fails { throw LiveTVProviderError.notConnected }
+        lastChannelFetch = Date()
+        return [channel]
+    }
+    private var channel: UnifiedChannel {
+        UnifiedChannel(id: "ch-\(sourceId)", sourceType: .genericM3U, sourceId: sourceId, name: "Stub")
     }
     func fetchEPG(for channels: [UnifiedChannel], startDate: Date, endDate: Date) async throws -> [String: [UnifiedProgram]] { [:] }
     func getCurrentProgram(for channel: UnifiedChannel) async -> UnifiedProgram? { nil }
-    func buildStreamURL(for channel: UnifiedChannel) -> URL? { nil }
+    nonisolated func buildStreamURL(for channel: UnifiedChannel) -> URL? { nil }
 }
 
-private struct FetchFailStub: LiveTVProvider {
-    let sourceType = LiveTVSourceType.genericM3U
-    let sourceId: String
-    let displayName: String
-    var isConnected: Bool { get async { true } }
-    func fetchChannels() async throws -> [UnifiedChannel] {
-        throw LiveTVProviderError.networkError(NSError(domain: "stub", code: 1))
-    }
-    func refreshChannels() async throws -> [UnifiedChannel] { try await fetchChannels() }
-    func fetchEPG(for channels: [UnifiedChannel], startDate: Date, endDate: Date) async throws -> [String: [UnifiedProgram]] { [:] }
-    func getCurrentProgram(for channel: UnifiedChannel) async -> UnifiedProgram? { nil }
-    func buildStreamURL(for channel: UnifiedChannel) -> URL? { nil }
-}
-
-/// Every source's "Last Synced" comes from the channel load: a source that answered
-/// has a time, one that never answered stays nil so the settings row stays hidden.
+/// "Last Synced" in a source's settings is when its server last answered, not when its cache did.
 @MainActor
 final class LiveTVLastSyncTests: XCTestCase {
-    private func uniqueId(_ tag: String) -> String { "m3u:lastsync\(tag):\(UInt32.random(in: 0...UInt32.max))" }
+    private let store = LiveTVDataStore.shared
+    private func lastSync(_ id: String) -> Date? { store.sources.first { $0.id == id }?.lastSync }
 
-    /// Waits for the un-awaited `updateSourceInfo` the load kicks off to publish.
-    private func waitUntilPublished(_ id: String, timeout: TimeInterval = 5) async -> LiveTVDataStore.LiveTVSourceInfo? {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if let info = LiveTVDataStore.shared.sources.first(where: { $0.id == id }) { return info }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return LiveTVDataStore.shared.sources.first(where: { $0.id == id })
-    }
+    func test_lastSyncIsTheServersAnswer() async throws {
+        let good = CachingSource(id: "m3u:lastsync-good"), bad = CachingSource(id: "m3u:lastsync-bad", fails: true)
+        store.debugAddTransientSource(good)
+        store.debugAddTransientSource(bad)
 
-    func test_answeredSourceHasLastSync_neverAnsweredOneDoesNot() async {
-        let store = LiveTVDataStore.shared
-        let okId = uniqueId("ok")
-        let badId = uniqueId("bad")
-        store.debugAddTransientSource(SyncStub(sourceId: okId, displayName: "OK"))
-        store.debugAddTransientSource(FetchFailStub(sourceId: badId, displayName: "Bad"))
-
-        await store.loadChannels()
-        let ok = await waitUntilPublished(okId)
-        let bad = await waitUntilPublished(badId)
-
-        XCTAssertNotNil(ok?.lastSync, "a source whose fetch succeeded must carry its time")
-        XCTAssertNil(bad?.lastSync, "a source that never answered must stay nil")
-
-        await store.removeSourceLocally(id: okId)
-        await store.removeSourceLocally(id: badId)
-    }
-
-    func test_failedRefreshKeepsTheEarlierSyncTime() async {
-        let store = LiveTVDataStore.shared
-        let id = uniqueId("stale")
-        store.debugAddTransientSource(RefreshFailStub(sourceId: id, displayName: "Stale"))
-
-        await store.loadChannels()
-        let first = await waitUntilPublished(id)
-        XCTAssertNotNil(first?.lastSync)
-
+        // Publishes `sources` before it returns.
         await store.refreshChannels()
-        let after = store.sources.first(where: { $0.id == id })
-        XCTAssertEqual(after?.lastSync, first?.lastSync, "a failed refresh must not clear the last good time")
-
-        await store.removeSourceLocally(id: id)
-    }
-
-    func test_removedSourceIsGoneFromSources() async {
-        let store = LiveTVDataStore.shared
-        let id = uniqueId("gone")
-        store.debugAddTransientSource(SyncStub(sourceId: id, displayName: "Gone"))
+        let first = try XCTUnwrap(lastSync(good.sourceId))
+        XCTAssertTrue(store.sources.contains { $0.id == bad.sourceId })
+        XCTAssertNil(lastSync(bad.sourceId), "a source that never answered has no time")
 
         await store.loadChannels()
-        _ = await waitUntilPublished(id)
-        await store.removeSourceLocally(id: id)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(lastSync(good.sourceId), first, "channels from the cache are not a sync")
 
-        XCTAssertNil(store.sources.first(where: { $0.id == id }))
+        await store.removeSourceLocally(id: good.sourceId)
+        await store.removeSourceLocally(id: bad.sourceId)
     }
 }

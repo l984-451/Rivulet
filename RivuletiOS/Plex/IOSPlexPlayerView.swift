@@ -1056,6 +1056,7 @@ private struct IOSPlexPlayerScreen: View {
         let item = clip ?? session.request.item
         let isBusy = session.isFallingBack || player.isBuffering || player.state == .idle
             || player.state == .loading || player.isStarting && player.state == .playing
+        let duration = player.duration > 0 ? player.duration : item.durationSeconds
         IOSPlayerChrome(
             title: item.displayTitle,
             subtitle: item.subtitle,
@@ -1063,7 +1064,8 @@ private struct IOSPlexPlayerScreen: View {
             isBusy: session.serverStopReason == nil && session.serverRefusal?.blocksTranscode != true && isBusy,
             timeline: .vod(
                 position: player.pendingSeekTarget ?? player.currentTime,
-                duration: player.duration > 0 ? player.duration : item.durationSeconds
+                duration: duration,
+                chapters: clip == nil ? session.chapters.scrubBarCuts(duration: duration) : []
             ),
             startupItemID: item.id,
             startsWithControlsHidden: session.startsWithControlsHidden,

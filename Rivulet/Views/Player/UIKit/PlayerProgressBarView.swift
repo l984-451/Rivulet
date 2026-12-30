@@ -146,13 +146,11 @@ final class PlayerProgressBarView: UIView {
     private var isPaused = false
     private var isLive = false
     /// Live rewind window reaching past the programme's start: where the
-    /// reachable part begins (fill and ghost start there), and the earlier
-    /// programmes' boundaries, which cut the track into sections. VOD and a
-    /// live bar without a window leave both at rest: fill from the left edge,
-    /// one uncut track.
+    /// reachable part begins (fill and ghost start there). At rest, 0.
     private var liveFillStart: Double = 0
-    private var liveSections: [Double] = []
-    /// The cut between programme sections.
+    /// Fractions that cut the track into sections: VOD chapters, or earlier live programmes.
+    private var sections: [Double] = []
+    /// The cut between two sections.
     private static let sectionGap: CGFloat = 4
 
     private static let clockFormatter: DateFormatter = {
@@ -302,6 +300,7 @@ final class PlayerProgressBarView: UIView {
         isWheelScrubbing: Bool = false
     ) {
         isLive = false
+        sections = chapters.scrubBarCuts(duration: duration).map { $0 / duration }
         let displayTime = isScrubbing ? scrubTime : currentTime
         render(
             currentTime: currentTime, duration: duration, isScrubbing: isScrubbing, scrubTime: scrubTime,
@@ -329,7 +328,7 @@ final class PlayerProgressBarView: UIView {
         isLive = true
         func offset(_ date: Date) -> TimeInterval { min(max(0, date.timeIntervalSince(startTime)), duration) }
         liveFillStart = seekableStart.map { offset($0) / duration } ?? 0
-        liveSections = sectionBoundaries.map { offset($0) / duration }.filter { $0 > 0 && $0 < 1 }.sorted()
+        sections = sectionBoundaries.map { offset($0) / duration }.filter { $0 > 0 && $0 < 1 }.sorted()
         var ghost: Double?
         if scrubTime == nil, let liveEdgeTime, liveEdgeTime.timeIntervalSince(currentTime) > 1 {
             ghost = offset(liveEdgeTime) / duration
@@ -538,14 +537,14 @@ final class PlayerProgressBarView: UIView {
         track.layer.mask = trackMask
     }
 
-    /// Live: one rounded section per programme the rewind window reaches into.
+    /// One rounded section per chapter, or live per programme the rewind window reaches into.
     private func updateSectionMask() {
         let bounds = track.bounds
-        guard isLive, !liveSections.isEmpty, bounds.width > 0, bounds.height > 0 else {
+        guard !sections.isEmpty, bounds.width > 0, bounds.height > 0 else {
             track.layer.mask = nil
             return
         }
-        let edges = [0] + liveSections + [1]
+        let edges = [0] + sections + [1]
         let radius = bounds.height / 2
         let path = UIBezierPath()
         for (from, to) in zip(edges, edges.dropFirst()) {
@@ -704,6 +703,7 @@ final class PlayerProgressBarView: UIView {
     /// previous title's thumbnail or chapter.
     func resetFilmstrip() {
         lastChapters = []
+        sections = []
         thumbnailImageView.image = nil
         isScrubbing = false
         isWheelScrubbing = false

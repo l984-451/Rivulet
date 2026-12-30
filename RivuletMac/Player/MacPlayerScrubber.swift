@@ -11,8 +11,9 @@ struct MacPlayerScrubber: View {
     let value: Double
     @Binding var scrubValue: Double?
     var scrubStill: ((Double) async -> NSImage?)?
-    /// Live with a rewind window: the part that can be reached, and programme boundaries on the bar's axis.
+    /// Live with a rewind window: the part that can be reached.
     var seekable: ClosedRange<Double>?
+    /// Chapter starts or programme boundaries on the bar's axis.
     var sections: [Double] = []
     let onCommit: (Double) -> Void
     let onStep: (Double) -> Void
@@ -145,7 +146,7 @@ struct MacPlayerScrubber: View {
     }
 }
 
-/// The track cut into one rounded section per programme. No cuts: one capsule.
+/// The track cut into one rounded section per chapter or programme. No cuts: one capsule.
 private struct MacTimelineSections: View {
     let cuts: [Double]
     private static let gap: CGFloat = 3

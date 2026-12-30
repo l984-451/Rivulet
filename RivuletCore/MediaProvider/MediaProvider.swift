@@ -47,6 +47,8 @@ protocol MediaProvider: Sendable, Identifiable {
     func searchHits(_ query: String, inLibraries libraryIDs: [String]?) async throws -> SearchHits
 
     // MARK: - People
+    /// Cast and crew whose name matches. Default: the ones `searchHits` finds.
+    func people(named name: String) async throws -> [MediaPerson]
     /// The person's movies and shows on this server. A person from another server (or TMDB) is
     /// found by name. Default: none.
     func filmography(of person: MediaPerson) async throws -> [FilmographyEntry]
@@ -297,6 +299,7 @@ extension MediaProvider {
         if let libraryIDs { titles = try await search(query, inLibraries: libraryIDs) } else { titles = try await search(query) }
         return SearchHits(titles: SearchRank.ranked(titles, query: query))
     }
+    func people(named name: String) async throws -> [MediaPerson] { try await searchHits(name, inLibraries: nil).people }
     func filmography(of person: MediaPerson) async throws -> [FilmographyEntry] { [] }
     func biography(of person: MediaPerson) async -> String? { nil }
     func collections(in library: MediaLibrary) async throws -> [MediaItem] { [] }

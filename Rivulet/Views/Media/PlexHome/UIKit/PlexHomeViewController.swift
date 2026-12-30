@@ -1127,6 +1127,10 @@ final class PlexHomeViewController: UIViewController {
     /// Live TV channels matching the query, best first, and whether Show All was chosen.
     private var liveSearchChannels: [UnifiedChannel] = []
     private var showsAllSearchChannels = false
+    /// Titles that fit a query describing one (`DescriptionSearch`), looked for by `guessTask`.
+    private var bestGuesses: [MediaItem] = []
+    private var guessTask: Task<Void, Never>?
+    private var isGuessing = false
     /// Guide programs matching the query, best first.
     private var liveSearchResults: [LiveSearchResult] = []
     /// The results each Live TV row was drawn from, aligned index-for-index with its cards. Kept
@@ -1179,7 +1183,7 @@ final class PlexHomeViewController: UIViewController {
 
     private var isAwaitingSearchResults: Bool {
         guard trimmedSearchQuery.count >= Self.searchMinQueryLength else { return false }
-        return isSearchLoading || lastSubmittedQuery != trimmedSearchQuery
+        return isSearchLoading || isGuessing || lastSubmittedQuery != trimmedSearchQuery
     }
 
     /// Recently Searched is the items you OPENED from search, not the queries
@@ -1233,6 +1237,7 @@ final class PlexHomeViewController: UIViewController {
             otherServersSearchHits = SearchHits()
             liveSearchResults = []
             liveSearchChannels = []
+            findGuesses("", titles: [], token: searchToken)
             showsAllSearchChannels = false
             searchTab = .topResults
             seerr.apply([])
@@ -1260,7 +1265,8 @@ final class PlexHomeViewController: UIViewController {
         guard trimmed.count >= Self.searchMinQueryLength else { return }
         if trimmed == lastSubmittedQuery
             && !(plexSearchHits.isEmpty && plexSearchMusic.isEmpty && otherServersSearchHits.isEmpty
-                 && liveSearchResults.isEmpty && liveSearchChannels.isEmpty && !seerr.hasResults) { return }
+                 && liveSearchResults.isEmpty && liveSearchChannels.isEmpty && !seerr.hasResults
+                 && bestGuesses.isEmpty) { return }
 
         searchTask?.cancel()
         searchToken += 1
@@ -1405,6 +1411,7 @@ final class PlexHomeViewController: UIViewController {
         let hasHits = !plexSearchHits.isEmpty || !plexSearchMusic.isEmpty || !otherServersSearchHits.isEmpty
             || !liveResults.isEmpty || !channelResults.isEmpty
         isSearchLoading = !hasHits && SeerrCatalog.isAvailable
+        findGuesses(query, titles: plexSearchHits.titles + otherServersSearchHits.titles, token: token)
         // Live TV results count as found: a server down must not hide them behind an error.
         let libraryError = liveResults.isEmpty && channelResults.isEmpty
             ? Self.searchErrorMessage(plex: plexResult.map { !$0.hits.isEmpty || !$0.music.isEmpty },
@@ -1426,6 +1433,44 @@ final class PlexHomeViewController: UIViewController {
         }
     }
 
+    /// Looks for the title `query` describes, when no title is named like it. Its row joins the
+    /// results when it is found; until then the last one stays, as the other results do.
+    private func findGuesses(_ query: String, titles: [MediaItem], token: Int) {
+        guessTask?.cancel()
+        guard DescriptionSearch.isWanted(query, titles: titles) else {
+            isGuessing = false
+            bestGuesses = []
+            return
+        }
+        isGuessing = true
+        let libraries = dataStore.libraries.isEmpty ? nil : Set(dataStore.visibleLibraries.map(\.key))
+        let store = ServerDataStore.shared
+        // Hidden libraries stay out, as in the rest of Search. None loaded yet keeps every one.
+        let plex = MediaProviderRegistry.shared.plexProvider.map {
+            DescriptionSearch.Source(provider: $0, libraryIDs: libraries)
+        }
+        let others = store.sources.compactMap { MediaProviderRegistry.shared.provider(for: $0.providerID) }.map { provider in
+            let all = store.libraries.filter { $0.providerID == provider.id }
+            let visible = store.visibleLibraries.filter { $0.providerID == provider.id }.map(\.id)
+            return DescriptionSearch.Source(provider: provider, libraryIDs: visible.count < all.count ? Set(visible) : nil)
+        }
+        guessTask = Task { [weak self] in
+            for await guesses in DescriptionSearch.shared.guesses(for: query, in: (plex.map { [$0] } ?? []) + others) {
+                guard let self, token == self.searchToken else { return }
+                self.showGuesses(guesses)
+            }
+            guard let self, token == self.searchToken, self.isGuessing else { return }
+            self.showGuesses([])
+        }
+    }
+
+    private func showGuesses(_ guesses: [MediaItem]) {
+        isGuessing = false
+        bestGuesses = guesses
+        applySnapshot(animated: false)
+        reconfigureVisibleSearchCells()
+    }
+
     /// The tab bar, when two or more categories have results, then the selected tab's page.
     /// Servers are mixed within a row, each in its own relevance order.
     private func computeSearchSections() -> [HomeSectionData] {
@@ -1445,7 +1490,7 @@ final class PlexHomeViewController: UIViewController {
         let others = otherServersSearchHits
         let live = liveSearchResults
         guard !plex.isEmpty || !others.isEmpty || !plexSearchMusic.isEmpty || !live.isEmpty
-                || !liveSearchChannels.isEmpty || seerr.hasResults else {
+                || !liveSearchChannels.isEmpty || seerr.hasResults || !bestGuesses.isEmpty else {
             return [.searchState()]
         }
 
@@ -1539,10 +1584,13 @@ final class PlexHomeViewController: UIViewController {
         }
     }
 
-    /// Collections and genres, people, music and Seerr's titles: they have no tab of their own, so
+    /// Best guesses, collections and genres, people, music and Seerr's titles: they have no tab of their own, so
     /// they follow Top Results (or a lone category).
     private func otherResultSections(_ results: SearchPageResults, besides shown: Set<MediaItemRef>) -> [HomeSectionData] {
-        var sections = shelfRows(results, besides: shown)
+        let guesses = bestGuesses.filter { !shown.contains($0.ref) }
+        var sections = guesses.isEmpty ? [] : [HomeSectionData.searchGrid(
+            id: .searchGroup("guesses"), title: String(localized: "Best Guesses"), items: guesses)]
+        sections += shelfRows(results, besides: shown)
         let people = Self.interleave(results.plex.people, results.others.people)
         if !people.isEmpty {
             sections.append(.searchPeople(people: people))
@@ -2571,6 +2619,7 @@ final class PlexHomeViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if case .search = mode { Task { await DescriptionSearch.shared.pause() } }
         // Only a real dismissal. A carousel presented over the collection page
         // (.overFullScreen) never makes it disappear at all.
         if isBeingDismissed { onDismiss?() }

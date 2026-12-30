@@ -100,10 +100,26 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     private(set) var itemsRequests: [(library: String, sort: SortOption, page: Page)] = []
     func items(in library: MediaLibrary, sort: SortOption, page: Page) async throws -> PagedResult<MediaItem> {
         itemsRequests.append((library.id, sort, page))
+        await onItems?()
         let items = itemsByLibrary[library.id] ?? []
         return PagedResult(items: items, total: items.count, nextPage: nil)
     }
     func children(of itemRef: MediaItemRef) async throws -> [MediaItem] { childrenByParent[itemRef.itemID] ?? [] }
+    /// Who `people(named:)` knows, and each one's titles.
+    var filmographies: [String: [MediaItem]] = [:]
+    private(set) var peopleRequests: [String] = []
+    var peopleError: Error?
+    /// Runs while `items(in:)` is being answered.
+    var onItems: (() async -> Void)?
+    func people(named name: String) async throws -> [MediaPerson] {
+        peopleRequests.append(name)
+        if let peopleError { throw peopleError }
+        return filmographies.keys.filter { $0.localizedCaseInsensitiveContains(name) }
+            .map { MediaPerson(id: $0, name: $0, role: nil, imageURL: nil, providerID: id) }
+    }
+    func filmography(of person: MediaPerson) async throws -> [FilmographyEntry] {
+        (filmographies[person.name] ?? []).map { FilmographyEntry(item: $0, isOnServer: true) }
+    }
     var searchItems: [MediaItem] = []
     var searchError: Error?
     func search(_ query: String) async throws -> [MediaItem] {

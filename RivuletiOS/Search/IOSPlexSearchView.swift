@@ -32,6 +32,9 @@ struct IOSPlexSearchView: View {
     @State private var showExpiry = false
     /// Seerr's results: titles to request, minus what is already available.
     @State private var requestable: [SeerrTitle] = []
+    /// Titles that fit a query describing one (`DescriptionSearch`).
+    @State private var guesses: [MediaItem] = []
+    @State private var isGuessing = false
     @State private var isSearching = false
     @State private var error: String?
 
@@ -68,7 +71,10 @@ struct IOSPlexSearchView: View {
                 searchRevision += 1
             }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
-            .onDisappear { if hasResults { remember(trimmedQuery) } }
+            .onDisappear {
+                if hasResults { remember(trimmedQuery) }
+                Task { await DescriptionSearch.shared.pause() }
+            }
             // The guide filling in redraws the Live TV results of a query already typed.
             .task(id: liveStore.programSearchToken) { await refreshLiveResults() }
             .sheet(item: $liveSelection, onDismiss: playPending) { selection in
@@ -121,7 +127,7 @@ struct IOSPlexSearchView: View {
     private var hasLiveTV: Bool { !liveStore.sources.isEmpty }
 
     private var hasResults: Bool {
-        !topPicks.isEmpty || !groups.isEmpty || !shownLiveResults.isEmpty || !shownChannels.isEmpty || !shownRequestable.isEmpty
+        !topPicks.isEmpty || !shownGuesses.isEmpty || !groups.isEmpty || !shownLiveResults.isEmpty || !shownChannels.isEmpty || !shownRequestable.isEmpty
     }
 
     @ViewBuilder
@@ -133,7 +139,7 @@ struct IOSPlexSearchView: View {
         } else if let error, !hasResults {
             ContentUnavailableView("Couldn’t Search", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if !hasResults {
-            if isSearching {
+            if isSearching || isGuessing {
                 ProgressView()
             } else {
                 ContentUnavailableView.search(text: trimmedQuery)
@@ -146,6 +152,13 @@ struct IOSPlexSearchView: View {
                     if !topPicks.isEmpty {
                         Section("Top Results") {
                             ForEach(topPicks) { topRow($0, now: now) }
+                        }
+                    }
+                    if !shownGuesses.isEmpty {
+                        Section("Best Guesses") {
+                            ForEach(shownGuesses) { item in
+                                NavigationLink(value: item) { IOSPlexSearchRow(item: item) }
+                            }
                         }
                     }
                     ForEach(groups) { group($0) }
@@ -337,6 +350,9 @@ struct IOSPlexSearchView: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// The best guesses go with Top Results.
+    private var shownGuesses: [MediaItem] { tab == .topResults ? guesses : [] }
+
     /// Seerr's results in the chosen scope.
     private var shownRequestable: [SeerrTitle] {
         switch tab {
@@ -385,6 +401,7 @@ struct IOSPlexSearchView: View {
         error = nil
         guard !value.isEmpty, browse.hasServers || hasLiveTV else {
             results = SearchHits()
+            guesses = []
             liveResults = []
             liveChannels = []
             requestable = []
@@ -427,6 +444,7 @@ struct IOSPlexSearchView: View {
             results = SearchHits()
             libraryError = error.localizedDescription
         }
+        async let guessing: Void = findGuesses(value)
         // Seerr answers on its own time; its section joins the results when it does.
         let found = await seerr
         guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
@@ -436,6 +454,26 @@ struct IOSPlexSearchView: View {
         isSearching = false
         // The guide moved on while the servers answered.
         if liveStore.programSearchToken != guide { await refreshLiveResults() }
+        await guessing
+    }
+
+    /// Looks for the title `value` describes, when no title is named like it. Its section joins the
+    /// results when it is found.
+    private func findGuesses(_ value: String) async {
+        guard DescriptionSearch.isWanted(value, titles: results.titles) else {
+            guesses = []
+            return
+        }
+        isGuessing = true
+        defer { isGuessing = false }
+        var found = false
+        for await items in DescriptionSearch.shared.guesses(for: value, in: browse.searchProviders.map { .init(provider: $0) }) {
+            guard !Task.isCancelled, value == trimmedQuery else { return }
+            guesses = items
+            found = true
+            isGuessing = false
+        }
+        if !found, !Task.isCancelled { guesses = [] }
     }
 }
 

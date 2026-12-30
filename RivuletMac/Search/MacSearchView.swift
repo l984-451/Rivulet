@@ -44,6 +44,9 @@ struct MacSearchView: View {
     @State private var showExpiry = false
     /// Seerr's results: titles to request, minus what is already available.
     @State private var requestable: [SeerrTitle] = []
+    /// Titles that fit a query describing one (`DescriptionSearch`).
+    @State private var guesses: [MediaItem] = []
+    @State private var isGuessing = false
     @State private var isSearching = false
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
@@ -79,7 +82,10 @@ struct MacSearchView: View {
                 searchRevision += 1
             }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
-            .onDisappear { if !groups.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) } }
+            .onDisappear {
+                if !groups.isEmpty || !shownGuesses.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) }
+                Task { await DescriptionSearch.shared.pause() }
+            }
     }
 
     @ViewBuilder
@@ -88,8 +94,8 @@ struct MacSearchView: View {
             recentSearches
         } else if let error {
             MacErrorView(title: "Couldn’t Search", message: error) { await search() }
-        } else if groups.isEmpty, shownRequestable.isEmpty {
-            if isSearching {
+        } else if groups.isEmpty, shownGuesses.isEmpty, shownRequestable.isEmpty {
+            if isSearching || isGuessing {
                 ProgressView()
             } else {
                 ContentUnavailableView.search(text: trimmedQuery)
@@ -97,6 +103,15 @@ struct MacSearchView: View {
         } else {
             ScrollView {
                 LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 6) {
+                    if !shownGuesses.isEmpty {
+                        Section {
+                            ForEach(shownGuesses) { item in
+                                MacTileButton(item: item) { MacSearchRow(item: item) }
+                            }
+                        } header: {
+                            header(Text("Best Guesses"))
+                        }
+                    }
                     ForEach(groups) { group in
                         Section {
                             ForEach(group.items) { item in
@@ -176,6 +191,9 @@ struct MacSearchView: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// The best guesses in the chosen scope.
+    private var shownGuesses: [MediaItem] { guesses.filter { scope.scope.includes($0.kind) } }
+
     /// Seerr's results in the chosen scope.
     private var shownRequestable: [SeerrTitle] {
         switch scope {
@@ -220,6 +238,7 @@ struct MacSearchView: View {
         error = nil
         guard !value.isEmpty, browse.hasServers else {
             results = SearchHits()
+            guesses = []
             requestable = []
             isSearching = false
             return
@@ -241,6 +260,7 @@ struct MacSearchView: View {
             results = SearchHits()
             libraryError = error.localizedDescription
         }
+        async let guessing: Void = findGuesses(value)
         // Seerr answers on its own time; its section joins the results when it does.
         let found = await seerr
         guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
@@ -248,6 +268,26 @@ struct MacSearchView: View {
         if SeerrCatalog.takeExpiryNotice() { showExpiry = true }
         error = SeerrCatalog.searchError(libraryError, titles: found)
         isSearching = false
+        await guessing
+    }
+
+    /// Looks for the title `value` describes, when no title is named like it. Its section joins the
+    /// results when it is found.
+    private func findGuesses(_ value: String) async {
+        guard DescriptionSearch.isWanted(value, titles: results.titles) else {
+            guesses = []
+            return
+        }
+        isGuessing = true
+        defer { isGuessing = false }
+        var found = false
+        for await items in DescriptionSearch.shared.guesses(for: value, in: browse.searchProviders.map { .init(provider: $0) }) {
+            guard !Task.isCancelled, value == trimmedQuery else { return }
+            guesses = items
+            found = true
+            isGuessing = false
+        }
+        if !found, !Task.isCancelled { guesses = [] }
     }
 }
 

@@ -35,6 +35,8 @@ enum AppHangContext {
     private static var currentScreen = "launch"
     private static var currentRoute = "none"
     private static var currentState = "idle"
+    /// Route and content as last tagged, read by MemoryDiagnostics. Empty when nothing plays.
+    private(set) static var playbackFields: [String: String] = [:]
 
     // MARK: - Screen
 
@@ -56,6 +58,7 @@ enum AppHangContext {
         guard value != currentRoute else { return }
         let wasPlaying = currentRoute != "none"
         currentRoute = value
+        playbackFields[TagKey.playbackRoute] = route == nil ? nil : value
         setTag(TagKey.playbackRoute, value)
         // Whether the route is Aether or the hls fallback is in the message ("none" = torn down).
         breadcrumb(category: "playback_route", message: value, data: ["screen": currentScreen])
@@ -92,6 +95,10 @@ enum AppHangContext {
     /// "dolby_vision"/"hdr"/"sdr", "hevc"/"h264"). Call `clearContent()` on
     /// teardown so a later hang off the player isn't tagged with stale content.
     static func setContent(resolution: String, hdr: String, videoCodec: String, bitrate: String = "unknown") {
+        playbackFields[TagKey.contentResolution] = resolution
+        playbackFields[TagKey.contentHDR] = hdr
+        playbackFields[TagKey.contentVideoCodec] = videoCodec
+        playbackFields[TagKey.contentBitrate] = bitrate
         setTag(TagKey.contentBitrate, bitrate)
         setTag(TagKey.contentResolution, resolution)
         setTag(TagKey.contentHDR, hdr)
@@ -105,6 +112,9 @@ enum AppHangContext {
 
     /// Reset the content tags to "none" when playback tears down.
     static func clearContent() {
+        for key in [TagKey.contentResolution, TagKey.contentHDR, TagKey.contentVideoCodec, TagKey.contentBitrate] {
+            playbackFields[key] = nil
+        }
         setTag(TagKey.contentResolution, "none")
         setTag(TagKey.contentHDR, "none")
         setTag(TagKey.contentVideoCodec, "none")

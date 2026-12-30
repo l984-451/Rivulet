@@ -92,6 +92,12 @@ final class TitleInfoSectionsTests: XCTestCase {
         XCTAssertFalse(labels.contains("Run Time"))
     }
 
+    func test_released_takesTheFullDateOverTheYear() {
+        let rows = TitleInfoSections.information(detail: detail(item()), source: nil, released: "February 26, 2026", runtimeText: nil)
+
+        XCTAssertEqual(rows.first?.value, "February 26, 2026")
+    }
+
     func test_noSource_hasNoLanguagesOrAccessibility() {
         let result = sections(detail(item()), source: nil)
 

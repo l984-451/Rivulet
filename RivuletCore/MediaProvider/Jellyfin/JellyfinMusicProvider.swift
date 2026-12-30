@@ -63,7 +63,8 @@ enum JellyfinMusicMapper {
             trackCount: dto.childCount,
             totalDuration: JellyfinTicks.seconds(dto.runTimeTicks),
             genres: dto.genres ?? [],
-            userState: userState(dto)
+            userState: userState(dto),
+            addedAt: dto.dateCreated.flatMap(JellyfinMediaMapper.parseDate)
         )
     }
 
@@ -99,7 +100,9 @@ enum JellyfinMusicMapper {
             artworkURL: primary(dto, baseURL),
             trackCount: dto.childCount ?? 0,
             duration: JellyfinTicks.seconds(dto.runTimeTicks) ?? 0,
-            isSmart: false
+            isSmart: false,
+            addedAt: dto.dateCreated.flatMap(JellyfinMediaMapper.parseDate),
+            lastPlayedAt: dto.userData?.lastPlayedDate.flatMap(JellyfinMediaMapper.parseDate)
         )
     }
 
@@ -137,7 +140,7 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
     private var baseURL: URL { client.baseURL }
 
     private static let trackFields = URLQueryItem(name: "fields", value: "SortName,MediaStreams")
-    private static let containerFields = URLQueryItem(name: "fields", value: "SortName,Genres,ChildCount")
+    private static let containerFields = URLQueryItem(name: "fields", value: "SortName,Genres,ChildCount,DateCreated")
 
     // MARK: - Browse
 
@@ -154,7 +157,7 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
         let result: JFQueryResult = try await client.get("Artists/AlbumArtists", [
             URLQueryItem(name: "parentId", value: library.id),
             URLQueryItem(name: "fields", value: "SortName,Genres")
-        ] + Self.sortItems(sort, type: .artist) + Self.filterItems(filter) + Self.pageItems(page))
+        ] + Self.sortItems(sort, type: .artist, reversed: filter.reversed) + Self.filterItems(filter, sort: sort, type: .artist) + Self.pageItems(page))
         return paged(result, page) { JellyfinMusicMapper.artist($0, providerID: id, baseURL: baseURL) }
     }
 
@@ -179,6 +182,33 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
             URLQueryItem(name: "sortBy", value: "SortName")
         ])
         return (result.items ?? []).compactMap(JellyfinMusicMapper.genre)
+    }
+
+    /// Counts against the endpoint and item type each list uses; "#" is everything before "A".
+    func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter] {
+        let path = kind == .artist ? "Artists/AlbumArtists" : "Items"
+        var base = [URLQueryItem(name: "parentId", value: library.id),
+                    URLQueryItem(name: "limit", value: "0"),
+                    URLQueryItem(name: "enableTotalRecordCount", value: "true")]
+        if kind != .artist {
+            base += [URLQueryItem(name: "recursive", value: "true"),
+                     URLQueryItem(name: "includeItemTypes", value: kind == .album ? "MusicAlbum" : "Audio")]
+        }
+        let buckets = [("#", URLQueryItem(name: "nameLessThan", value: "A"))]
+            + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { (String($0), URLQueryItem(name: "nameStartsWith", value: String($0))) }
+        let client = self.client
+        let query = base
+        return try await withThrowingTaskGroup(of: (Int, PlexFirstCharacter).self) { group in
+            for (index, bucket) in buckets.enumerated() {
+                group.addTask {
+                    let result: JFQueryResult = try await client.get(path, query + [bucket.1])
+                    return (index, PlexFirstCharacter(title: bucket.0, size: result.totalRecordCount ?? 0))
+                }
+            }
+            var counts: [(Int, PlexFirstCharacter)] = []
+            for try await count in group { counts.append(count) }
+            return counts.sorted { $0.0 < $1.0 }.map(\.1)
+        }
     }
 
     func search(_ query: String) async throws -> [MusicItem] {
@@ -246,7 +276,7 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
             URLQueryItem(name: "includeItemTypes", value: "Playlist"),
             URLQueryItem(name: "sortBy", value: order.0),
             URLQueryItem(name: "sortOrder", value: order.1),
-            URLQueryItem(name: "fields", value: "ChildCount")
+            URLQueryItem(name: "fields", value: "ChildCount,DateCreated")
         ])
         return (result.items ?? []).map { JellyfinMusicMapper.playlist($0, providerID: id, baseURL: baseURL) }
     }
@@ -292,7 +322,9 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
         let album = try await dto
         return MusicAlbumDetail(
             album: JellyfinMusicMapper.album(album, providerID: id, baseURL: baseURL),
-            tracks: try await tracks, genres: album.genres ?? [], contributors: []
+            tracks: try await tracks, genres: album.genres ?? [], contributors: [],
+            releaseDate: album.premiereDate.flatMap(JellyfinMediaMapper.parseDate),
+            studio: album.studios?.first?.name
         )
     }
 
@@ -371,7 +403,7 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
             URLQueryItem(name: "recursive", value: "true"),
             URLQueryItem(name: "includeItemTypes", value: type == .album ? "MusicAlbum" : "Audio"),
             type == .album ? Self.containerFields : Self.trackFields
-        ] + Self.sortItems(sort, type: type) + Self.filterItems(filter) + Self.pageItems(page))
+        ] + Self.sortItems(sort, type: type, reversed: filter.reversed) + Self.filterItems(filter, sort: sort, type: type) + Self.pageItems(page))
     }
 
     private func paged<T: Sendable>(_ result: JFQueryResult, _ page: Page, _ map: (JFItem) -> T) -> PagedResult<T> {
@@ -390,7 +422,7 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
     /// `sortOrder` takes one value per `sortBy` key (measured).
     // ponytail: Jellyfin has no album-added date on a track, so the two
     // "recently added" track sorts order by each file's own DateCreated.
-    static func sortItems(_ sort: MusicSort, type: ListType) -> [URLQueryItem] {
+    static func sortItems(_ sort: MusicSort, type: ListType, reversed: Bool = false) -> [URLQueryItem] {
         let trackOrder = "ParentIndexNumber,IndexNumber,SortName"
         let (by, order): (String, String) = switch (sort, type) {
         case (.random, _): ("Random", "Ascending")
@@ -401,15 +433,27 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
         case (.year, .album): ("ProductionYear,SortName", "Descending,Ascending")
         case (.year, .track): ("ProductionYear,Album,\(trackOrder)", "Descending,Ascending,Ascending,Ascending,Ascending")
         case (.album, .track): ("Album,\(trackOrder)", "Ascending")
+        case (.mostPlayed, .track): ("PlayCount,SortName", "Descending,Ascending")
         default: ("SortName", "Ascending")
         }
-        return [URLQueryItem(name: "sortBy", value: by), URLQueryItem(name: "sortOrder", value: order)]
+        return [URLQueryItem(name: "sortBy", value: by),
+                URLQueryItem(name: "sortOrder", value: reversed && sort != .random ? flipped(order) : order)]
     }
 
-    static func filterItems(_ filter: MusicFilter) -> [URLQueryItem] {
+    /// Reverses every key's direction, which reverses the whole order.
+    static func flipped(_ order: String) -> String {
+        order.split(separator: ",").map { $0 == "Ascending" ? "Descending" : "Ascending" }.joined(separator: ",")
+    }
+
+    /// Most played leaves out tracks never played.
+    static func filterItems(_ filter: MusicFilter, sort: MusicSort = .title, type: ListType = .track) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
         if let genreID = filter.genreID { items.append(URLQueryItem(name: "genreIds", value: genreID)) }
-        if filter.favoritesOnly { items.append(URLQueryItem(name: "filters", value: "IsFavorite")) }
+        if let query = filter.query { items.append(URLQueryItem(name: "searchTerm", value: query)) }
+        var flags: [String] = []
+        if filter.favoritesOnly { flags.append("IsFavorite") }
+        if sort == .mostPlayed, type == .track { flags.append("IsPlayed") }
+        if !flags.isEmpty { items.append(URLQueryItem(name: "filters", value: flags.joined(separator: ","))) }
         return items
     }
 }

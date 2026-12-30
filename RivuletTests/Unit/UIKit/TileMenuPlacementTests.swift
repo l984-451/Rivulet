@@ -68,4 +68,18 @@ final class TileMenuPlacementTests: XCTestCase {
         XCTAssertTrue(glass.transform.isIdentity)
         XCTAssertEqual(holder.layer.position, CGPoint(x: 437.5, y: 430), "grows from the corner beside the tile")
     }
+
+    @MainActor
+    func test_detailRows_areTallerAndTheirPanelWider() throws {
+        func panel(details: [String]) throws -> CGRect {
+            var action = TileMenuAction(verbatim: String(repeating: "Heat.1995.", count: 12), systemImage: "play.fill", handler: {})
+            action.details = details
+            let popup = TileMenuPopupViewController(sections: [[action, action]])
+            popup.loadViewIfNeeded()
+            return try XCTUnwrap(popup.view.subviews.first).bounds
+        }
+        let plain = try panel(details: []), detailed = try panel(details: ["4K · DV"])
+        XCTAssertEqual(plain.size, CGSize(width: 680, height: 66 * 2 + 42))
+        XCTAssertEqual(detailed.size, CGSize(width: 900, height: 92 * 2 + 42))
+    }
 }

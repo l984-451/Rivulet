@@ -129,6 +129,9 @@ private struct MacLiveSourceDetailSheet: View {
                         if let profile = source.channelProfile, !profile.isEmpty {
                             LabeledContent("Channel Profile", value: profile)
                         }
+                        if let lastSync = source.lastSync {
+                            LabeledContent("Last Synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                        }
                     }
                     if source.sourceType.followsServer {
                         Section {
@@ -140,7 +143,7 @@ private struct MacLiveSourceDetailSheet: View {
                             isRefreshing = true
                             Task {
                                 await store.refreshChannels()
-                                await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours)
+                                await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours, force: true)
                                 isRefreshing = false
                             }
                         } label: {

@@ -22,6 +22,8 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
     var lyricLines: [MusicLyricLine]?
     /// Answers `albums(in:sort:filter:page:)`; nil serves an empty list.
     var albumsHandler: (@Sendable (MusicSort, MusicFilter, Page) throws -> PagedResult<MusicAlbum>)?
+    /// Answers `letterCounts(in:kind:)`.
+    var letters: [PlexFirstCharacter] = []
 
     /// Replace the empty `resolveStream` and `progressReporter` answers.
     var streamHandler: (@Sendable (MediaItemRef) async -> StreamInfo)?
@@ -41,6 +43,7 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
         PagedResult(items: [], total: 0, nextPage: nil)
     }
     func genres(in library: MediaLibrary) async throws -> [MusicGenre] { [] }
+    func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter] { letters }
     func search(_ query: String) async throws -> [MusicItem] { [] }
     func albums(for artistRef: MediaItemRef) async throws -> [MusicAlbum] { [] }
     func tracks(for albumRef: MediaItemRef) async throws -> [MusicTrack] { [] }

@@ -300,6 +300,7 @@ private struct IOSLivePlayerScreen: View {
                 failure: failure,
                 isMuted: player.isMuted,
                 canPictureInPicture: controller.isPictureInPicturePossible,
+                isCovered: showsChannels || info != nil,
                 actions: IOSPlayerChromeActions(
                     close: controller.close,
                     playPause: player.togglePlayPause,

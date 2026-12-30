@@ -149,7 +149,7 @@ enum FolderRowDetail {
         case .folder: return "›"
         case .photo: return ""
         case .video(let item):
-            // A resume point outranks the watched flag (CLAUDE.md "Watch State").
+            // A resume point outranks the watched flag (Docs/agent/watch-state.md).
             if item.isInProgress, let runtime = item.runtime {
                 return String(localized: "\(length(runtime - item.userState.viewOffset)) left")
             }

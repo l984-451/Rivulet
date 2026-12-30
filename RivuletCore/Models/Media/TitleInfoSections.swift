@@ -22,20 +22,23 @@ enum TitleInfoSections {
     }
 
     /// Every section with something in it. `source` is the file the sections describe: a show's is
-    /// its Play episode's.
-    static func sections(detail: MediaItemDetail, source: MediaSource?, runtimeText: String?,
+    /// its Play episode's; a title not in the library has none. `released` is the full date, else the year shows.
+    static func sections(detail: MediaItemDetail, source: MediaSource?, released: String? = nil, runtimeText: String?,
                          languageName: (String?) -> String?) -> [Section] {
         [
             Section(kind: .information, title: String(localized: "Information"),
-                    rows: information(detail: detail, source: source, runtimeText: runtimeText)),
+                    rows: information(detail: detail, source: source, released: released, runtimeText: runtimeText)),
             Section(kind: .languages, title: String(localized: "Languages"), rows: languages(source, languageName: languageName)),
             Section(kind: .accessibility, title: String(localized: "Accessibility"), rows: accessibility(source))
         ].filter { !$0.rows.isEmpty }
     }
 
-    static func information(detail: MediaItemDetail, source: MediaSource?, runtimeText: String?) -> [Row] {
+    static func information(detail: MediaItemDetail, source: MediaSource?, released: String? = nil,
+                            runtimeText: String?) -> [Row] {
         var rows: [Row] = []
-        if let year = detail.item.year { rows.append(Row(label: String(localized: "Released"), value: "\(year)")) }
+        if let released = released ?? detail.item.year.map(String.init) {
+            rows.append(Row(label: String(localized: "Released"), value: released))
+        }
         // A season or show has no runtime; its episode count and progress are the useful facts.
         let isContainer = detail.item.kind == .season || detail.item.kind == .show
         if isContainer, let progress = detail.item.childProgress, progress.total > 0 {

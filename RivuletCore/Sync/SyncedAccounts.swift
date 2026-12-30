@@ -10,7 +10,7 @@ nonisolated struct SyncedAccounts: Codable, Equatable {
     var entries: [Entry] = []
 
     nonisolated struct Entry: Codable, Equatable {
-        /// "plex", "jellyfin:<serverID>", "emby:<serverID>", or "livetv:<sourceId>".
+        /// "plex", "seerr", "jellyfin:<serverID>", "emby:<serverID>", or "livetv:<sourceId>".
         var id: String
         var kind: String
         /// Who the account belongs to (the Plex account id), so a second account never overwrites the first.

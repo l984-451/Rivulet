@@ -27,17 +27,11 @@ struct MacHomeView: View {
                 placeholder
             }
         }
-        // No title strip, as in the Apple TV app: the sidebar already says where you are, and the hero
-        // runs up under the toolbar, where Refresh floats. With no hero the rows keep clear of it.
-        .ignoresSafeArea(.container, edges: hero.isEmpty || !browse.hasHomeContent ? [] : .top)
-        .scrollEdgeEffectHidden(!hero.isEmpty, for: .top)
         .navigationTitle("Home")
-        .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // Home shown again: the row should already be the server's.
         .task { await browse.refreshContinueWatchingIfStale() }
         .task(id: [String(showHero), String(browse.hasHomeContent)] + HeroSources.sources.map(\.rawValue)
-                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted()) {
+                   + browse.shelves.map(\.id) + browse.hiddenSidebarLibraries.sorted() + ["\(browse.heroRefreshes)"]) {
             guard showHero else { return }
             // Trending is matched against Home's rows, so a fetch before they arrive settles nothing.
             let withRows = browse.hasHomeContent
@@ -58,7 +52,7 @@ struct MacHomeView: View {
         if browse.isLoadingContent {
             ProgressView()
         } else if let error = browse.contentError ?? browse.failedServers.first?.message {
-            MacErrorView(title: "Couldn't Load Home", message: error) { await browse.refresh() }
+            MacErrorView(title: "Couldn't Load Home", message: error, offersDownloads: true) { await browse.refresh() }
         } else {
             ContentUnavailableView("Nothing on Home Yet", systemImage: "rectangle.stack",
                                    description: Text("Pin a library to Home in Plex, then refresh."))

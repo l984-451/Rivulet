@@ -19,6 +19,8 @@ struct MacDetailHeader: View {
     let playTarget: MediaItem?
     let summary: MacDetailSummary?
     let width: CGFloat
+    /// The system's appearance, for the info sheet: the page around this is always dark.
+    let sheetColorScheme: ColorScheme
 
     @Environment(\.macActions) private var actions
     @EnvironmentObject private var browse: BrowseStore
@@ -31,11 +33,12 @@ struct MacDetailHeader: View {
     @State private var showingSummary = false
     /// The synopsis at two lines and in full, to tell whether the two lines cut it off.
     @State private var synopsisHeight = (shown: CGFloat.zero, full: CGFloat.zero)
-    /// The page's own appearance: read outside the header's dark override, for the info sheet.
-    @Environment(\.colorScheme) private var pageColorScheme
     /// What Versions plays (a show's Play episode) and the other copies of it.
     @State private var versionSubject: MediaItemDetail?
     @State private var otherCopies: [VersionPicker.Copy] = []
+    /// Seerr's state for a title not in the library; nil otherwise or when Seerr is off.
+    @State private var request: SeerrRequestModel?
+    @State private var findingVersions = false
 
     /// Measured off the Apple TV app (macOS 26): its hero text is 14 pt and the credit 13 pt. macOS has no
     /// 14 pt text style (body is 13, title3 15).
@@ -43,7 +46,8 @@ struct MacDetailHeader: View {
     static let creditFont = Font.system(size: 13)
 
     /// The art at its own 16:9, as the Apple TV app shows it, up to a height that leaves the page in view.
-    private var height: CGFloat { min(max(width * 9 / 16, 420), 820) }
+    static func height(width: CGFloat) -> CGFloat { min(max(width * 9 / 16, 420), 820) }
+    private var height: CGFloat { Self.height(width: width) }
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
     private var versionOptions: [VersionPicker.Option] {
         versionSubject.map { VersionPicker.options(for: $0, copies: otherCopies) } ?? []
@@ -55,11 +59,12 @@ struct MacDetailHeader: View {
                 .frame(height: height)
                 .clipped()
                 .overlay {
-                    MacThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, isCovered: playback.isPresented)
+                    MacThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, isCovered: playback.isPresented,
+                                          playsThemeMusic: true)
                         .allowsHitTesting(false)
                 }
                 // A scrim under the text only, as in the Apple TV app: the art stays clear above it and
-                // ends in a hard edge, so the page below can be light or dark.
+                // ends in a hard edge.
                 .overlay {
                     LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black.opacity(0.75), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
@@ -80,14 +85,22 @@ struct MacDetailHeader: View {
         }
         // No clip here: it would cut off the art's copies under the sidebar.
         .frame(height: height)
-        // The art is dark under its scrim in both modes; the page below follows the system.
-        .environment(\.colorScheme, .dark)
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
         .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
         .task(id: item.ref) { await loadWatchlistState() }
         .task(id: [detail?.item.ref, playTarget?.ref]) { await loadVersions() }
+        .task(id: item.ref) { await loadSeerr() }
+        .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+            Task { await loadSeerr() }
+        }
         .onReceive(watchlist.$watchlistItems.dropFirst()) { _ in Task { await loadWatchlistState() } }
+    }
+
+    private func loadSeerr() async {
+        guard let model = SeerrRequestModel(item: item) else { request = nil; return }
+        request = model
+        await model.load()
     }
 
     private var kindLabel: String? {
@@ -137,6 +150,12 @@ struct MacDetailHeader: View {
             .font(Self.textFont.weight(.medium))
             .foregroundStyle(.white.opacity(0.9))
             .lineLimit(1)
+            if let tagline = summary?.tagline, !tagline.isEmpty {
+                Text(verbatim: tagline)
+                    .font(Self.textFont.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+            }
             if let summary, !summary.body.isEmpty { synopsis(summary) }
             if !dateAndRuntime.isEmpty || !badges.isEmpty {
                 HStack(spacing: 6) {
@@ -157,11 +176,9 @@ struct MacDetailHeader: View {
         }
     }
 
-    /// Two lines, with MORE when they cut the text off or there is a tagline, which only the sheet shows.
+    /// Two lines, with MORE when they cut the text off.
     private func synopsis(_ summary: MacDetailSummary) -> some View {
-        let lead = summary.prefix.map { "\($0) " } ?? ""
-        let text = Text("\(Text(verbatim: lead).bold())\(summary.body)")
-        let hasTagline = !(summary.tagline ?? "").isEmpty
+        let text = Text(AttributedString(boldPrefix: summary.prefix.map { "\($0) " } ?? "", summary.body))
         return HStack(alignment: .lastTextBaseline, spacing: 6) {
             text
                 .lineLimit(2)
@@ -174,7 +191,7 @@ struct MacDetailHeader: View {
                         .hidden()
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisHeight.full = $0 }
                 }
-            if hasTagline || synopsisHeight.full > synopsisHeight.shown + 1 {
+            if synopsisHeight.full > synopsisHeight.shown + 1 {
                 Button("MORE") { showingSummary = true }
                     .buttonStyle(.plain)
                     .font(Self.textFont.weight(.semibold))
@@ -182,8 +199,7 @@ struct MacDetailHeader: View {
                     .sheet(isPresented: $showingSummary) {
                         MacDetailInfoSheet(item: item, detail: detail, source: versionSubject?.primarySource,
                                            summary: summary, meta: dateAndRuntime, badges: badges)
-                            // The hero is dark in both modes; the sheet follows the system, as the page does.
-                            .environment(\.colorScheme, pageColorScheme)
+                            .environment(\.colorScheme, sheetColorScheme)
                     }
             }
         }
@@ -219,6 +235,8 @@ struct MacDetailHeader: View {
 
     private var actionRow: some View {
         HStack(spacing: 10) {
+            // A title not in the library: Request in Play's place.
+            if let request { MacSeerrRequestButton(model: request) }
             if canPlay {
                 playButton
                 if let target = playTarget, target.isInProgress {
@@ -226,7 +244,11 @@ struct MacDetailHeader: View {
                         Label("From Beginning", systemImage: "arrow.counterclockwise")
                     }
                 }
-                if !versionOptions.isEmpty { versionMenu }
+                if let subject = versionSubject, subject.versionLoader != nil {
+                    findVersionsButton(subject)
+                } else if let subject = versionSubject, !versionOptions.isEmpty {
+                    MacVersionMenu(options: versionOptions, subject: subject.item)
+                }
                 if item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
                         if actions.preparingID == MacActions.shuffleID(providerID: item.ref.providerID, itemID: item.ref.itemID) {
@@ -240,8 +262,9 @@ struct MacDetailHeader: View {
                     .accessibilityLabel("Shuffle")
                 }
             }
-            // A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS.
-            if item.isMetadataOnly, browse.supportsWatchlist(item) {
+            // A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS,
+            // unless Seerr is showing Request in Play's place.
+            if item.isMetadataOnly, request == nil, browse.supportsWatchlist(item) {
                 watchlistButton
             } else if browse.supportsWatchlist(item) {
                 let onList = onList ?? false
@@ -254,6 +277,9 @@ struct MacDetailHeader: View {
                 iconButton(isFavorite ? "heart.fill" : "heart", help: isFavorite ? "Remove from Favorites" : "Add to Favorites") {
                     actions.setFavorite(item, !isFavorite)
                 }
+            }
+            if item.isPlayable, browse.canDownload(item) {
+                MacDownloadButton(item: item)
             }
             // Its actions (watched, refresh metadata) need the title on a server.
             if !item.isMetadataOnly {
@@ -316,29 +342,24 @@ struct MacDetailHeader: View {
         .disabled(playTarget == nil)
     }
 
-    /// Plays one of the title's files, or another copy's, instead of the best one.
-    private var versionMenu: some View {
-        let options = versionOptions
-        return Menu {
-            ForEach(Array(zip(options.indices, VersionPicker.labels(for: options))), id: \.0) { index, label in
-                Button(label) { pick(options[index]) }
+    /// Asks a server that holds a title's versions back; the menu takes this button's place.
+    private func findVersionsButton(_ subject: MediaItemDetail) -> some View {
+        Button {
+            findingVersions = true
+            Task {
+                let loaded = await VersionPicker.loadVersions(of: subject)
+                findingVersions = false
+                if let loaded, versionSubject?.item.ref == subject.item.ref { versionSubject = loaded }
             }
         } label: {
-            Label("Version", systemImage: "square.stack.3d.up")
+            if findingVersions {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Find Versions", systemImage: "square.stack.3d.up")
+            }
         }
-        .fixedSize()
-        .help("Play a different version")
-    }
-
-    private func pick(_ option: VersionPicker.Option) {
-        guard let subject = versionSubject?.item else { return }
-        switch VersionPicker.pick(option, playTarget: nil, shown: subject) {
-        case .version(let id): playback.play(subject, sourceID: id)
-        case .item(let copy, let id):
-            // The copy carries this page's resume point when that is further in.
-            let offset = copy.userState.viewOffset
-            playback.play(copy, sourceID: id, startOffset: offset > 0 ? offset : nil)
-        }
+        .disabled(findingVersions)
+        .help("Find Versions")
     }
 
     /// Versions' files first, then the other libraries' and servers' copies.

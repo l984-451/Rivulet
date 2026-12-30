@@ -29,6 +29,8 @@ final class BrowseStore: ObservableObject {
     @Published var personalRows: [PersonalRow] = []
     /// Bumped when a Home or hero setting changes, so Home redraws from `UserDefaults`.
     @Published var homeSettingsRevision = 0
+    /// Bumps after each content refresh; the hero's lists are fetched again on it.
+    @Published private(set) var heroRefreshes = 0
     @Published private(set) var isLoadingContent = false
     /// A refresh has run to its end at least once, whatever it found.
     @Published private(set) var hasRefreshed = false
@@ -48,6 +50,8 @@ final class BrowseStore: ObservableObject {
             reloadPersonalRows()
         }
     }
+    /// How the profile ordered its libraries under each server (`SidebarLibraryOrder`).
+    @Published var libraryOrder: [String] = SidebarLibraryOrder.stored()
     /// Bumped on a server or profile switch; the tab stacks rebuild on it.
     @Published private(set) var sessionGeneration = 0
     /// Providers where the account may delete media; asked once per session.
@@ -67,6 +71,9 @@ final class BrowseStore: ObservableObject {
     let registry = MediaProviderRegistry.shared
     private let loader = HomeFeedLoader()
     private let heroSources = HomeHeroSources()
+    private let homeCache = HomeFeedCache()
+    private var savedRows: [String: HomeFeed.ServerRows] = [:]
+    private var saveTask: Task<Void, Never>?
     private var cwRows: [[MediaItem]] = []
     /// A merged card's copies on other servers, by the card's ref.
     private var cwCopies: [MediaItemRef: [MediaItem]] = [:]
@@ -90,6 +97,7 @@ final class BrowseStore: ObservableObject {
         loader.onSecondaryFinished = { [weak self] in
             self?.isLoadingOtherServers = false
             self?.reloadPersonalRows()
+            self?.saveHome()
         }
         observeHomeSettings()
         ContinueWatchingRow.shared.fetchShowKeys = { providerID, showIDs in
@@ -134,14 +142,13 @@ final class BrowseStore: ObservableObject {
         let providers = (selected.map { [$0] } ?? []) + secondary
         labels = ServerLabels(providers: providers)
         hasServers = !providers.isEmpty
-        guard !providers.isEmpty else { return clearContent() }
+        guard !providers.isEmpty else {
+            // Signed out of everything, not a locked profile.
+            if PlexAuthManager.shared.authToken == nil { forgetSavedHome() }
+            return clearContent()
+        }
         refreshGeneration += 1
         let generation = refreshGeneration
-        let current = Self.signature(selected: selected, secondary: secondary)
-        if current != signature {
-            signature = current
-            resetForNewSession()
-        }
         isLoadingContent = true
         defer {
             if generation == refreshGeneration {
@@ -149,17 +156,30 @@ final class BrowseStore: ObservableObject {
                 hasRefreshed = true
             }
         }
+        let current = Self.signature(selected: selected, secondary: secondary)
+        var saved: [String: HomeFeed.ServerRows] = [:]
+        if current != signature {
+            let servers = cacheServers(providers)
+            saved = await Task.detached { [homeCache] in homeCache.load(servers) }.value
+            guard generation == refreshGeneration else { return }
+            signature = current
+            resetForNewSession()
+        }
         isLoadingOtherServers = !secondary.isEmpty
         do {
             // The selected server's failure is the page's; another server's only drops its rows.
             async let lists = playlistsOf(selected.map { [$0] } ?? [])
-            try await loader.load(selected: selected, secondary: secondary)
+            try await loader.load(selected: selected, secondary: secondary, saved: saved)
+            saveHome()
             let selectedLists = await lists
             guard generation == refreshGeneration else { return }
             applyPlaylists(selectedLists)
             reloadPersonalRows()
             contentError = nil
             lastContentRefresh = .now
+            // Trending and watchlist matches are asked again, so a deleted or watched title leaves the hero.
+            heroSources.reset()
+            heroRefreshes += 1
         } catch let error where isCancellationError(error) {
             return
         } catch {
@@ -189,6 +209,7 @@ final class BrowseStore: ObservableObject {
     func contentSessionChanged() {
         favoriteOverrides = [:]
         hiddenSidebarLibraries = SidebarLibraryVisibility.stored()
+        libraryOrder = SidebarLibraryOrder.stored()
         sessionGeneration += 1
     }
 
@@ -210,6 +231,43 @@ final class BrowseStore: ObservableObject {
     func refreshContinueWatching() async {
         lastContinueWatchingRefresh = .now
         await loader.refreshContinueWatching(allProviders)
+        saveHome()
+    }
+
+    // MARK: - Saved Home
+
+    /// Names each server and its user the same way on every launch, which the selected Plex
+    /// server's provider id does not.
+    private func cacheServers(_ providers: [any MediaProvider]) -> [HomeFeedCache.Server] {
+        let auth = PlexAuthManager.shared, selectedID = registry.plexProvider?.id
+        return providers.map { provider in
+            guard let plex = provider as? PlexProvider else { return .init(id: provider.id, key: provider.sessionKey) }
+            let machine = plex.id == selectedID ? auth.selectedServerMachineID.map { "plex:\($0)" } ?? plex.id : plex.id
+            return .init(id: plex.id, key: "\(machine)|\(auth.contentOwnerID)", address: plex.serverURL, token: plex.authToken)
+        }
+    }
+
+    /// Writes the rows on screen when they changed since the last write.
+    private func saveHome() {
+        let rows = loader.servers, (selected, secondary) = providersInPlay
+        // Mid-switch the rows still belong to the last server or profile.
+        guard !rows.isEmpty, rows != savedRows, Self.signature(selected: selected, secondary: secondary) == signature else { return }
+        savedRows = rows
+        let servers = cacheServers(allProviders), last = saveTask
+        saveTask = Task.detached(priority: .utility) { [homeCache] in
+            await last?.value
+            homeCache.save(rows, servers: servers)
+        }
+    }
+
+    /// Every Plex account keys its own profile the same way, so a sign-out drops the file.
+    func forgetSavedHome() {
+        let last = saveTask
+        savedRows = [:]
+        saveTask = Task.detached { [homeCache] in
+            await last?.value
+            homeCache.clear()
+        }
     }
 
     /// Lifts a card's hide once the servers holding it have answered for their rows, so the
@@ -263,6 +321,9 @@ final class BrowseStore: ObservableObject {
     }
 
     func clearContent() {
+        // A refresh still reading the saved Home must not bring it back.
+        refreshGeneration += 1
+        isLoadingContent = false
         resetForNewSession()
         signature = ""
         libraries = []

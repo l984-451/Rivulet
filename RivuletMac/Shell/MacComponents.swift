@@ -278,7 +278,7 @@ struct MacPosterCard: View {
 
             if showsCaption {
                 Text(item.kind == .episode ? item.showTitle : item.displayTitle)
-                    .font(.callout.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .lineLimit(1)
                 if let caption = item.kind == .episode ? item.episodeCode : item.subtitle {
                     Text(caption)
@@ -625,6 +625,8 @@ private struct MacPosterPlaceholder: View {
 struct MacServerFailureBanner: View {
     let failure: BrowseStore.FailedServer
     @EnvironmentObject private var browse: BrowseStore
+    @ObservedObject private var downloads = DownloadCenter.shared
+    @Environment(\.macSelect) private var select
 
     var body: some View {
         HStack(spacing: 12) {
@@ -634,6 +636,11 @@ struct MacServerFailureBanner: View {
                 Text(failure.message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
+            // No server answered: the rows are the last launch's, and only downloads play.
+            if browse.contentError != nil, !downloads.visibleRecords.isEmpty {
+                Button("Go to Downloads") { select(.downloads) }
+                    .controlSize(.small)
+            }
             Button("Retry") { Task { await browse.refresh() } }
                 .controlSize(.small)
         }
@@ -646,7 +653,11 @@ struct MacServerFailureBanner: View {
 struct MacErrorView: View {
     let title: LocalizedStringKey
     let message: String
+    /// Home and Library also offer the Downloads list when there is something in it.
+    var offersDownloads = false
     let retry: () async -> Void
+    @ObservedObject private var downloads = DownloadCenter.shared
+    @Environment(\.macSelect) private var select
 
     var body: some View {
         ContentUnavailableView {
@@ -655,6 +666,9 @@ struct MacErrorView: View {
             Text(message)
         } actions: {
             Button("Retry") { Task { await retry() } }
+            if offersDownloads, !downloads.visibleRecords.isEmpty {
+                Button("Go to Downloads") { select(.downloads) }
+            }
         }
     }
 }
@@ -686,40 +700,24 @@ extension PlexHomeUser {
     var avatarURL: URL? { thumb.flatMap(URL.init(string:)) }
 }
 
-/// The avatar and name at the foot of the sidebar, as in the Apple TV app; opens the account sheet.
+/// The avatar every page puts at the trailing end of its toolbar; opens the account sheet.
 struct MacAccountButton: View {
     @Environment(\.macOpenAccount) private var openAccount
     @EnvironmentObject private var plex: PlexSession
     /// Its libraries change on every Jellyfin or Emby sign-in and sign-out, which re-reads the name.
     @EnvironmentObject private var browse: BrowseStore
     @ObservedObject private var profiles = PlexUserProfileManager.shared
-    @State private var hovering = false
-
-    private var name: String? {
-        AccountName.resolve(plexProfile: profiles.selectedUser?.displayName,
-                            plexUser: plex.profileDisplayName,
-                            otherServerUsers: AccountName.otherServerUsers)
-    }
 
     var body: some View {
         Button(action: openAccount) {
-            HStack(spacing: 10) {
-                MacAccountAvatar(url: profiles.selectedUser?.avatarURL ?? plex.profileImageURL)
-                Text(verbatim: name ?? String(localized: "Account"))
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 8))
-            .contentShape(.rect)
+            MacAccountAvatar(url: profiles.selectedUser?.avatarURL ?? plex.profileImageURL)
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .help("Account")
         .accessibilityLabel("Account")
-        .accessibilityValue(name ?? "")
+        .accessibilityValue(AccountName.resolve(plexProfile: profiles.selectedUser?.displayName,
+                                                plexUser: plex.profileDisplayName,
+                                                otherServerUsers: AccountName.otherServerUsers) ?? "")
     }
 }
 

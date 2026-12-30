@@ -19,6 +19,7 @@ struct MacHomeHero: View {
     @State private var hovering = false
     @State private var inView = true
     @State private var isPaging = false
+    @State private var menuOpen = false
 
     /// Share of the page travel the artwork lags behind, as on iOS and tvOS.
     private static let parallax: CGFloat = 0.3
@@ -27,9 +28,7 @@ struct MacHomeHero: View {
     @Environment(\.heroCopies) private var copies
     @Environment(\.scenePhase) private var scenePhase
 
-    /// From the artwork's own width, which runs under the sidebar too: measured from the page alone,
-    /// a 16:9 still filled the wider page and lost about 40% of its height to the crop.
-    private var height: CGFloat { min(max(pageWidth * 0.45, 320), 640) }
+    private var height: CGFloat { min(max(width * 0.42, 300), 520) }
     private var pageWidth: CGFloat { Self.pageWidth(width, bleed: bleed) }
 
     /// One artwork page: the page width plus the side insets it bleeds under, as on iOS.
@@ -53,7 +52,11 @@ struct MacHomeHero: View {
                 // Full bleed under the sidebar, as on iOS: inset by it, the pager's position and
                 // its paging step disagreed and a swipe stuttered from page to page.
                 .ignoresSafeArea(edges: .horizontal)
-                // A hard edge into the page below, as in the Apple TV app: no fade.
+                // Fades out at the bottom into the page's ambient wash.
+                .mask {
+                    LinearGradient(stops: [.init(color: .white, location: 0.8), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
                 MacHeroControls(item: current)
                 if items.count > 1 {
                     arrows
@@ -64,6 +67,9 @@ struct MacHomeHero: View {
             .frame(width: width, height: height)
             .environment(\.colorScheme, .dark)
             .onHover { hovering = $0 }
+            // The pointer leaves the hero for an open menu.
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in menuOpen = false }
             .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
             // Keyed on the shown page, so any move restarts the wait and a refresh that drops it re-seats.
             .task(id: "\(current.ref.providerID)|\(current.ref.itemID)|\(items.count)|\(hovering)|\(autoAdvances)") {
@@ -76,8 +82,8 @@ struct MacHomeHero: View {
         }
     }
 
-    /// Rotation waits while the hero is out of view, under the player, or the app is not active.
-    private var autoAdvances: Bool { inView && !playback.isPresented && scenePhase == .active }
+    /// Rotation waits while the hero is out of view, under the player, a menu is open, or the app is not active.
+    private var autoAdvances: Bool { inView && !menuOpen && !playback.isPresented && scenePhase == .active }
 
     private func page(by step: Int) {
         guard items.count > 1 else { return }
@@ -119,6 +125,10 @@ struct MacHomeHero: View {
             .scrollIndicators(.never)
             .scrollPosition(id: $selection)
             .onScrollPhaseChange { _, phase in isPaging = phase != .idle }
+            // A title added or dropped ahead of the shown page keeps the old offset, under the wrong title; re-seat it.
+            .onChange(of: items.map(\.id)) {
+                if let selection { reader.scrollTo(selection, anchor: .leading) }
+            }
             // A window resize keeps the old offset; re-seat the shown page.
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, _ in
                 if let selection { reader.scrollTo(selection, anchor: .leading) }
@@ -285,6 +295,9 @@ private struct MacHeroControls: View {
                 }
                 Button { open(.detail(target)) } label: { Label("Details", systemImage: "info.circle") }
                     .buttonStyle(.bordered)
+                if target.hasVersionChoice, IOSPlaybackGate.canPlay(target.ref) {
+                    MacHeroVersionMenu(item: target)
+                }
             }
             .controlSize(.large)
         }

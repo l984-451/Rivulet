@@ -44,7 +44,7 @@ nonisolated enum ArtworkTitleCheck {
     /// when a card first draws, and a Plex still's URL changes with the artwork.
     /// The suffix is the detector's version: bump it when the rules change, so old "no title" answers are checked again.
     static func key(still: URL, title: String) -> String {
-        "\(still.absoluteString)#\(title)#v2"
+        "\(still.absoluteString)#\(title)#v3"
     }
 
     /// Forgets every answer (Settings, Clear All Cache).
@@ -250,10 +250,11 @@ nonisolated enum ArtworkTitleCheck {
 
     // MARK: - Text
 
-    /// A line of text Vision read, with its height as a fraction of the still's.
+    /// A line of text Vision read, with its height and width as fractions of the still's.
     struct RecognizedLine: Equatable {
         let text: String
         let height: CGFloat
+        var width: CGFloat = 1
     }
 
     static func recognizedLines(in still: CGImage, width: Int = 768) -> [RecognizedLine] {
@@ -274,7 +275,9 @@ nonisolated enum ArtworkTitleCheck {
         #endif
         guard (try? VNImageRequestHandler(cgImage: copy).perform([request])) != nil else { return [] }
         return (request.results ?? []).compactMap { observation in
-            observation.topCandidates(1).first.map { RecognizedLine(text: $0.string, height: observation.boundingBox.height) }
+            observation.topCandidates(1).first.map {
+                RecognizedLine(text: $0.string, height: observation.boundingBox.height, width: observation.boundingBox.width)
+            }
         }
     }
 
@@ -304,16 +307,18 @@ nonisolated enum ArtworkTitleCheck {
 
     /// Whether the title can be read in the still's large text, allowing a misread
     /// letter in four (logos are stylised). A short title must fill a line on its own,
-    /// and a four-letter one must read exactly.
+    /// and a four-letter one must read exactly. A longer one needs a wide line: signs and
+    /// props in the scene can be as tall as a printed title, but are narrow (#1002).
     static func textShowsTitle(_ lines: [RecognizedLine], title: String) -> Bool {
         let large = lines.filter { $0.height >= 0.03 }
         // Lines in reading order, so a title split over two lines still reads through.
         let text = Array(large.map { compact($0.text) }.joined())
+        let hasWideLine = large.contains { $0.width >= 0.18 }
         return titleForms(title).contains { target in
             if target.count <= 3 {
                 return large.contains { $0.height >= 0.1 && Array(compact($0.text)) == target }
             }
-            return substringDistance(target, in: text) <= (target.count <= 4 ? 0 : target.count / 4)
+            return hasWideLine && substringDistance(target, in: text) <= (target.count <= 4 ? 0 : target.count / 4)
         }
     }
 

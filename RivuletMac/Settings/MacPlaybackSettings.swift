@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// Settings > Playback: audio and subtitles, streaming quality, skip buttons, markers.
-/// Parity source: IOSPlaybackSettingsView (Downloads is iOS only).
+/// Parity source: IOSPlaybackSettingsView.
 struct MacPlaybackSettingsView: View {
     @AppStorage(SkipLengthKeys.back) private var skipBackwardSeconds = 10
     @AppStorage(SkipLengthKeys.forward) private var skipForwardSeconds = 30
@@ -28,6 +28,7 @@ struct MacPlaybackSettingsView: View {
     @AppStorage(AutoplayCountdown.storageKey) private var autoplayCountdown = AutoplayCountdown.fiveSeconds.rawValue
     @AppStorage(AutoplayLimit.storageKey) private var autoplayLimit = AutoplayLimit.off.rawValue
     @AppStorage(CinemaExtras.countKey) private var cinemaTrailers = 0
+    @AppStorage(CinemaExtras.preRollsKey) private var playPreRolls = CinemaExtras.defaultPlayPreRolls
     @AppStorage(MusicAudioProcessor.loudnessLevelingKey) private var loudnessLeveling = false
 
     var body: some View {
@@ -90,12 +91,15 @@ struct MacPlaybackSettingsView: View {
             }
 
             Section {
-                Picker("Trailers Before Movies", selection: $cinemaTrailers) {
+                Picker("Trailers", selection: $cinemaTrailers) {
                     Text("Off").tag(0)
                     ForEach(CinemaExtras.countOptions.dropFirst(), id: \.self) { Text("\($0)").tag($0) }
                 }
+                Toggle("Play Pre-Rolls", isOn: $playPreRolls)
+            } header: {
+                Text("Before Movies")
             } footer: {
-                Text("Plays trailers and pre-roll videos from your Plex server's Cinema Trailers settings before a movie that starts from the beginning.")
+                Text("Play trailers and pre-rolls from your Plex server when starting a movie from the beginning.")
             }
 
             Section {
@@ -110,7 +114,7 @@ struct MacPlaybackSettingsView: View {
                         ForEach(DolbyVisionProfile7Mode.choices(dualLayerBuilt: false), id: \.self) { Text($0.title).tag($0) }
                     }
                 } footer: {
-                    Text("FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays every Dolby Vision title as HDR10.")
+                    Text("FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays its HDR10 base layer.")
                 }
             }
 

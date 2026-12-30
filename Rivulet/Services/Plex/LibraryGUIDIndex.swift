@@ -209,23 +209,26 @@ actor LibraryGUIDIndex {
 
     /// The library items behind `entries`, keyed by rating key: one request per section per
     /// 100 keys. A section that fails is missing from the result, as if it were not owned.
-    static func items(
-        for entries: [Entry],
-        serverURL: String,
-        authToken: String
-    ) async -> [String: PlexMetadata] {
+    static func items(for entries: [Entry], serverURL: String, authToken: String) async -> [String: PlexMetadata] {
+        await fetchItems(for: entries, serverURL: serverURL, authToken: authToken).items
+    }
+
+    /// As `items(for:)`, and `complete` is false when any section's request failed.
+    static func fetchItems(for entries: [Entry], serverURL: String, authToken: String) async
+        -> (items: [String: PlexMetadata], complete: Bool) {
         var out: [String: PlexMetadata] = [:]
+        var complete = true
         for (section, group) in Dictionary(grouping: entries, by: \.sectionID) {
             let keys = Array(Set(group.map(\.ratingKey)))
             guard let items = try? await PlexNetworkManager.shared.getLibraryItems(
                 serverURL: serverURL, authToken: authToken, sectionId: section, ratingKeys: keys
-            ) else { continue }
+            ) else { complete = false; continue }
             for item in items {
                 if let key = item.ratingKey { out[key] = item }
             }
         }
         guidIndexLog.info("[GUIDIndex] fetched \(out.count, privacy: .public) of \(entries.count, privacy: .public) owned items")
-        return out
+        return (out, complete)
     }
 
     private static func tmdbId(from guid: String) -> Int? {

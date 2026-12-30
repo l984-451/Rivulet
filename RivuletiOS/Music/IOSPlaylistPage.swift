@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// A playlist: cover, Play and Shuffle, then its tracks, paged in as the last rows appear.
+/// A playlist: cover, round Shuffle, Play and Download, then its tracks, paged in as the last rows appear.
 struct IOSPlaylistPage: View {
     let playlist: MusicPlaylist
     @State private var tracks: [MusicTrack] = []
@@ -18,15 +18,30 @@ struct IOSPlaylistPage: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             ForEach(tracks.indices, id: \.self) { index in
-                IOSMusicTrackRow(track: tracks[index], showsArt: true, showsAlbum: true) { play(startingAt: index) }
+                IOSMusicTrackRow(track: tracks[index], showsArt: true) { play(startingAt: index) }
+                    .listRowBackground(Color.clear)
                     .onAppear { if index >= tracks.count - 12 { Task { await load() } } }
             }
         }
         .listStyle(.plain)
+        .musicArtworkBackground(playlist.artworkURL)
         .overlay {
             if tracks.isEmpty { IOSMusicStatus(isLoading: !failed, failed: failed, isEmpty: total == 0) { Task { await load() } } }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !tracks.isEmpty {
+                Menu {
+                    let all: MusicActions.TrackSource = { [tracks, playlist, more = next != nil] in
+                        more ? try await MusicActions.playlistTracks(playlist) : tracks
+                    }
+                    ControlGroup { IOSMusicDownloadAction(source: all, playlist: playlist) }
+                    IOSMusicQueueActions(tracks: all, providerID: playlist.ref.providerID)
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+            }
+        }
         .task { if tracks.isEmpty { await load() } }
         .onDisappear { MusicActions.cancelPendingPlay() }
     }
@@ -38,11 +53,15 @@ struct IOSPlaylistPage: View {
                 .clipShape(.rect(cornerRadius: 10))
                 .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
                 .padding(.bottom, 10)
-            Text(playlist.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
-            Text("\(total ?? playlist.trackCount) songs").font(.footnote).foregroundStyle(.secondary)
-            IOSMusicPlayButtons(play: { play(shuffled: false) }, shuffle: { play(shuffled: true) })
-                .padding(.top, 10)
-                .disabled(tracks.isEmpty)
+            Text(playlist.title).font(.title2.weight(.bold)).multilineTextAlignment(.center)
+            Text("\(total ?? playlist.trackCount) songs").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            IOSMusicPageControls(play: { play(shuffled: false) }, shuffle: { play(shuffled: true) }, isEmpty: tracks.isEmpty) {
+                IOSMusicDownloadButton(tracks: tracks, playlist: playlist, source: { [tracks, playlist, more = next != nil] in
+                    more ? try await MusicActions.playlistTracks(playlist) : tracks
+                })
+            }
+                .padding(.top, 20)
+                .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity)
     }
@@ -52,7 +71,7 @@ struct IOSPlaylistPage: View {
                           shuffled: shuffled, startingAt: index)
     }
 
-    /// The first page, then each one the last rows ask for.
+    /// The first page, then each one the last rows ask for. Offline, the downloaded copy.
     private func load() async {
         guard !loading, tracks.isEmpty || next != nil, let provider = MusicProviderRegistry.shared.provider(for: playlist.ref) else {
             return
@@ -66,7 +85,12 @@ struct IOSPlaylistPage: View {
             total = result.total
             next = result.nextPage
         } catch {
-            failed = tracks.isEmpty
+            let saved = tracks.isEmpty ? DownloadCenter.shared.downloadedTracks(inPlaylist: playlist.ref) : []
+            if saved.isEmpty {
+                failed = tracks.isEmpty
+            } else {
+                (tracks, total, next) = (saved, saved.count, nil)
+            }
         }
     }
 }

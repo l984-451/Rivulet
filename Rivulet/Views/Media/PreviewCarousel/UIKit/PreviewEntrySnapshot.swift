@@ -14,17 +14,22 @@ struct PreviewEntrySnapshot {
     var cornerRadius: CGFloat = 16
 
     /// Snapshot of a tile's artwork (the whole cell when it declares none),
-    /// framed in window space. `afterScreenUpdates` for a tile un-hidden just now.
+    /// framed in window space. `freshlyShown` for a tile un-hidden this same turn: the
+    /// render server still has it hidden, so it is drawn from the layer tree instead, as
+    /// waiting for a screen update hung the main thread for seconds (RIVULET-86).
     static func capture(
-        _ cell: UICollectionViewCell, itemIndex: Int, in window: UIWindow, afterScreenUpdates: Bool
+        _ cell: UICollectionViewCell, itemIndex: Int, in window: UIWindow, freshlyShown: Bool
     ) -> PreviewEntrySnapshot? {
         let tile = cell as? PreviewSourceTile
         let art = tile?.previewArtworkView ?? cell
         let frame = art.convert(art.bounds, to: window)
+        let rect = art.convert(art.bounds, to: cell)
         guard tile?.previewArtworkLoaded != false, frame.width > 1, frame.height > 1,
-              let snapshot = cell.resizableSnapshotView(
-                from: art.convert(art.bounds, to: cell),
-                afterScreenUpdates: afterScreenUpdates, withCapInsets: .zero)
+              let snapshot = freshlyShown
+                ? UIImageView(image: UIGraphicsImageRenderer(
+                    bounds: rect, format: UIGraphicsImageRendererFormat(for: cell.traitCollection))
+                    .image { cell.layer.render(in: $0.cgContext) })
+                : cell.resizableSnapshotView(from: rect, afterScreenUpdates: false, withCapInsets: .zero)
         else { return nil }
         return PreviewEntrySnapshot(
             itemIndex: itemIndex, sourceFrame: frame, snapshotView: snapshot,

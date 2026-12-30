@@ -375,7 +375,10 @@ enum InfoPopupContent {
             // Seasons (and some shows) carry no synopsis of their own on Plex,
             // which left the popup showing only the title. Say so rather than
             // render a blank card.
-            let placeholder = label(String(localized: "No information found on Plex."), size: 24, weight: .regular,
+            let emptyMessage = detail.item.isMetadataOnly
+                ? String(localized: "No description available.")
+                : String(localized: "No information found on Plex.")
+            let placeholder = label(emptyMessage, size: 24, weight: .regular,
                                      color: .white.withAlphaComponent(0.5), lines: 0)
             stack.addArrangedSubview(placeholder)
             stack.setCustomSpacing(22, after: placeholder)

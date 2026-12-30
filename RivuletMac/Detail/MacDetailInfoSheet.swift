@@ -8,7 +8,8 @@ import SwiftUI
 enum MacTitleInfo {
     static func sections(item: MediaItem, detail: MediaItemDetail, source: MediaSource?) -> [TitleInfoSections.Section] {
         var sections = TitleInfoSections.sections(
-            detail: detail, source: source, runtimeText: item.runtimeText,
+            detail: detail, source: source, released: item.releaseDate.flatMap(MacDetailInformation.formattedDate),
+            runtimeText: item.runtimeText,
             languageName: { code in code.flatMap { $0.isEmpty ? nil : LanguageLabel.display($0) } })
         var lead: [TitleInfoSections.Row] = []
         if let studios = detail.studios.nilIfEmpty?.joined(separator: ", ") {
@@ -78,8 +79,7 @@ struct MacDetailInfoSheet: View {
                         Text(verbatim: tagline).font(MacDetailType.label)
                     }
                     if let summary, !summary.body.isEmpty {
-                        let lead = summary.prefix.map { "\($0) " } ?? ""
-                        Text("\(Text(verbatim: lead).bold())\(summary.body)")
+                        Text(AttributedString(boldPrefix: summary.prefix.map { "\($0) " } ?? "", summary.body))
                             .font(MacDetailType.body)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)

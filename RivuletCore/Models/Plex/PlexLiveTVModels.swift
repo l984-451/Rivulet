@@ -316,8 +316,9 @@ extension PlexLiveTVChannel {
         return resultURL
     }
 
-    /// The universal-transcoder query set for live sessions, shared verbatim
-    /// by /decision and /start.m3u8 (PMS links them by identical params).
+    /// The universal-transcoder query set for live sessions, shared by
+    /// /decision (`directPlay: true`, the raw playlist our engine reads) and
+    /// /start.m3u8 (`false`, a transcode AVPlayer plays).
     /// Mirrors the parameter set working third-party clients ship (Plezy /
     /// Vita_plex), verified against a live PMS. Three distinct identities:
     /// `session` (transcode session), `X-Plex-Session-Identifier` (from tune,
@@ -332,7 +333,7 @@ extension PlexLiveTVChannel {
     ) -> [URLQueryItem] {
         let productVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
             ?? "1.0"
-        return [
+        var items = [
             URLQueryItem(name: "hasMDE", value: "1"),
             URLQueryItem(name: "path", value: sessionPath),
             URLQueryItem(name: "mediaIndex", value: "0"),
@@ -354,12 +355,14 @@ extension PlexLiveTVChannel {
             URLQueryItem(name: "advancedSubtitles", value: "text"),
             URLQueryItem(name: "mediaBufferSize", value: "157286"),
             URLQueryItem(name: "session", value: transcodeSessionId),
-            URLQueryItem(name: "subtitles", value: "auto"),
+            // With a subtitle selected on the viewer's Plex account, PMS answers a
+            // direct-play request for `auto` with 400 (#724). The raw stream keeps
+            // its captions either way, and the player draws them.
+            URLQueryItem(name: "subtitles", value: directPlay ? "none" : "auto"),
             URLQueryItem(name: "copyts", value: "0"),
             URLQueryItem(name: "Accept-Language", value: "en"),
             URLQueryItem(name: "X-Plex-Session-Identifier", value: sessionIdentifier),
             URLQueryItem(name: "X-Plex-Client-Profile-Extra", value: Self.liveClientProfileExtras()),
-            URLQueryItem(name: "X-Plex-Incomplete-Segments", value: "1"),
             URLQueryItem(name: "X-Plex-Product", value: PlexAPI.productName),
             URLQueryItem(name: "X-Plex-Version", value: productVersion),
             URLQueryItem(name: "X-Plex-Client-Identifier", value: PlexAPI.clientIdentifier),
@@ -368,6 +371,12 @@ extension PlexLiveTVChannel {
             URLQueryItem(name: "X-Plex-Client-Profile-Name", value: "Generic"),
             URLQueryItem(name: "X-Plex-Token", value: authToken),
         ]
+        // Lists segments still being written. Our reader joins sooner with them;
+        // AVPlayer never starts a transcode that has them (#724).
+        if directPlay {
+            items.append(URLQueryItem(name: "X-Plex-Incomplete-Segments", value: "1"))
+        }
+        return items
     }
 
     /// Finalises a live-session URL. `X-Plex-Client-Profile-Extra` joins clauses
@@ -397,9 +406,9 @@ extension PlexLiveTVChannel {
             "add-direct-play-profile(type=videoProfile&protocol=hls&container=mpegts&videoCodec=h264%2Chevc%2Cmpeg2video&audioCodec=aac%2Cac3%2Ceac3%2Cmp2%2Cmp3%2Cdts&subtitleCodec=dvb_teletext%2Cdvb_subtitle%2Ceia_608)",
             "add-direct-play-profile(type=videoProfile&protocol=http&container=mpegts&videoCodec=h264%2Chevc%2Cmpeg2video&audioCodec=aac%2Cac3%2Ceac3%2Cmp2%2Cmp3%2Cdts&subtitleCodec=dvb_teletext%2Cdvb_subtitle%2Ceia_608)",
 
-            // Direct-stream target: keep mp2/mp3 so a remux COPIES broadcast
-            // audio instead of re-encoding it (the engine decodes mp2 fine).
-            "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264%2Chevc%2Cmpeg2video&audioCodec=aac%2Cac3%2Ceac3%2Cmp2%2Cmp3%2Cdts&replace=true)",
+            // AVPlayer plays this one, so only what it decodes: PMS copies any
+            // listed codec, and a copied MPEG-2 or mp2 stream never starts.
+            "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=h264%2Chevc&audioCodec=aac%2Cac3%2Ceac3%2Cmp3&replace=true)",
 
             // Subtitle transcode target. Only reached when direct play was
             // refused for some other reason; the clause above is what keeps

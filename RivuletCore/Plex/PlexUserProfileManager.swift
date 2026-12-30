@@ -250,9 +250,15 @@ class PlexUserProfileManager: ObservableObject {
             guard let serverAccessToken = await networkManager.getServerAccessToken(
                 authToken: userPlexToken,
                 serverURL: serverURL,
+                machineID: PlexAuthManager.shared.selectedServerMachineID,
                 serverName: PlexAuthManager.shared.savedServerName
             ) else {
                 DiagLog.error(.profile, "Profile entry: no server access token")
+                return .unavailable
+            }
+            // plex.tv can hand over a token the server refuses: never swap it in for a working one (#999).
+            guard await PlexAuthManager.shared.serverAcceptsToken(serverAccessToken, at: serverURL) else {
+                DiagLog.error(.profile, "Profile entry: the server refused the profile's token")
                 return .unavailable
             }
 
@@ -295,6 +301,7 @@ class PlexUserProfileManager: ObservableObject {
     /// Account-level content and Live TV belong to the previous user too.
     private func contentOwnerDidChange() async {
         PlexWatchlistService.shared.reset()
+        SeerrSettings.profileChanged()
         Task { await PlexWatchlistService.shared.fetchWatchlist(force: true) }
         await Self.onProfileChanged?()
         LiveTVDataStore.shared.plexContentTokenChanged()

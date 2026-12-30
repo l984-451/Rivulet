@@ -53,6 +53,9 @@ struct MacShellCommands: Commands {
                 Button("Favorites") { selection = .some(.favorites) }
                     .keyboardShortcut("3")
             }
+            if plex.isSignedIn {
+                Button("Watchlist") { selection = .some(.watchlist) }
+            }
             let libraries = browse.sidebarAllLibraries.sidebarOrder(servers: browse.providerOrder)
             if !libraries.isEmpty { Divider() }
             ForEach(Array(libraries.enumerated()), id: \.element) { index, library in

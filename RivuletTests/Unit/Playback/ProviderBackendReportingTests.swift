@@ -184,7 +184,7 @@ struct ProviderCleanupTests {
         init(requests: Requests) { self.requests = requests; super.init() }
 
         override func reportProgress(serverURL: String, authToken: String, ratingKey: String, timeMs: Int,
-                                     state: String, duration: Int?, sessionIdentifier: String?, reportingTimeout: Duration?) async throws -> String? {
+                                     state: String, duration: Int?, sessionIdentifier: String?, reportingTimeout: Duration?) async throws -> ServerSessionChange? {
             if state == "stopped" { try await requests.stop() }
             return nil
         }

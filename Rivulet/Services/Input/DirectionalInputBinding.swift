@@ -4,7 +4,7 @@
 // Gives a focusless surface both remote transports for directional input:
 // arrow-press taps (and optional holds) plus `.indirect` swipes, funneled into one callback.
 // Focusless surfaces only: a swipe that begins cancels the focus engine's move.
-// See CLAUDE.md, "Remote Input".
+// See Docs/agent/focus-and-input.md.
 
 import UIKit
 

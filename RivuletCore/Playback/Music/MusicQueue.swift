@@ -106,7 +106,7 @@ final class MusicQueue: ObservableObject {
 
     // MARK: - Private State
 
-    private let player: MusicPlayer
+    private var player: MusicPlayer
     private let nowPlayingBridge = MusicNowPlayingBridge()
     private var cancellables = Set<AnyCancellable>()
     private var originalQueue: [MusicTrack] = []
@@ -126,7 +126,7 @@ final class MusicQueue: ObservableObject {
     private var reportTrack: MusicTrack?
     private var reportKey = UUID().uuidString
     /// The track queued in the player behind the current one, with the reporter it plays under.
-    private var prepared: (track: MusicTrack, reporter: (any ProgressReporter)?)?
+    private var prepared: (track: MusicTrack, reporter: (any ProgressReporter)?, standby: MusicPlayer?)?
     private var prepareTask: Task<Void, Never>?
     /// A next track that could not join the player's queue (engine codec, no URL): it loads cold.
     private var unpreparable: MediaItemRef?
@@ -136,7 +136,6 @@ final class MusicQueue: ObservableObject {
     init(player: MusicPlayer? = nil) {
         let player = player ?? MusicPlayer()
         self.player = player
-        player.onAdvance = { [weak self] in self?.playerAdvanced() }
         bindPlayerState()
         observeVideoPlayback()
     }
@@ -236,6 +235,15 @@ final class MusicQueue: ObservableObject {
         currentTrack = current
         startPlayback(track: current)
         showNowPlaying = true
+    }
+
+    /// Only apply a list gesture to the queue it began on. Playback can advance mid-drag.
+    func editUpcoming(_ displayed: [MusicTrack], edit: (inout [MusicTrack]) -> Void) {
+        guard let currentTrack, queue == displayed else { return }
+        edit(&queue)
+        // A manual edit changes the order Shuffle should return to. Edits made
+        // while shuffled keep the original ordering of the surviving tracks.
+        if !isShuffled { originalQueue = history + [currentTrack] + queue }
     }
 
     /// Add tracks to play next, in their order (front of queue). One publish for the lot.
@@ -488,24 +496,32 @@ final class MusicQueue: ObservableObject {
 
     // MARK: - Favorites
 
-    func isFavorite(_ track: MusicTrack) -> Bool {
+    func isFavorite(_ track: MusicTrack) -> Bool { isFavorite(track.ref, stored: track.userState.isFavorite) }
+
+    /// A track, album or artist; `stored` is the value the item was listed with.
+    func isFavorite(_ ref: MediaItemRef, stored: Bool) -> Bool {
         // Another profile's stars are not this one's.
-        guard favoritesGeneration == musicRegistry?.generation else { return track.userState.isFavorite }
-        return favoriteOverrides[track.ref] ?? track.userState.isFavorite
+        guard favoritesGeneration == musicRegistry?.generation else { return stored }
+        return favoriteOverrides[ref] ?? stored
     }
 
-    /// Flips a track's favorite at once and writes it to the provider. A failed
-    /// write puts back the last value the server took. The task is returned for tests.
     @discardableResult
     func toggleFavorite(_ track: MusicTrack) -> Task<Void, Never>? {
-        guard let registry = musicRegistry, let provider = registry.provider(for: track.ref.providerID) else { return nil }
+        toggleFavorite(track.ref, stored: track.userState.isFavorite)
+    }
+
+    /// Flips a favorite at once and writes it to the provider. A failed
+    /// write puts back the last value the server took. The task is returned for tests.
+    @discardableResult
+    func toggleFavorite(_ ref: MediaItemRef, stored: Bool) -> Task<Void, Never>? {
+        guard let registry = musicRegistry, let provider = registry.provider(for: ref.providerID) else { return nil }
         if favoritesGeneration != registry.generation {
             favoriteOverrides = [:]
             favoriteWriters = [:]
             favoritesGeneration = registry.generation
         }
-        let ref = track.ref, generation = favoritesGeneration
-        let current = isFavorite(track)
+        let generation = favoritesGeneration
+        let current = isFavorite(ref, stored: stored)
         favoriteOverrides[ref] = !current
         // A write is in flight: its writer sends this value next, so two never race.
         if let writer = favoriteWriters[ref] { return writer }
@@ -529,7 +545,18 @@ final class MusicQueue: ObservableObject {
 
     // MARK: - Private Helpers
 
+    /// A downloaded track's file as a stream, so playback needs neither a server nor its provider.
+    private static func localStream(for ref: MediaItemRef) -> StreamInfo? {
+        guard let file = MusicHost.localFile(ref) else { return nil }
+        let source = MediaSource(
+            id: ref.itemID, container: file.pathExtension, duration: 0, bitrate: nil, fileSize: nil, fileName: nil,
+            videoResolution: nil, videoTracks: [], audioTracks: [], subtitleTracks: [],
+            streamKind: .directPlay, streamURL: file)
+        return StreamInfo(source: source, playSessionID: nil, trackInfoAvailable: false)
+    }
+
     private func startPlayback(track: MusicTrack) {
+        player.finishCrossfade()
         endReport(at: currentTime)
         dropPrepared()
         unpreparable = nil
@@ -538,17 +565,25 @@ final class MusicQueue: ObservableObject {
 
         Task { @MainActor in
             do {
-                guard let registry = musicRegistry else {
-                    print("[MusicQueue] registry not configured; cannot resolve stream")
-                    playbackState = .idle
-                    return
+                let provider: (any MusicProvider)?
+                let stream: StreamInfo
+                if let local = Self.localStream(for: track.ref) {
+                    provider = musicRegistry?.provider(for: track.ref.providerID)
+                    stream = local
+                } else {
+                    guard let registry = musicRegistry else {
+                        print("[MusicQueue] registry not configured; cannot resolve stream")
+                        playbackState = .idle
+                        return
+                    }
+                    guard let found = registry.provider(for: track.ref.providerID) else {
+                        print("[MusicQueue] no provider for \(track.ref.providerID)")
+                        playbackState = .idle
+                        return
+                    }
+                    provider = found
+                    stream = try await found.resolveStream(for: track.ref)
                 }
-                guard let provider = registry.provider(for: track.ref.providerID) else {
-                    print("[MusicQueue] no provider for \(track.ref.providerID)")
-                    playbackState = .idle
-                    return
-                }
-                let stream = try await provider.resolveStream(for: track.ref)
                 // Skipped on, or the queue ended, while this resolved: a newer call owns the player.
                 guard currentTrack?.ref == track.ref else { return }
                 guard let url = stream.source.streamURL else {
@@ -563,9 +598,9 @@ final class MusicQueue: ObservableObject {
                     playbackState = .idle
                     return
                 }
-                player.load(url: url, headers: [:], useEngine: MusicCodecPolicy.needsEngine(codec: track.audioCodec),
+                player.load(url: url, headers: stream.headers, useEngine: MusicCodecPolicy.needsEngine(codec: track.audioCodec),
                             gainDB: MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil)
-                reporter = provider.progressReporter(for: track.ref, stream: stream)
+                reporter = provider?.progressReporter(for: track.ref, stream: stream)
                 reportTrack = track
                 reportKey = UUID().uuidString
                 timeline.begin()
@@ -607,6 +642,7 @@ final class MusicQueue: ObservableObject {
     }
 
     private func bindPlayerState() {
+        player.onAdvance = { [weak self] in self?.playerAdvanced() }
         player.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
@@ -652,7 +688,7 @@ final class MusicQueue: ObservableObject {
     }
 
     private func onTrackEnded() {
-        prepared = nil
+        dropPrepared()
         finishTrack()
         loadFollowingTrack()
     }
@@ -683,19 +719,48 @@ final class MusicQueue: ObservableObject {
         }
     }
 
-    // MARK: - Gapless
+    // MARK: - Track transitions
+
+    /// A track may already be buffered when the listener changes the setting.
+    func crossfadeSettingChanged() {
+        dropPrepared()
+        unpreparable = nil
+        if MusicHost.crossfadeDuration() == .off { player.finishCrossfade() }
+        prepareNextIfDue()
+    }
+
+    private func crossfadeIfDue(_ standby: MusicPlayer) {
+        guard scanLevel == 0, !videoOwnsNowPlaying, playbackState == .playing,
+              player.canCrossfade, standby.readyForCrossfade else { return }
+        let remaining = player.duration - player.playbackTime
+        let window = MusicHost.crossfadeDuration().overlap(from: player.duration, to: standby.duration)
+        guard remaining > 0, remaining <= window else { return }
+
+        let previous = player
+        previous.onAdvance = nil
+        cancellables.removeAll()
+        player = standby
+        standby.startCrossfade(from: previous, seconds: remaining)
+        bindPlayerState()
+        playerAdvanced()
+    }
 
     /// Resolves the next track and queues it in the player once the current one is within
     /// `MusicGapless.leadTime` of its end. Returns the task for tests.
     @discardableResult
     func prepareNextIfDue() -> Task<Void, Never>? {
+        if let standby = prepared?.standby {
+            crossfadeIfDue(standby)
+            return nil
+        }
         guard prepared == nil, prepareTask == nil, scanLevel == 0, !videoOwnsNowPlaying,
               playbackState == .playing || playbackState == .paused,
-              player.canEnqueue, MusicGapless.isDue(currentTime: currentTime, duration: duration),
+              MusicGapless.isDue(currentTime: currentTime, duration: duration),
+              player.canEnqueue || MusicHost.crossfadeDuration() != .off,
               let current = currentTrack,
               let next = MusicGapless.upcoming(current: current, queue: queue, history: history, repeatMode: repeatMode),
               next.ref != unpreparable else { return nil }
-        guard MusicGapless.canJoinQueue(next) else {
+        guard MusicHost.crossfadeDuration() != .off || MusicGapless.canJoinQueue(next) else {
             unpreparable = next.ref
             return nil
         }
@@ -708,8 +773,13 @@ final class MusicQueue: ObservableObject {
     }
 
     private func prepare(_ next: MusicTrack, after current: MusicTrack) async {
-        guard let provider = musicRegistry?.provider(for: next.ref.providerID),
-              let stream = try? await provider.resolveStream(for: next.ref) else {
+        let provider = musicRegistry?.provider(for: next.ref.providerID)
+        let stream: StreamInfo
+        if let local = Self.localStream(for: next.ref) {
+            stream = local
+        } else if let provider, let resolved = try? await provider.resolveStream(for: next.ref) {
+            stream = resolved
+        } else {
             if !Task.isCancelled { unpreparable = next.ref }
             return
         }
@@ -717,14 +787,24 @@ final class MusicQueue: ObservableObject {
         guard !Task.isCancelled, !videoOwnsNowPlaying, currentTrack?.ref == current.ref,
               MusicGapless.upcoming(current: currentTrack, queue: queue, history: history, repeatMode: repeatMode)?.ref == next.ref
         else { return }
-        guard let url = stream.source.streamURL,
-              player.enqueueNext(url: url, headers: [:],
-                                 gainDB: MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil)
-        else {
+        guard let url = stream.source.streamURL else {
             unpreparable = next.ref
             return
         }
-        prepared = (next, provider.progressReporter(for: next.ref, stream: stream))
+        let gain = MusicAudioProcessor.levelsLoudness ? stream.normalizationGainDB : nil
+        let standby: MusicPlayer?
+        if MusicHost.crossfadeDuration() != .off {
+            let incoming = MusicPlayer()
+            incoming.prepareForCrossfade(url: url, headers: stream.headers, useEngine: !MusicGapless.canJoinQueue(next), gainDB: gain)
+            standby = incoming
+        } else {
+            guard player.enqueueNext(url: url, headers: stream.headers, gainDB: gain) else {
+                unpreparable = next.ref
+                return
+            }
+            standby = nil
+        }
+        prepared = (next, provider?.progressReporter(for: next.ref, stream: stream), standby)
     }
 
     /// Drops the queued track when an edit changes what comes next.
@@ -738,6 +818,7 @@ final class MusicQueue: ObservableObject {
         prepareTask?.cancel()
         prepareTask = nil
         guard prepared != nil || player.hasEnqueued else { return }
+        prepared?.standby?.stop()
         prepared = nil
         player.dropEnqueued()
     }
@@ -798,7 +879,7 @@ final class MusicQueue: ObservableObject {
     }
 
     /// One report for the timeline, built for the track it reports now.
-    private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> String? {
+    private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> ServerSessionChange? {
         guard let track = reportTrack else { return { nil } }
         if let reporter {
             let ledger = reportLedger, key = reportKey
@@ -811,7 +892,7 @@ final class MusicQueue: ObservableObject {
             let result = await PlexProgressReporter.shared.reportProgress(
                 ratingKey: track.ref.itemID, time: time, duration: duration,
                 state: state.rawValue, forceReport: state == .stopped)
-            if case .sent(let termination) = result { return termination }
+            if case .sent(let change) = result { return change }
             return nil
         }
     }

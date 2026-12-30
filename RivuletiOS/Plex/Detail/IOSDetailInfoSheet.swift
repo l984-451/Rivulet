@@ -30,7 +30,8 @@ struct IOSDetailInfoSheet: View {
     private var sections: [TitleInfoSections.Section] {
         guard let detail else { return [] }
         return TitleInfoSections.sections(
-            detail: detail, source: source, runtimeText: item.runtimeText,
+            detail: detail, source: source, released: item.releaseDate.flatMap(IOSPlexInformationSection.formattedDate),
+            runtimeText: item.runtimeText,
             languageName: { code in code.flatMap { $0.isEmpty ? nil : LanguageLabel.display($0) } })
     }
 
@@ -42,7 +43,7 @@ struct IOSDetailInfoSheet: View {
                         if let tagline = detail?.tagline, !tagline.isEmpty {
                             Text(verbatim: tagline).font(.headline)
                         }
-                        Text("\(Text(verbatim: prefix.map { "\($0) " } ?? "").bold())\(summary)")
+                        Text(AttributedString(boldPrefix: prefix.map { "\($0) " } ?? "", summary))
                             .font(.body)
                             .textSelection(.enabled)
                         let badges = source?.detailBadges ?? []

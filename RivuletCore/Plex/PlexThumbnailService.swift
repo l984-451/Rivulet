@@ -167,20 +167,13 @@ final class PlexThumbnailService {
                     continue
                 }
 
-                if let bifData = BIFData(data: data) {
+                // Parsing copies every frame; keep it off the main actor.
+                if let bifData = await Task.detached(priority: .userInitiated, operation: { BIFData(data: data) }).value {
                     // print("✅ Loaded BIF thumbnails (\(quality)): \(bifData.frameCount) frames, interval: \(bifData.intervalMs)ms")
                     // Debug: Check first 5 frames and a few later ones
-                    for i in [0, 1, 2, 3, 4, 10, 50, 100] {
-                        if i < bifData.frames.count {
-                            let frame = bifData.frames[i]
-                            // print("🖼️ Frame[\(i)]: timestamp=\(frame.timestamp)ms, size=\(frame.imageData.count) bytes")
-                        }
-                    }
                     return bifData
                 } else {
                     print("⚠️ Failed to parse BIF data (size: \(data.count) bytes)")
-                    // Log first few bytes to debug
-                    let prefix = data.prefix(16)
                 }
             } catch {
                 print("⚠️ Failed to load BIF (\(quality)): \(error.localizedDescription)")

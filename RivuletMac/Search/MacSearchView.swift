@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Bain Gurley
 
+import Combine
 import SwiftUI
 
 /// Search across every server, scoped to All, Movies or TV Shows, with recent searches and
@@ -33,8 +34,16 @@ struct MacSearchView: View {
     @Environment(\.macOpen) private var open
     @AppStorage("macRecentSearches") private var recentsRaw = ""
     @State private var query = ""
+    @State private var searchRevision = 0
+    private struct SearchKey: Equatable {
+        let query: String
+        let revision: Int
+    }
     @State private var scope = Scope.all
     @State private var results = SearchHits()
+    @State private var showExpiry = false
+    /// Seerr's results: titles to request, minus what is already available.
+    @State private var requestable: [SeerrTitle] = []
     @State private var isSearching = false
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
@@ -42,19 +51,35 @@ struct MacSearchView: View {
     var body: some View {
         content
             .navigationTitle("Search")
-            // Centred with no title beside it, as in the Apple TV app.
-            .toolbar(removing: .title)
-            .searchable(text: $query, placement: .toolbarPrincipal, prompt: "Movies, Shows, People, and More")
+            .searchable(text: $query, prompt: "Movies, Shows, People, and More")
             .searchFocused($fieldFocused)
             .searchScopes($scope) {
                 ForEach(Scope.allCases) { Text($0.title).tag($0) }
             }
             .onSubmit(of: .search) { remember(trimmedQuery) }
-            .task(id: query) { MacExtrasStage.search(query); await search() }
+            .task(id: SearchKey(query: query, revision: searchRevision)) { MacExtrasStage.search(query); await search() }
             .onAppear { fieldFocused = true }
             .onReceive(NotificationCenter.default.publisher(for: .macFocusSearch)) { _ in fieldFocused = true }
+            .alert("Sign In to Seerr Again", isPresented: $showExpiry) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(SeerrError.sessionExpired.localizedDescription)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: SeerrCatalog.didRequestNotification)) { note in
+                guard let update = note.object as? SeerrCatalog.RequestUpdate,
+                      let idx = requestable.firstIndex(where: { $0.kind == update.kind && $0.tmdbID == update.tmdbID }) else { return }
+                requestable[idx].availability = update.availability
+            }
+            .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+                requestable = []
+                searchRevision += 1
+            }
+            .onReceive(PlexUserProfileManager.shared.$selectedUser.dropFirst()) { _ in
+                requestable = []
+                searchRevision += 1
+            }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
-            .onDisappear { if !groups.isEmpty { remember(trimmedQuery) } }
+            .onDisappear { if !groups.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) } }
     }
 
     @ViewBuilder
@@ -63,7 +88,7 @@ struct MacSearchView: View {
             recentSearches
         } else if let error {
             MacErrorView(title: "Couldn’t Search", message: error) { await search() }
-        } else if groups.isEmpty {
+        } else if groups.isEmpty, shownRequestable.isEmpty {
             if isSearching {
                 ProgressView()
             } else {
@@ -71,54 +96,46 @@ struct MacSearchView: View {
             }
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    suggestionRows
+                LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 6) {
                     ForEach(groups) { group in
-                        Text(verbatim: title(of: group))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 14)
-                            .padding(.leading, 4)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(group.items) { item in
-                            MacTileButton(item: item) { MacSearchRow(item: item) }
-                        }
-                        ForEach(group.people) { person in
-                            Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
-                                MacSearchPersonRow(person: person)
+                        Section {
+                            ForEach(group.items) { item in
+                                MacTileButton(item: item) { MacSearchRow(item: item) }
                             }
-                            .buttonStyle(.plain)
+                            ForEach(group.people) { person in
+                                Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
+                                    MacSearchPersonRow(person: person)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } header: {
+                            header(Text(verbatim: title(of: group)))
+                        }
+                    }
+                    if !shownRequestable.isEmpty {
+                        Section {
+                            ForEach(shownRequestable) { title in
+                                MacTileButton(item: title.mediaItem) { MacSeerrSearchRow(title: title) }
+                            }
+                        } header: {
+                            header(Text("Request"))
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+                .padding(.horizontal, MacMetrics.pageMargin)
+                .padding(.bottom, MacMetrics.pageMargin)
             }
         }
     }
 
-    /// Searches to try next, as the Apple TV app lists them above its results: recent searches that
-    /// start with the query, then the top titles. The servers have no suggestion endpoint.
-    private var suggestions: [String] {
-        let query = trimmedQuery
-        let recent = recents.filter { $0.range(of: query, options: [.caseInsensitive, .anchored]) != nil }
-        let titles = groups.flatMap(\.items).filter { $0.kind == .movie || $0.kind == .show }.map(\.displayTitle)
-        var seen: Set<String> = [query.lowercased()]
-        return (recent + titles).filter { seen.insert($0.lowercased()).inserted }.prefix(3).map { $0 }
-    }
+    /// As many columns of result cards as the window fits.
+    private static let columns = [GridItem(.adaptive(minimum: 270), spacing: MacMetrics.tileGap, alignment: .top)]
 
-    @ViewBuilder
-    private var suggestionRows: some View {
-        ForEach(suggestions, id: \.self) { term in
-            Button { query = term; remember(term) } label: {
-                Label(term, systemImage: "magnifyingglass")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-        }
+    private func header(_ title: Text) -> some View {
+        title.font(.title3.bold())
+            .padding(.top, 20)
+            .padding(.leading, 6)   // the cards' own inset
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
@@ -159,6 +176,15 @@ struct MacSearchView: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Seerr's results in the chosen scope.
+    private var shownRequestable: [SeerrTitle] {
+        switch scope {
+        case .all: requestable
+        case .movies: requestable.filter { $0.kind == .movie }
+        case .shows: requestable.filter { $0.kind == .tv }
+        }
+    }
+
     private var recents: [String] { recentsRaw.split(separator: "\n").map(String.init) }
 
     /// By kind; with several servers, each server's own, under its name.
@@ -190,22 +216,37 @@ struct MacSearchView: View {
 
     private func search() async {
         let value = trimmedQuery
+        let revision = searchRevision
         error = nil
         guard !value.isEmpty, browse.hasServers else {
             results = SearchHits()
+            requestable = []
             isSearching = false
             return
         }
         isSearching = true
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
+        requestable = []
+        async let seerr = SeerrCatalog.search(value)
+        var libraryError: String?
         do {
-            results = try await SearchResults.search(value, providers: browse.searchProviders)
+            let hits = try await SearchResults.search(value, providers: browse.searchProviders)
+            guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
+            results = hits
         } catch {
             // A newer keystroke cancelled this request; the next task owns the state.
             if Task.isCancelled || isCancellationError(error) { return }
-            self.error = error.localizedDescription
+            guard revision == searchRevision, value == trimmedQuery else { return }
+            results = SearchHits()
+            libraryError = error.localizedDescription
         }
+        // Seerr answers on its own time; its section joins the results when it does.
+        let found = await seerr
+        guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
+        requestable = found
+        if SeerrCatalog.takeExpiryNotice() { showExpiry = true }
+        error = SeerrCatalog.searchError(libraryError, titles: found)
         isSearching = false
     }
 }
@@ -229,23 +270,23 @@ struct MacSearchPersonRow: View {
                 .frame(width: 54, height: 54)
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: person.name).font(.title3).lineLimit(2)
+                Text(verbatim: person.name).lineLimit(2)
                 if let role = person.role {
                     Text(verbatim: role).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        // A card per result, as in the Apple TV app; primary-based so it reads in light and dark.
-        .padding(12)
-        .background(Color.primary.opacity(hovering ? 0.1 : 0.06), in: .rect(cornerRadius: 12))
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(.quaternary.opacity(hovering ? 0.6 : 0), in: .rect(cornerRadius: 8))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A result card: artwork, title, then kind, genre and year, or the episode.
+/// A result row: artwork, title, then kind and year or episode.
 struct MacSearchRow: View {
     let item: MediaItem
     @State private var hovering = false
@@ -263,7 +304,6 @@ struct MacSearchRow: View {
                 .macWatchState(item)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.displayTitle)
-                    .font(.title3)
                     .lineLimit(2)
                 Text(detail)
                     .font(.subheadline)
@@ -272,9 +312,9 @@ struct MacSearchRow: View {
             }
             Spacer(minLength: 0)
         }
-        // A card per result, as in the Apple TV app; primary-based so it reads in light and dark.
-        .padding(12)
-        .background(Color.primary.opacity(hovering ? 0.1 : 0.06), in: .rect(cornerRadius: 12))
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(.quaternary.opacity(hovering ? 0.6 : 0), in: .rect(cornerRadius: 8))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
@@ -282,8 +322,8 @@ struct MacSearchRow: View {
 
     private var detail: String {
         let parts: [String?] = switch item.kind {
-        case .movie: [String(localized: "Movie"), item.genres?.first, item.year.map(String.init)]
-        case .show: [String(localized: "TV Show"), item.genres?.first, item.year.map(String.init)]
+        case .movie: [String(localized: "Movie"), item.year.map(String.init)]
+        case .show: [String(localized: "TV Show"), item.year.map(String.init)]
         case .season: [String(localized: "Season"), item.seriesTitle]
         case .episode: [item.seriesTitle, item.episodeCode]
         default: []

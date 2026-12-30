@@ -44,6 +44,9 @@ nonisolated enum TMDBDirectAPI {
         case "episode_credits":
             guard let season = take("season"), let episode = take("episode") else { return nil }
             return Route(path: "/tv/\(id)/season/\(season)/episode/\(episode)/credits", query: params)
+        case "season":
+            guard let season = take("season") else { return nil }
+            return Route(path: "/tv/\(id)/season/\(season)", query: params)
         case "person":
             return Route(path: "/person/\(id)", query: params)
         case "images":

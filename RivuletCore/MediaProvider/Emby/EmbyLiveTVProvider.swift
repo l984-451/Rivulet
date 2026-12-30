@@ -23,6 +23,7 @@ actor EmbyLiveTVProvider: LiveTVProvider {
     private let client: EmbyClient
     private let userID: String
     private var cachedChannels: [UnifiedChannel] = []
+    private(set) var lastChannelFetch: Date?
 
     init(provider: EmbyProvider) {
         sourceId = provider.id
@@ -120,6 +121,7 @@ actor EmbyLiveTVProvider: LiveTVProvider {
             $0.unifiedChannel(sourceId: sourceId, baseURL: client.baseURL)
         }
         cachedChannels = channels
+        lastChannelFetch = Date()
         return channels
     }
 

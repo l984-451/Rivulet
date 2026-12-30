@@ -93,6 +93,12 @@ struct MacDetailHeader: View {
         }
         // No clip here: it would cut off the art's copies under the sidebar.
         .frame(height: height)
+        // Not on the MORE button: a sheet takes on its presenter's white text.
+        .sheet(isPresented: $showingSummary) {
+            MacDetailInfoSheet(item: item, detail: detail, source: versionSubject?.primarySource,
+                               summary: summary, meta: dateAndRuntime, badges: badges)
+                .environment(\.colorScheme, sheetColorScheme)
+        }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
         .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
@@ -210,11 +216,6 @@ struct MacDetailHeader: View {
                     .buttonStyle(.plain)
                     .font(Self.textFont.weight(.semibold))
                     .foregroundStyle(.white)
-                    .sheet(isPresented: $showingSummary) {
-                        MacDetailInfoSheet(item: item, detail: detail, source: versionSubject?.primarySource,
-                                           summary: summary, meta: dateAndRuntime, badges: badges)
-                            .environment(\.colorScheme, sheetColorScheme)
-                    }
             }
         }
         .font(Self.textFont)

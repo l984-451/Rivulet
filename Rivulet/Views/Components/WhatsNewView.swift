@@ -155,6 +155,9 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.5.0 (150)", [
+            "Added Seerr support! Big thanks to @tonycoco and @droplet-gag-saint",
+        ]),
         ("1.4.2 (149)", [
             "TV shows list upcoming episodes after the latest one, with their air dates",
             "Jellyfin and Emby movies split into parts play all the way through",

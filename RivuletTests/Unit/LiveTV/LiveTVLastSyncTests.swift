@@ -5,7 +5,7 @@ import XCTest
 @testable import Rivulet
 
 /// Answers from its server once, then from its cache, as the real sources do.
-private actor CachingSource: LiveTVProvider {
+private final class CachingSource: LiveTVProvider, @unchecked Sendable {
     let sourceType = LiveTVSourceType.genericM3U
     let sourceId: String
     let displayName = "Stub"
@@ -31,7 +31,7 @@ private actor CachingSource: LiveTVProvider {
     }
     func fetchEPG(for channels: [UnifiedChannel], startDate: Date, endDate: Date) async throws -> [String: [UnifiedProgram]] { [:] }
     func getCurrentProgram(for channel: UnifiedChannel) async -> UnifiedProgram? { nil }
-    nonisolated func buildStreamURL(for channel: UnifiedChannel) -> URL? { nil }
+    func buildStreamURL(for channel: UnifiedChannel) -> URL? { nil }
 }
 
 /// "Last Synced" in a source's settings is when its server last answered, not when its cache did.

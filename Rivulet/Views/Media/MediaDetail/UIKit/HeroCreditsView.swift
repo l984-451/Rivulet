@@ -6,6 +6,9 @@ import UIKit
 final class HeroCreditsView: UIStackView {
     private static let preferredWidth: CGFloat = 410
     private static let creditFont = UIFont.systemFont(ofSize: 25, weight: .medium)
+    /// Apple's whites, measured: the names at 0.5, "Starring" and "Director" at 0.3.
+    private static let nameAlpha: CGFloat = 0.5
+    private static let labelAlpha: CGFloat = 0.3
     private static let paragraphStyle: NSParagraphStyle = {
         // Apple's Starring line pitch.
         let lineHeight: CGFloat = 32.5
@@ -23,6 +26,8 @@ final class HeroCreditsView: UIStackView {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         axis = .vertical
+        // Apple starts the Director line 30 pt below the cast's last, not a full 32.5.
+        spacing = -2.5
         let preferredWidth = widthAnchor.constraint(equalToConstant: Self.preferredWidth)
         preferredWidth.priority = .init(999)
         preferredWidth.isActive = true
@@ -56,10 +61,10 @@ final class HeroCreditsView: UIStackView {
 
         let text = NSMutableAttributedString(string: prefix + names.joined(separator: ", "), attributes: [
             .font: Self.creditFont,
-            .foregroundColor: UIColor.white,
+            .foregroundColor: UIColor.white.withAlphaComponent(Self.nameAlpha),
             .paragraphStyle: Self.paragraphStyle
         ])
-        text.addAttribute(.foregroundColor, value: UIColor.white.withAlphaComponent(0.6),
+        text.addAttribute(.foregroundColor, value: UIColor.white.withAlphaComponent(Self.labelAlpha),
                           range: NSRange(prefix.startIndex..<prefix.endIndex, in: prefix))
         label.attributedText = text
     }

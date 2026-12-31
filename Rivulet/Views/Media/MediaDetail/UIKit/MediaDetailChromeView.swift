@@ -657,8 +657,8 @@ final class MediaDetailChromeView: UIView {
         rebuildGenreRow(item: item, detail: detail)
         rebuildQualityRow(item: item, detail: detail)
         renderDescription(item: item, detail: detail)
-        let showsDirectors = item.kind == .movie || item.kind == .episode
-        creditsView.setCredits(cast: detail.cast, directors: showsDirectors ? detail.directors : [])
+        // Apple names the director on movies only.
+        creditsView.setCredits(cast: detail.cast, directors: item.kind == .movie ? detail.directors : [])
         refreshVersionsButton()
     }
 

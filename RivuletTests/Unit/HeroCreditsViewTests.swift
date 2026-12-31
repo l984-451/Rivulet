@@ -66,45 +66,13 @@ struct HeroCreditsViewTests {
         let credits = try #require(descendants(of: chrome).compactMap { $0 as? HeroCreditsView }.first)
         let starring = String(localized: "Starring ") + "Sam Neill"
         let director = String(localized: "Director") + " Jane Campion"
-        let expected = kind == .movie || kind == .episode ? [starring, director] : [starring]
+        let expected = kind == .movie ? [starring, director] : [starring]
         #expect(Set(visibleLabels(in: credits).compactMap(\.text)) == Set(expected))
 
         chrome.item = next.item
         #expect(visibleLabels(in: credits).isEmpty)
         try await waitUntil { chrome.isContentReady }
         #expect(visibleLabels(in: credits).compactMap(\.text) == [starring])
-    }
-
-    @Test func episodePageKeepsLongDirectorCreditClearOfActions() async throws {
-        let provider = StubMediaProvider(id: UUID().uuidString)
-        let directors = (1...12).map { person("Alexandra Montgomery \($0)") }
-        let episode = try detail(provider, .episode, id: "episode", directors: directors)
-        provider.detailResult = episode
-        MediaProviderRegistry.shared.register(provider)
-        defer { MediaProviderRegistry.shared.unregister(providerID: provider.id) }
-
-        let page = MediaItemDetailPageViewController(item: episode.item, seriesTitle: nil, onPlay: { _, _ in })
-        let view = try #require(page.view)
-        view.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let credits = try #require(descendants(of: view).compactMap { $0 as? HeroCreditsView }.first)
-        try await waitUntil { !visibleLabels(in: credits).isEmpty }
-        view.layoutIfNeeded()
-
-        let director = try #require(visibleLabels(in: credits).first)
-        #expect(director.text == String(localized: "Director") + " " + directors.map(\.name).joined(separator: ", "))
-        #expect(director.numberOfLines == 2)
-        #expect(director.lineBreakMode == .byTruncatingTail)
-        let frame = director.convert(director.bounds, to: view)
-        #expect(view.bounds.contains(frame))
-        #expect(frame.width > 0)
-        #expect(abs(frame.height - 65) <= 1)
-        let buttons = descendants(of: view).compactMap { $0 as? FocusableActionButton }
-        try #require(!buttons.isEmpty)
-        for button in buttons {
-            let action = button.convert(button.bounds, to: view)
-            #expect(!action.isEmpty)
-            #expect(action.maxX + 10 <= frame.minX || frame.maxX + 10 <= action.minX)
-        }
     }
 
     private func detail(_ provider: StubMediaProvider, _ kind: MediaKind, id: String,

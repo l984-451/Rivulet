@@ -67,15 +67,21 @@ final class IOSPlaybackController: NSObject, ObservableObject {
 
     // MARK: - Caller API
 
-    /// Plays a Plex item full screen; a playlist's `queue` replaces Up Next.
-    func play(_ request: PlexPlaybackRequest, queue: PlayQueue<PlexMetadata>? = nil) {
+    /// Plays a Plex item full screen; a playlist's `queue` replaces Up Next. A caller that loaded
+    /// first passes the `window` Play was pressed in: another may have been touched since.
+    func play(_ request: PlexPlaybackRequest, queue: PlayQueue<PlexMetadata>? = nil, in window: String? = nil) {
         guard let plex else { return }
-        start(IOSPlexPlayback(request: request, plex: plex, queue: queue))
+        start(IOSPlexPlayback(request: request, plex: plex, queue: queue), in: window)
     }
 
     func setPreparing(_ preparing: Bool) { isPreparing = preparing }
 
-    func start(_ newSession: any IOSPlaybackSession) {
+    func fail(_ message: String, in window: String?) {
+        playbackError = message
+        errorWindow = pickWindow(window)
+    }
+
+    func start(_ newSession: any IOSPlaybackSession, in window: String? = nil) {
         end()
         // Music yields to a film and does not start over one (`MusicQueue.videoOwnsNowPlaying`).
         NotificationCenter.default.post(name: .plexPlaybackStarted, object: nil)
@@ -96,7 +102,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
             .sink { [weak self] in self?.nowPlaying.hasNext = $0 != nil }
             .store(in: &cancellables)
         startNowPlaying()
-        playerWindow = pickWindow()
+        playerWindow = pickWindow(window)
         isPresented = true
         Task { await newSession.begin() }
     }
@@ -111,9 +117,9 @@ final class IOSPlaybackController: NSObject, ObservableObject {
         windowScenes.contains { $0.session.persistentIdentifier == playerWindow }
     }
 
-    private func pickWindow() -> String? {
+    private func pickWindow(_ pressed: String? = nil) -> String? {
         let onScreen = windowScenes.filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
-        return PlaybackWindow.pick(touched: touchedWindow,
+        return PlaybackWindow.pick(touched: pressed ?? touchedWindow,
                                    onScreen: onScreen.map(\.session.persistentIdentifier),
                                    connected: windowScenes.map(\.session.persistentIdentifier))
     }

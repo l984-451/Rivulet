@@ -1158,25 +1158,24 @@ class PlexAuthManager: ObservableObject {
         pollingTask?.cancel()
 
         pollingTask = Task {
-            var attempts = 0
-            let maxAttempts = 60 // 5 minutes (5 second intervals)
+            // As long as Plex keeps the PIN. On iOS and Mac this poll is also what closes
+            // Plex's page, so it checks often.
+            let deadline = ContinuousClock.now + .seconds(900)
 
-            while !Task.isCancelled && attempts < maxAttempts {
+            while !Task.isCancelled && ContinuousClock.now < deadline {
                 do {
-                    try await Task.sleep(nanoseconds: 5_000_000_000) // 5 seconds
+                    try await Task.sleep(for: .seconds(2))
 
                     if let token = try await networkManager.checkPinAuthentication(pinId: pinId) {
                         // Successfully authenticated!
                         await handleSuccessfulAuth(token: token)
                         return
                     }
-
-                    attempts += 1
                 } catch {
-                    if !Task.isCancelled {
-                        state = .error(message: String(localized: "Authentication check failed: \(error.localizedDescription)"))
-                        scheduleErrorDismissal()
-                    }
+                    if Task.isCancelled { return }
+                    guard Self.pollErrorEndsSignIn(error) else { continue }
+                    state = .error(message: String(localized: "Authentication check failed: \(error.localizedDescription)"))
+                    scheduleErrorDismissal()
                     return
                 }
             }
@@ -1195,6 +1194,8 @@ class PlexAuthManager: ObservableObject {
         // Mark this install as having a persisted session so a later reinstall
         // can detect stale Keychain data on first launch.
         userDefaults.set(true, forKey: hasPersistedSessionKey)
+        // The code is used: Plex's page closes now, not after the requests below.
+        if selectedServerURL == nil { state = .authenticated }
 
         // Fetch user info
         await fetchUserInfo()
@@ -1300,6 +1301,13 @@ extension PlexAuthManager {
         var components = URLComponents(string: "https://www.plex.tv/link/")!
         components.queryItems = [URLQueryItem(name: "pin", value: code)]
         return components.url!
+    }
+
+    /// Whether a failed PIN check ends the sign-in: only Plex's 400 does. A request that drops
+    /// while the user is away in Mail or an authenticator app is a missed check.
+    nonisolated static func pollErrorEndsSignIn(_ error: Error) -> Bool {
+        if case PlexAPIError.authenticationFailed = error { return true }
+        return false
     }
 
     /// `linkURL(code:)` for the PIN being waited on.

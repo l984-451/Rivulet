@@ -27205,82 +27205,42 @@
         }
       }
     },
-    "Open plex.tv/link" : {
+    "Sign in here, or enter this code at plex.tv/link on another device." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "plex.tv/link öffnen"
+            "value" : "Melde dich hier an oder gib diesen Code auf einem anderen Gerät unter plex.tv/link ein."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Άνοιγμα του plex.tv/link"
+            "value" : "Συνδεθείτε εδώ ή πληκτρολογήστε αυτόν τον κωδικό στο plex.tv/link από άλλη συσκευή."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrir plex.tv/link"
+            "value" : "Connectez-vous ici ou saisissez ce code sur plex.tv/link depuis un autre appareil."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Открыть plex.tv/link"
+            "value" : "Войдите здесь или введите этот код на plex.tv/link на другом устройстве."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开 plex.tv/link"
+            "value" : "在此登录，或在其他设备上打开 plex.tv/link 并输入此代码。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開啟 plex.tv/link"
-          }
-        }
-      }
-    },
-    "Open plex.tv/link and sign in. If it asks for a code, enter this one." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öffne plex.tv/link und melde dich an. Wenn ein Code abgefragt wird, gib diesen ein."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ανοίξτε το plex.tv/link και συνδεθείτε. Αν σας ζητηθεί κωδικός, πληκτρολογήστε αυτόν."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrez plex.tv/link et connectez-vous. Si un code est demandé, saisissez celui-ci."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Откройте plex.tv/link и войдите. Если появится запрос кода, введите этот код."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开 plex.tv/link 并登录。如果要求输入代码，请输入此代码。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟 plex.tv/link 並登入。如果要求輸入代碼，請輸入此代碼。"
+            "value" : "在此登入，或在其他裝置上開啟 plex.tv/link 並輸入此代碼。"
           }
         }
       }

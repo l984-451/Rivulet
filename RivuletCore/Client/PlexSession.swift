@@ -142,20 +142,22 @@ final class PlexSession: ObservableObject {
     /// value or from properties the manager assigns BEFORE flipping state
     /// (selectedServerURL/token are, by the atomic-flip rule in selectServer).
     private func apply(authState: PlexAuthState) {
-        switch authState {
-        case .idle:
+        // Cleared at every other step, which is what closes Plex's page on iOS and Mac.
+        if case .waitingForPIN(let code, _) = authState {
+            pinCode = code
+            authenticationURL = Self.authenticationURL(code: code)
+        } else {
             pinCode = nil
             authenticationURL = nil
+        }
+        switch authState {
+        case .idle:
             state = isSignedIn ? .connected : .signedOut
         case .requestingPin:
             state = .requestingPIN
-        case .waitingForPIN(let code, _):
-            pinCode = code
-            authenticationURL = Self.authenticationURL(code: code)
+        case .waitingForPIN:
             state = .waitingForPIN
         case .authenticated:
-            pinCode = nil
-            authenticationURL = nil
             selectedServerName = auth.selectedServer?.name ?? auth.savedServerName
             // Content loads through the onAuthenticated handoff; between the
             // token arriving and a server being picked there is nothing to show.

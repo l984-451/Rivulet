@@ -42,11 +42,6 @@ final class LiveChannelSidebarView: UIView {
         static let scheduleLength = 12
     }
 
-    private nonisolated struct Item: Hashable, Sendable {
-        let section: Int
-        let channelId: String
-    }
-
     /// Select on a row: the channel to play.
     var onSelect: ((UnifiedChannel) -> Void)?
     /// Select on a programme in the schedule, with its frame in the window.
@@ -64,7 +59,8 @@ final class LiveChannelSidebarView: UIView {
     private var channels: UICollectionView!
     private var groups: UICollectionView!
     private var schedule: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<Int, Item>!
+    private var channelCell: UICollectionView.CellRegistration<LiveChannelSidebarCell, Int>!
+    private var channelHeader: UICollectionView.SupplementaryRegistration<LiveChannelSidebarHeader>!
     private var groupsDataSource: UICollectionViewDiffableDataSource<Int, Int>!
     private var scheduleDataSource: UICollectionViewDiffableDataSource<Int, Int>!
     private var focusScroll: NativeFocusScrollCoordinator!
@@ -193,7 +189,8 @@ final class LiveChannelSidebarView: UIView {
 
         // Each guide sits in the gap between two columns, so a move across
         // the gap meets it before any row. Enabled only while focus is on the
-        // side it leads away from.
+        // side it leads away from. Half the gap: a focused row grows into it,
+        // and a guide the row overlaps is skipped.
         for (guide, anchor) in [(groupsExit, channels.leadingAnchor),
                                 (scheduleEntry, channels.trailingAnchor),
                                 (scheduleExit, scheduleColumn.leadingAnchor)] {
@@ -202,7 +199,7 @@ final class LiveChannelSidebarView: UIView {
             NSLayoutConstraint.activate([
                 guide.topAnchor.constraint(equalTo: topAnchor),
                 guide.bottomAnchor.constraint(equalTo: bottomAnchor),
-                guide.widthAnchor.constraint(equalToConstant: Metrics.contentInset),
+                guide.widthAnchor.constraint(equalToConstant: Metrics.contentInset / 2),
                 guide === scheduleEntry
                     ? guide.trailingAnchor.constraint(equalTo: anchor)
                     : guide.leadingAnchor.constraint(equalTo: anchor),
@@ -331,29 +328,20 @@ final class LiveChannelSidebarView: UIView {
 
     // MARK: Data
 
+    /// Not diffable: the lineup never changes, and building a snapshot slows
+    /// with the square of the group count, hanging the app on big lineups.
     private func configureChannelsDataSource() {
-        let cell = UICollectionView.CellRegistration<LiveChannelSidebarCell, Item> { [weak self] cell, indexPath, _ in
+        channelCell = UICollectionView.CellRegistration<LiveChannelSidebarCell, Int> { [weak self] cell, indexPath, _ in
             guard let self, let channel = self.channel(at: indexPath) else { return }
             cell.configure(channel: channel, program: self.programProvider(channel),
                            next: self.nextProgram(on: channel), isCurrent: channel.id == self.currentChannelId)
         }
-        let header = UICollectionView.SupplementaryRegistration<LiveChannelSidebarHeader>(
+        channelHeader = UICollectionView.SupplementaryRegistration<LiveChannelSidebarHeader>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] view, _, indexPath in
             view.label.text = self?.sections[safe: indexPath.section]?.title
         }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: channels) { view, indexPath, item in
-            view.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: item)
-        }
-        dataSource.supplementaryViewProvider = { view, _, indexPath in
-            view.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
-        }
-        var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
-        for (index, section) in sections.enumerated() {
-            snapshot.appendSections([index])
-            snapshot.appendItems(section.channels.map { Item(section: index, channelId: $0.id) })
-        }
-        dataSource.applySnapshotUsingReloadData(snapshot)
+        channels.dataSource = self
     }
 
     private func configureGroupsDataSource() {
@@ -425,12 +413,7 @@ final class LiveChannelSidebarView: UIView {
     /// The programmes on each visible row and in the schedule, as the guide's
     /// clock rolls over.
     func refreshPrograms() {
-        var snapshot = dataSource.snapshot()
-        let visible = channels.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) }
-        if !visible.isEmpty {
-            snapshot.reconfigureItems(visible)
-            dataSource.apply(snapshot, animatingDifferences: false)
-        }
+        channels.reconfigureItems(at: channels.indexPathsForVisibleItems)
         if showsSchedule, !focusIsIn(schedule), let scheduleChannel { loadSchedule(for: scheduleChannel) }
     }
 
@@ -622,6 +605,23 @@ final class LiveChannelSidebarView: UIView {
             }.max() ?? 0
             cell.contentView.alpha = max(0, 1 - covered / (Metrics.rowHeight * 0.6))
         }
+    }
+}
+
+extension LiveChannelSidebarView: UICollectionViewDataSource {
+    func numberOfSections(in collectionView: UICollectionView) -> Int { sections.count }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        sections[section].channels.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        collectionView.dequeueConfiguredReusableCell(using: channelCell, for: indexPath, item: indexPath.item)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
+                        at indexPath: IndexPath) -> UICollectionReusableView {
+        collectionView.dequeueConfiguredReusableSupplementary(using: channelHeader, for: indexPath)
     }
 }
 

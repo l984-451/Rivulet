@@ -10,7 +10,7 @@ struct MacPlexSignInSheet: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @StateObject private var webSignIn = MacPlexWebSignIn()
     @State private var choosingProfile = false
     @State private var lastError: String?
     @State private var connectingID: String?
@@ -34,6 +34,13 @@ struct MacPlexSignInSheet: View {
         .frame(width: 440, height: 400)
         .task {
             if plex.state == .signedOut { await plex.retrySignIn() }
+        }
+        // Plex's page closes once the PIN is used, given up on or replaced.
+        .onChange(of: plex.authenticationURL) { webSignIn.close() }
+        // Closed by a swipe too: no page or poll outlives the sheet.
+        .onDisappear {
+            webSignIn.close()
+            if !plex.isSignedIn { plex.cancelSignIn() }
         }
         .onChange(of: plex.state) { _, state in
             switch state {
@@ -86,7 +93,7 @@ struct MacPlexSignInSheet: View {
 
     private var pinStep: some View {
         VStack(spacing: 20) {
-            Text("Open plex.tv/link and sign in. If it asks for a code, enter this one.")
+            Text("Sign in here, or enter this code at plex.tv/link on another device.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
@@ -99,7 +106,7 @@ struct MacPlexSignInSheet: View {
 
                 HStack(spacing: 12) {
                     if let url = plex.authenticationURL {
-                        Button { openURL(url) } label: { Label("Open plex.tv/link", systemImage: "safari") }
+                        Button { webSignIn.open(url) } label: { Label("Sign In", systemImage: "person.crop.circle") }
                             .buttonStyle(.borderedProminent)
                     }
                     Button {

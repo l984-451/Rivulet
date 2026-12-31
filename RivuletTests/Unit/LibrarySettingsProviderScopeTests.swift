@@ -87,4 +87,12 @@ final class LibrarySettingsProviderScopeTests: XCTestCase {
         let plexList = UserDefaults.standard.array(forKey: "hiddenLibraryKeys_user_\(plexProfileA)") as? [String]
         XCTAssertEqual(plexList, ["7"])
     }
+
+    func test_libraryNeverSorted_opensOnTitleAZ_andKeepsAPickedSort() {
+        let key = "\(provider)/never-sorted"
+        defer { settings.librarySortOptions[key] = nil }
+        XCTAssertEqual(settings.getSortOption(for: key), .titleAsc)
+        settings.setSortOption(.addedAtDesc, for: key)
+        XCTAssertEqual(settings.getSortOption(for: key), .addedAtDesc)
+    }
 }

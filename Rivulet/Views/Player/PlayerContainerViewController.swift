@@ -54,8 +54,8 @@ class PlayerContainerViewController: UIViewController {
     private var upNextEpisodesCache: [PlexMetadata] = []
 
     /// The end-of-episode Up Next page. Built on first use and added above
-    /// every other chrome layer while `postVideoState != .hidden`; removed
-    /// (not just hidden) when it goes away so its buttons cannot hold focus.
+    /// every other chrome layer while `postVideoState == .showingEpisodeSummary`;
+    /// removed (not just hidden) when it goes away so its buttons cannot hold focus.
     private var postVideoOverlay: PostVideoOverlayView?
     /// Darkens the video behind the Up Next card, as `chromeScrim` does behind the rail.
     private var postVideoScrim: SideScrimView?
@@ -731,7 +731,7 @@ class PlayerContainerViewController: UIViewController {
         vm.$playbackState
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak vm] state in
-                guard let self, let vm else { return }
+                guard let self, vm != nil else { return }
                 let loading = state == .loading || state == .idle
                 // Startup can pass through a split-second .paused before
                 // the first .playing; the paused presentation (indicator,
@@ -1335,7 +1335,7 @@ class PlayerContainerViewController: UIViewController {
 
         case .playbackOptions:
             // One card per setting; a new setting is one more case in `playbackMenu`.
-            let pane = PlaybackOptionsPaneView(lists: (0..<4).map { playbackMenu($0, vm) },
+            let pane = PlaybackOptionsPaneView(lists: (0..<3).map { playbackMenu($0, vm) },
                                                current: playbackCard) { [weak self] column in
                 guard let self, let vm = self.viewModel else { return nil }
                 return self.playbackMenu(column, vm)
@@ -1370,8 +1370,7 @@ class PlayerContainerViewController: UIViewController {
         switch column {
         case 0: speedMenu(vm)
         case 1: qualityMenu(vm)
-        case 2: pictureMenu(vm)
-        default: startupControlsMenu()
+        default: pictureMenu(vm)
         }
     }
 
@@ -1380,20 +1379,6 @@ class PlayerContainerViewController: UIViewController {
     private func playbackPicked(_ column: Int) {
         playbackCard = column
         playbackOptionsPane?.reload(column)
-    }
-
-    /// The next player reads this choice before it lays out the transport controls.
-    private func startupControlsMenu() -> CardTrackListView {
-        let hidden = UniversalPlayerViewModel.hidePlaybackControlsOnStart
-        let rows: [CardTrackListView.Row] = [
-            .init(title: String(localized: "Shown"), subtitle: nil, trackId: 0, isSelected: !hidden),
-            .init(title: String(localized: "Hidden"), subtitle: nil, trackId: 1, isSelected: hidden),
-        ]
-        return CardTrackListView(header: String(localized: "Startup Controls"), rows: rows, onSelect: { [weak self] index in
-            guard let index else { return }
-            UniversalPlayerViewModel.hidePlaybackControlsOnStart = index == 1
-            self?.playbackPicked(3)
-        })
     }
 
     /// Speed: AVKit's set, the current pick checked.
@@ -1576,7 +1561,9 @@ class PlayerContainerViewController: UIViewController {
     /// Mount or unmount the Up Next page and hand it focus. The focus update is
     /// required: `preferredFocusEnvironments` alone changes nothing.
     private func applyPostVideoState(_ state: PostVideoState) {
-        if state != .hidden {
+        // `.loading` hides chrome alone: the card and scrim mount together with a
+        // real card, so the last episode never raises a scrim for a fetch that finds nothing (#497).
+        if state == .showingEpisodeSummary {
             let overlay = postVideoOverlay ?? makePostVideoOverlay()
             if overlay.superview == nil {
                 let scrim = SideScrimView()
@@ -1738,9 +1725,9 @@ class PlayerContainerViewController: UIViewController {
             remoteInput.cancelPendingPress()
         }
 
-        // The skip pill: over the video while the controls are hidden (unless Menu
-        // dismissed it), in the rail's tool row while they are up (#556).
-        let skipAvailable = vm.showsSkipPill && !isLoading && !ambient && vm.postVideoState == .hidden
+        // The skip pill: over the video while the controls are hidden (until Menu
+        // or its fade hides it), in the rail's tool row while they are up (#556).
+        let skipAvailable = vm.showsSkipPill && (!isLoading || vm.isPlayingCinemaExtra) && !ambient && vm.postVideoState == .hidden
         let pillInRail = skipAvailable && railVisible && !paneOpen
         let skipVisible = pillInRail || (skipAvailable && !chromeVisible && !vm.skipPillDismissed)
         let pillHomeChanged = pillInRail == (rail?.skipPillSlot.isHidden ?? !pillInRail)
@@ -1749,6 +1736,7 @@ class PlayerContainerViewController: UIViewController {
         let ownsFocus = vm.skipPillOwnsFocus
         let ownershipChanged = ownsFocus != lastSkipPillOwnsFocus
         lastSkipPillOwnsFocus = ownsFocus
+        vm.updateSkipPillFade()
 
         // The panel anchors to the rail, so it goes when the rail does.
         if !railVisible {
@@ -1798,7 +1786,13 @@ class PlayerContainerViewController: UIViewController {
         // Model alpha is now 1 for a visible pill, so the engine will accept it
         // as a focus target. Re-resolve toward/away from the pill (or off the
         // anchor) exactly once.
-        if ownershipChanged || anchorNeedsFocusUpdate {
+        // While a clip opens, Skip is the one control that works, so it takes focus.
+        let skipLandsInRail = pillHomeChanged && pillInRail && isLoading
+        if skipLandsInRail, let skipPill {
+            rail?.setFocusLanding(skipPill)
+            vm.enterControlsFocus()
+        }
+        if ownershipChanged || anchorNeedsFocusUpdate || skipLandsInRail {
             setNeedsFocusUpdate()
             updateFocusIfNeeded()
         }
@@ -2044,6 +2038,7 @@ extension PlayerContainerViewController: PlayerRemoteInputHost {
     var playbackFailed: Bool { viewModel?.playbackState.isFailed ?? true }
     var descriptionUp: Bool { descriptionOverlay != nil }
     var controlsVisible: Bool { viewModel?.showControls ?? false }
+    var startsWithControlsHidden: Bool { viewModel?.startsWithControlsHidden ?? false }
     var controlsFocusActive: Bool { viewModel?.controlsFocusActive ?? false }
     var controlsOwnFocus: Bool { viewModel.map { $0.controlsFocusActive || $0.isRailPanelOpen } ?? false }
     var scrubberFocused: Bool { scrubberProxy?.isFocused == true }
@@ -2142,7 +2137,7 @@ extension PlayerContainerViewController: PlayerRemoteInputHost {
                 vm.closePostVideo()
             } else if vm.skipCountdownSeconds > 0 {
                 vm.cancelSkipCountdown()
-            } else if vm.skipPillOwnsFocus {
+            } else if vm.skipPillOwnsFocus, vm.playbackState != .loading {
                 vm.dismissSkipPill()
             } else {
                 return false

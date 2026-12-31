@@ -60,18 +60,41 @@ final class MacPlaybackController: NSObject, ObservableObject {
                 let prepared = try await PlaybackStart.prepare(
                     item, fromBeginning: fromBeginning, sourceID: sourceID, queue: queue, plex: plex,
                     startOffset: startOffset)
-                let session = MacPlexPlayback(request: prepared.request, plex: prepared.backend, queue: prepared.queue)
-                session.onFailure = { [weak self] message in
-                    self?.close()
-                    self?.playbackError = message
-                }
-                session.onFinished = { [weak self] in self?.close() }
-                start(session)
+                startTitle(prepared.request, backend: prepared.backend, queue: prepared.queue)
             } catch is CancellationError {
             } catch {
                 playbackError = PlaybackFailure.message(for: error)
             }
         }
+    }
+
+    private func startTitle(_ request: PlexPlaybackRequest, backend: any PlayerBackend, queue: PlayQueue<PlexMetadata>?) {
+        let session = MacPlexPlayback(request: request, plex: backend, queue: queue)
+        session.onFailure = { [weak self] message in
+            self?.close()
+            self?.playbackError = message
+        }
+        session.onFinished = { [weak self] in self?.close() }
+        start(session)
+    }
+
+    /// Plays a finished download from its file, with the reports of the server it came from.
+    func play(download record: DownloadRecord) {
+        guard let request = DownloadCenter.shared.localPlayback(record: record) else { return }
+        if record.isPlex {
+            guard let plex else { return }
+            startTitle(request, backend: plex, queue: nil)
+            return
+        }
+        guard let provider = MediaProviderRegistry.shared.provider(for: record.providerID) else {
+            playbackError = String(localized: "Sign in to the server to play this download.")
+            return
+        }
+        let backend = ProviderBackend(provider: provider, onWatchStateChange: { [weak plex] in
+            await plex?.watchStateDidChange()
+        })
+        backend.register([record.item])
+        startTitle(request, backend: backend, queue: nil)
     }
 
     /// The title being played, nil for a channel.

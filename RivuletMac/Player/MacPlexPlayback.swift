@@ -60,6 +60,12 @@ final class MacPlexPlayback: ObservableObject {
             return { await plex.reportProgress(for: request, time: position, state: state.rawValue) }
         }
         timeline.onTerminated = { [weak self] in self?.endForServerTermination($0) }
+        // The server took back direct play mid-play (#572): its transcode carries on from the playhead.
+        timeline.onDirectPlayWithdrawn = { [weak self] reason in
+            guard let self else { return }
+            guard let step = fallBackToTranscode() else { return endForServerTermination(reason) }
+            notice = ServerRefusal.directPlayRefusedNotice(convertingTo: step)
+        }
         return timeline
     }()
     private var stallTracker = StallTracker()
@@ -119,7 +125,13 @@ final class MacPlexPlayback: ObservableObject {
     private var cinemaFeature: PlexMetadata?
     private var cinemaQueue: [PlexMetadata] = []
     /// The version the viewer picked for the movie.
-    private var cinemaFeatureVersion: VersionChoice = .best
+    /// nil once the movie's turn has begun, so a second Skip cannot restart it.
+    private var cinemaFeatureVersion: VersionChoice?
+    var fetchCinemaClips: (PlexPlaybackRequest, Int, Bool) async throws -> [PlexMetadata] = { request, count, preRolls in
+        guard let key = request.item.ratingKey else { return [] }
+        return try await PlexNetworkManager.shared.cinemaExtras(
+            serverURL: request.serverURL, authToken: request.token, ratingKey: key, count: count, includePreRolls: preRolls)
+    }
     /// Set by the controller: a failed start of the movie after its trailers.
     var onFailure: ((String) -> Void)?
     /// Set by the controller: the title ended with nothing to play next.
@@ -129,12 +141,13 @@ final class MacPlexPlayback: ObservableObject {
     /// Swaps the first server-picked clip in for the movie. Any failure plays the movie.
     private func beginCinemaExtras() async {
         let count = CinemaExtras.count
+        let playPreRolls = CinemaExtras.playPreRolls
         let movie = request
         guard movie.providerPlayback == nil, !movie.isLocal, queue == nil,
-              CinemaExtras.applies(type: movie.item.type, startOffset: movie.startTime, inPlaylist: false, count: count),
-              let key = movie.item.ratingKey,
-              let clips = try? await PlexNetworkManager.shared.cinemaExtras(
-                  serverURL: movie.serverURL, authToken: movie.token, ratingKey: key, count: count),
+              CinemaExtras.applies(type: movie.item.type, startOffset: movie.startTime, inPlaylist: false,
+                                   count: count, playPreRolls: playPreRolls),
+              WatchTogetherSession.shared.code == nil,
+              let clips = try? await fetchCinemaClips(movie, count, playPreRolls),
               let first = clips.first,
               let clip = try? await plex.upNextPlayback(for: first, quality: nil, previous: movie),
               !ended else { return }
@@ -145,11 +158,14 @@ final class MacPlexPlayback: ObservableObject {
         request = clip
     }
 
-    /// The next clip, or the movie after the last one.
+    /// The next clip, or the movie after the last one. Works while a clip is still opening.
     func advanceCinemaExtras() {
-        guard let feature = cinemaFeature else { return }
+        guard let feature = cinemaFeature, let version = cinemaFeatureVersion else { return }
+        // A clip dropped while opening must not start over what follows.
+        if player.state == .loading || player.state == .idle { player.stop() }
         if cinemaQueue.isEmpty {
-            switchItem(to: feature, queueIndex: nil, featureVersion: cinemaFeatureVersion)
+            cinemaFeatureVersion = nil
+            switchItem(to: feature, queueIndex: nil, featureVersion: version)
         } else {
             switchItem(to: cinemaQueue.removeFirst(), queueIndex: nil)
         }
@@ -241,6 +257,7 @@ final class MacPlexPlayback: ObservableObject {
         serverRefusal = refusal?.reason == .directPlayRefused ? nil : refusal
         if refusal?.blocksTranscode == true {
             player.stop()
+            advanceCinemaExtras()
             return
         }
         try? await loadPlayer(player, loadingRequest, keepingTransport, openingAudioStreamIndex)
@@ -766,7 +783,8 @@ final class MacPlexPlayback: ObservableObject {
             timeline.transportChanged(.other)
             finishItem(at: max(player.duration, player.currentTime))
             if isPlayingCinemaExtra {
-                advanceCinemaExtras()
+                // A Skip pressed just before the end has already moved on.
+                if !switchingItem { advanceCinemaExtras() }
             } else if !WatchTogetherClient.shared.blocksLocalAdvance(self) {
                 // A guest waits on the last frame: the host decides what follows.
                 if upNextCountdown == nil { startUpNextCountdown() }
@@ -776,7 +794,7 @@ final class MacPlexPlayback: ObservableObject {
         case .failed:
             timeline.transportChanged(.other)
             if isPlayingCinemaExtra {
-                advanceCinemaExtras()
+                if !switchingItem { advanceCinemaExtras() }
             } else {
                 fallBackToTranscode()
                 fallBackToOriginal(at: resumeAfterFailure)
@@ -1006,7 +1024,9 @@ final class MacPlexPlayback: ObservableObject {
                 }) else { return }
                 nextRequest = prepared
             } catch {
-                guard featureVersion != nil, !Task.isCancelled, !ended else { return }
+                guard !Task.isCancelled, !ended else { return }
+                // A clip the server can't prepare must not hold up the movie.
+                guard featureVersion != nil else { return advanceCinemaExtras() }
                 cinemaFeature = nil
                 onFailure?(PlaybackFailure.message(for: error))
                 return

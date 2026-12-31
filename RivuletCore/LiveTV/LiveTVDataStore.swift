@@ -26,7 +26,7 @@ class LiveTVDataStore: ObservableObject {
         didSet { epgGeneration += 1; rememberEventSlots() }
     }
     /// Bumped on every guide write, so a merge built off the main actor can tell it went stale.
-    private var epgGeneration = 0
+    private(set) var epgGeneration = 0
 
     /// Channels whose guide has carried an event slot (a pregame block or "No
     /// game scheduled"), so a guide gap on one means no game is on. Kept
@@ -931,11 +931,12 @@ class LiveTVDataStore: ObservableObject {
 
         // Probed together: a dead source's timeout no longer queues the others behind it.
         let probed = providers
-        let connected = await withTaskGroup(of: (String, Bool).self) { group in
+        typealias Answer = (connected: Bool, lastSync: Date?)
+        let answers = await withTaskGroup(of: (String, Answer).self) { group in
             for (id, provider) in probed {
-                group.addTask { (id, await provider.isConnected) }
+                group.addTask { (id, (await provider.isConnected, await provider.lastChannelFetch)) }
             }
-            return await group.reduce(into: [String: Bool]()) { $0[$1.0] = $1.1 }
+            return await group.reduce(into: [String: Answer]()) { $0[$1.0] = $1.1 }
         }
         // A newer run supersedes this one, so a slow probe cannot overwrite fresher state.
         guard run == sourceInfoRun else { return }
@@ -946,8 +947,8 @@ class LiveTVDataStore: ObservableObject {
                 sourceType: provider.sourceType,
                 displayName: provider.displayName,
                 channelCount: channelCounts[id] ?? 0,
-                isConnected: connected[id] ?? false,
-                lastSync: nil,  // TODO: Track last sync time
+                isConnected: answers[id]?.connected ?? false,
+                lastSync: answers[id]?.lastSync,
                 channelProfile: (provider as? IPTVProvider)?.channelProfile
             ))
         }

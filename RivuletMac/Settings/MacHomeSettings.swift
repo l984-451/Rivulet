@@ -9,6 +9,8 @@ struct MacHomeSettingsView: View {
     @State private var confirmingReset = false
     @State private var editingRows = false
     @AppStorage(EasterEggs.key) private var easterEggs = true
+    @AppStorage(ThemeMusic.key) private var themeMusic = false
+    @AppStorage(UpcomingEpisode.key) private var showsUpcoming = true
 
     private func title(_ source: HeroSources.Source) -> LocalizedStringKey {
         switch source {
@@ -45,6 +47,18 @@ struct MacHomeSettingsView: View {
                         )) { Text(verbatim: browse.labels.badge(providerID: pin.providerID).map { "\(pin.title) (\($0))" } ?? pin.title) }
                     }
                 }
+            }
+
+            Section {
+                Toggle("Upcoming Episodes", isOn: $showsUpcoming)
+            } footer: {
+                Text("Lists a TV show's next episodes, with their air dates, after the ones you have.")
+            }
+
+            Section {
+                Toggle("Theme Music", isOn: $themeMusic)
+            } footer: {
+                Text("Plays a show's theme song quietly on its details.")
             }
 
             Section {

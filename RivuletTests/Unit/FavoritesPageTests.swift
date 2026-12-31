@@ -52,6 +52,29 @@ final class FavoritesPageTests: XCTestCase {
         XCTAssertFalse(LibraryFilterOptions().offersWatched)
     }
 
+    func test_typeFilter_keepsMoviesOrShows_andDropsAlbums() {
+        let items = [item("m1", kind: .movie), item("s1", played: true, kind: .show), item("m2", played: true, kind: .movie),
+                     item("al", kind: .unknown, music: true)]
+        XCTAssertEqual(FavoritesPage.videos(items, filter: LibraryFilter(kind: .movie), sort: .titleAsc).map(\.title), ["m1", "m2"])
+        XCTAssertEqual(FavoritesPage.videos(items, filter: LibraryFilter(kind: .show), sort: .titleAsc).map(\.title), ["s1"])
+        XCTAssertEqual(FavoritesPage.videos(items, filter: LibraryFilter(watchedOnly: true, kind: .movie), sort: .titleAsc)
+            .map(\.title), ["m2"], "Type and Watched together")
+        XCTAssertEqual(FavoritesPage.albums(items, filter: LibraryFilter(kind: .movie)), [])
+        XCTAssertEqual(FavoritesPage.albums(items, filter: .none).map(\.title), ["al"])
+    }
+
+    func test_typeFilter_isRemembered_andOfferedOnFavoritesOnly() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "FavoritesPageTests.kind"))
+        defer { defaults.removePersistentDomain(forName: "FavoritesPageTests.kind") }
+        LibraryFilter.remember(LibraryFilter(kind: .show), for: FavoritesPage.libraryKey, defaults: defaults)
+        XCTAssertEqual(LibraryFilter.remembered(FavoritesPage.libraryKey, defaults: defaults), LibraryFilter(kind: .show))
+        LibraryFilter.remember(.none, for: FavoritesPage.libraryKey, defaults: defaults)
+        XCTAssertEqual(LibraryFilter.remembered(FavoritesPage.libraryKey, defaults: defaults), .none)
+        XCTAssertTrue(LibraryFilter(kind: .movie).isActive)
+        XCTAssertTrue(FavoritesPage.filterOptions.offersKind)
+        XCTAssertFalse(LibraryFilterOptions().offersKind)
+    }
+
     // MARK: - Sort
 
     func test_sort_titleBothWays_andReleaseNewestFirstWithUndatedLast() {

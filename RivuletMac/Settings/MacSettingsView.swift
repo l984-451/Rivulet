@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The Settings window (Cmd-,). One tab per iOS settings page. Parity sources, all in
 /// RivuletiOS/Settings/: IOSAccountView (Account, General), IOSHomeSettings (Home, Library),
-/// IOSSettingsPages (Playback), IOSLiveTVSettingsView (Live TV). Downloads is iOS only.
+/// IOSSettingsPages (Playback), IOSLiveTVSettingsView (Live TV), IOSDownloadSettingsView (Downloads).
 struct MacSettingsView: View {
     @ObservedObject private var profiles = PlexUserProfileManager.shared
 
@@ -19,6 +19,8 @@ struct MacSettingsView: View {
                 .tabItem { Label("Library", systemImage: "rectangle.stack") }
             MacPlaybackSettingsView()
                 .tabItem { Label("Playback", systemImage: "play.rectangle") }
+            MacDownloadSettingsView()
+                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
             MacPhotoSettingsView()
                 .tabItem { Label("Photos", systemImage: "photo.on.rectangle") }
             // Sources and server choice are the owner's, not a restricted profile's.

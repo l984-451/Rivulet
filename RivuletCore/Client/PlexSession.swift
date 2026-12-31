@@ -55,6 +55,7 @@ final class PlexSession: ObservableObject {
             MusicQueue.shared.clear()
             PlexExtraServers.shared.clear()
             self?.clearContent()
+            self?.browse.forgetSavedHome()
             // The registry drops the Plex servers, and Home shows whatever else is signed in.
             Task { await self?.authChanged() }
         }
@@ -395,9 +396,9 @@ final class PlexSession: ObservableObject {
         )
     }
 
-    /// Returns the server's reason when it has ended this play session (#403).
+    /// Returns what the server's reply asks of the player (#403, #572).
     @discardableResult
-    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String? {
+    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? {
         guard let key = request.item.ratingKey else { return nil }
         let at = Date()
         let offsetMs = Int(time * 1000)
@@ -406,7 +407,7 @@ final class PlexSession: ObservableObject {
         }
         guard !request.serverURL.isEmpty else { return nil }
         do {
-            let terminated = try await network.reportProgress(
+            let change = try await network.reportProgress(
                 serverURL: request.serverURL,
                 authToken: request.token,
                 ratingKey: key,
@@ -417,7 +418,7 @@ final class PlexSession: ObservableObject {
                 reportingTimeout: PlaybackReportTimeout.duration
             )
             if let owner = plexProviderID(of: request) { ClientHost.offline.progressReached(owner, itemID: key, at: at) }
-            return terminated
+            return change
         } catch {
             if let owner = plexProviderID(of: request) {
                 ClientHost.offline.recordProgress(providerID: owner, itemID: key, offsetMs: offsetMs,
@@ -435,10 +436,13 @@ final class PlexSession: ObservableObject {
     }
 
     static func directPlayURL(serverURL: String, token: String, partKey: String) -> URL? {
-        guard let base = URL(string: serverURL),
-              var components = URLComponents(url: base.appending(path: partKey), resolvingAgainstBaseURL: false) else {
+        // An online trailer's key carries its own query, which `appending(path:)` would encode into the path.
+        let key = partKey.split(separator: "?", maxSplits: 1)
+        guard let base = URL(string: serverURL), let path = key.first,
+              var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false) else {
             return nil
         }
+        if key.count == 2 { components.percentEncodedQuery = String(key[1]) }
         var query = components.queryItems ?? []
         query.append(URLQueryItem(name: "X-Plex-Token", value: token))
         query.append(URLQueryItem(name: "X-Plex-Client-Identifier", value: PlexAPI.clientIdentifier))

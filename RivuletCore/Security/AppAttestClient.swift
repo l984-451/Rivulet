@@ -58,7 +58,8 @@ actor AppAttestClient {
     private static let keychainAccount = "app-attest-key-id"
 
     /// True on real hardware (a Mac needs macOS 27), false in the Simulator (no Secure Enclave).
-    nonisolated var isSupported: Bool { service.isSupported }
+    /// Actor-isolated on purpose: the read is a synchronous XPC call, which hung the main thread.
+    var isSupported: Bool { service.isSupported }
 
     /// Whether `attest` signed the request (an assertion, or the Simulator's dev key).
     nonisolated static func isSigned(_ request: URLRequest) -> Bool {

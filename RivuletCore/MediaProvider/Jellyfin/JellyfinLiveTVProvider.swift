@@ -22,6 +22,7 @@ actor JellyfinLiveTVProvider: LiveTVProvider {
     private let client: JellyfinClient
     private let userID: String
     private var cachedChannels: [UnifiedChannel] = []
+    private(set) var lastChannelFetch: Date?
 
     init(provider: JellyfinProvider, canRecord: Bool) {
         sourceId = provider.id
@@ -122,6 +123,7 @@ actor JellyfinLiveTVProvider: LiveTVProvider {
             $0.unifiedChannel(sourceId: sourceId, baseURL: client.baseURL)
         }
         cachedChannels = channels
+        lastChannelFetch = Date()
         return channels
     }
 

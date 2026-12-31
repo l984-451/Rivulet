@@ -28,6 +28,12 @@
             "value" : "Rivulet se connecte aux serveurs multimédias de votre réseau local, comme votre serveur Plex, pour diffuser votre bibliothèque."
           }
         },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для воспроизведения контента из вашей медиатеки Rivulet подключается к медиасерверам в локальной сети, например к серверу Plex."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",

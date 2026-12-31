@@ -8,23 +8,25 @@ import Foundation
 
 extension JellyfinProvider {
     func searchHits(_ query: String, inLibraries libraryIDs: [String]?) async throws -> SearchHits {
-        async let people = searchPeople(query)
+        async let people = try? searchPeople(query)
         async let collections = searchCollections(query)
         async let genres = searchGenres(query, libraryIDs: libraryIDs)
         let titles: [MediaItem]
         if let libraryIDs { titles = try await search(query, inLibraries: libraryIDs) } else { titles = try await search(query) }
         return SearchHits(titles: SearchRank.ranked(titles, query: query),
-                          people: await people,
+                          people: await people ?? [],
                           shelves: await collections + genres)
     }
 
-    /// Anyone credited on the server whose name matches. A failed lookup is none.
-    private func searchPeople(_ query: String) async -> [MediaPerson] {
-        let result: JFQueryResult? = try? await client.get("Persons", [
+    func people(named name: String) async throws -> [MediaPerson] { try await searchPeople(name) }
+
+    /// Anyone credited on the server whose name matches.
+    private func searchPeople(_ query: String) async throws -> [MediaPerson] {
+        let result: JFQueryResult = try await client.get("Persons", [
             URLQueryItem(name: "searchTerm", value: query),
             URLQueryItem(name: "limit", value: "50")
         ])
-        let people = (result?.items ?? []).compactMap { dto -> MediaPerson? in
+        let people = (result.items ?? []).compactMap { dto -> MediaPerson? in
             guard let id = dto.id, let name = dto.name, !name.isEmpty else { return nil }
             return MediaPerson(id: id, name: name, role: nil,
                                imageURL: JellyfinMediaMapper.imageURL(baseURL, itemID: id, type: "Primary",

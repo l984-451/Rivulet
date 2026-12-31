@@ -8,6 +8,57 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.5.0 (150)", [
+            "Added Seerr support! Big thanks to @tonycoco and @droplet-gag-saint",
+        ]),
+        ("1.4.2 (149)", [
+            "TV shows list upcoming episodes after the latest one, with their air dates",
+            "Jellyfin and Emby movies split into parts play all the way through",
+            "Jellyfin and Emby list Recently Added shows by their newest episode",
+            "Jellyfin's Continue Watching puts what you watched last first. @StagasaurusRex",
+            "New Before Movies settings turn trailers and pre-rolls on separately",
+            "Home shows right away at launch, even before your servers answer",
+            "Updated AetherEngine to 7.87.0",
+            "## Fixes",
+            "Fixed rare freezes while browsing and when theme music plays",
+            "Trailers that stream from Plex now play before a movie",
+            "Skip works while a trailer or pre-roll is still loading",
+            "Play no longer picks a Plex version you deleted",
+            "The title on Home's hero always matches its artwork",
+            "Rivulet no longer mixes up Plex servers with the same name. @priyanshuppal",
+        ]),
+        ("1.4.2 (147)", [
+            "Search your artists, albums and songs from the top of each music list",
+            "Versions list each file's name and details, and Home's hero has them too",
+            "The Skip button fades after 8 seconds and stays in the player's controls",
+            "Rivulet is available in Russian. @romartobashey",
+            "## Fixes",
+            "Play on AIOStreams picks the version with your addon subtitles",
+            "Up Next plays an episode stored on a sleeping hard drive",
+            "A bad sign-in from Plex no longer leaves Home empty until a restart",
+            "Continue Watching keeps a show's logo when signs in the art name it",
+            "Collections load from older Plex servers",
+        ]),
+        ("1.4.1 (144)", [
+            "Download songs, albums and playlists to listen offline",
+            "Your Plex Watchlist has its own page in the sidebar",
+            "New Theme Music setting in Settings > Home plays a show's theme on its details",
+            "## Fixes",
+            "Launched away from home, Rivulet no longer waits on your home Plex address",
+        ]),
+        ("1.4.1 (143)", [
+            "## Fixes",
+            "Plex playback no longer stops when the server rechecks its bandwidth",
+        ]),
+        ("1.4.1 (142)", [
+            "Download movies and episodes to watch offline, under Downloads in the sidebar",
+            "Rivulet is available in Simplified and Traditional Chinese",
+            "German covers the newest screens and settings. @DennisR-git",
+            "The Dolby Vision setting's HDR10 option now affects only Profile 7 titles",
+            "Updated AetherEngine to 7.83.0",
+            "## Fixes",
+            "Subtitles keep the format you picked, such as SRT, in every subtitle mode",
+        ]),
         ("1.4.1 (141)", [
             "Send Diagnostics, in Settings > General, sends a report to help fix a bug",
             "## Fixes",

@@ -22,11 +22,11 @@ final class IOSMusicSession: ObservableObject {
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
             let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-            Task { @MainActor in self?.interruption(type, options) }
+            Task { @MainActor [weak self] in self?.interruption(type, options) }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
-            Task { @MainActor in self?.routeChange(reason) }
+            Task { @MainActor [weak self] in self?.routeChange(reason) }
         }
     }
 

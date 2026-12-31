@@ -45,6 +45,10 @@ class MusicPlayer: ObservableObject {
     private var itemObserver: NSKeyValueObservation?
     private var didPlayToEndObserver: NSObjectProtocol?
     private var fadeTimer: Timer?
+    private var preloading = false
+    private(set) var readyForCrossfade = false
+    private var outgoing: MusicPlayer?
+    private var mixTimer: Timer?
     private var seekTarget: TimeInterval?
     private let engineTrack = MusicEngineTrack()
     private var usesEngine = false
@@ -91,10 +95,18 @@ class MusicPlayer: ObservableObject {
     /// Load and play an audio URL. `useEngine` sends it to AetherEngine, for codecs AVPlayer cannot
     /// decode. `gainDB` is the track's loudness correction.
     func load(url: URL, headers: [String: String], useEngine: Bool = false, gainDB: Double? = nil) {
-        cleanUp()
+        open(url: url, headers: headers, useEngine: useEngine, gainDB: gainDB, preload: false)
+    }
 
-        // Configure audio session
-        MusicHost.activateAudioSession("MusicPlayer")
+    /// Open a second stream without taking the audio session or starting its clock.
+    func prepareForCrossfade(url: URL, headers: [String: String], useEngine: Bool, gainDB: Double?) {
+        open(url: url, headers: headers, useEngine: useEngine, gainDB: gainDB, preload: true)
+    }
+
+    private func open(url: URL, headers: [String: String], useEngine: Bool, gainDB: Double?, preload: Bool) {
+        cleanUp()
+        preloading = preload
+        if !preload { MusicHost.activateAudioSession("MusicPlayer") }
 
         // AVPlayer's volume cannot go past 1, so a lift plays through the engine.
         if useEngine || (gainDB ?? 0) > 0 { return loadEngine(url: url, headers: headers, gainDB: gainDB) }
@@ -105,7 +117,7 @@ class MusicPlayer: ObservableObject {
         let queuePlayer = AVQueuePlayer(items: [entry.item])
         queuePlayer.actionAtItemEnd = .advance
         queuePlayer.automaticallyWaitsToMinimizeStalling = true
-        queuePlayer.volume = restingVolume
+        queuePlayer.volume = preload ? 0 : restingVolume
         self.player = queuePlayer
 
         state = .loading
@@ -157,6 +169,10 @@ class MusicPlayer: ObservableObject {
                 switch item.status {
                 case .readyToPlay:
                     self.duration = item.duration.seconds.isNaN ? 0 : item.duration.seconds
+                    if self.preloading {
+                        self.readyForCrossfade = true
+                        return
+                    }
                     if startsPlayback { self.state = .playing }
                     await Self.preferOutputChannels(for: item.asset, apply: MusicHost.preferOutputChannels)
                     guard startsPlayback, self.currentItem === item else { return }
@@ -164,7 +180,9 @@ class MusicPlayer: ObservableObject {
                 case .failed:
                     print("🎵 MusicPlayer: Item failed: \(item.error?.localizedDescription ?? "unknown")")
                     // A codec not on the engine list that AVPlayer still refused: the engine may play it.
+                    let preload = self.preloading
                     self.cleanUp()
+                    self.preloading = preload
                     self.loadEngine(url: entry.url, headers: entry.headers, gainDB: entry.gainDB)
                 default:
                     break
@@ -186,7 +204,15 @@ class MusicPlayer: ObservableObject {
     private func loadEngine(url: URL, headers: [String: String], gainDB: Double?) {
         usesEngine = true
         state = .loading
-        engineTrack.load(url: url, headers: headers, gainDB: gainDB) { [weak self] in self?.state = .idle }
+        engineTrack.load(url: url, headers: headers, gainDB: gainDB) { [weak self] in
+            guard let self else { return }
+            if self.preloading {
+                self.readyForCrossfade = true
+            } else {
+                self.engineTrack.volume = 1
+                self.engineTrack.play()
+            }
+        } onFailure: { [weak self] in self?.state = .idle }
     }
 
     /// Whether `enqueueNext` can take a track: AVPlayer is playing one (the engine has no queue).
@@ -246,7 +272,57 @@ class MusicPlayer: ObservableObject {
         onAdvance?()
     }
 
+    // MARK: - Crossfade
+
+    var canCrossfade: Bool {
+        state == .playing && seekTarget == nil && fadeTimer?.isValid != true && outgoing == nil
+    }
+
+    /// Each player keeps its own normalization gain. The new player owns transport and the
+    /// old one only supplies the tail, so a skip or a seek can end both sides of the mix.
+    func startCrossfade(from previous: MusicPlayer, seconds: TimeInterval) {
+        preloading = false
+        readyForCrossfade = false
+        outgoing = previous
+        outputVolume = 0
+        if usesEngine {
+            engineTrack.play()
+        } else {
+            player?.playImmediately(atRate: 1)
+            if let asset = currentItem?.asset {
+                Task { await Self.preferOutputChannels(for: asset, apply: MusicHost.preferOutputChannels) }
+            }
+        }
+        state = .playing
+        let timer = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, let previous = self.outgoing else { return timer.invalidate() }
+                // Follow audio time rather than counting timer fires. A buffering incoming
+                // stream leaves the old song at full volume until playback really begins.
+                let fraction = min(1, max(0, self.playbackTime / seconds))
+                guard fraction < 1, previous.state == .playing, self.state == .playing else {
+                    return self.finishCrossfade()
+                }
+                let angle = fraction * .pi / 2
+                previous.outputVolume = previous.restingVolume * Float(cos(angle))
+                self.outputVolume = self.restingVolume * Float(sin(angle))
+            }
+        }
+        mixTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func finishCrossfade() {
+        guard let outgoing else { return }
+        mixTimer?.invalidate()
+        mixTimer = nil
+        self.outgoing = nil
+        outgoing.stop()
+        if fadeTimer?.isValid != true { outputVolume = restingVolume }
+    }
+
     func play() {
+        finishCrossfade()
         guard usesEngine || player != nil else { return }
         // Sweet fade in
         outputVolume = 0
@@ -257,10 +333,13 @@ class MusicPlayer: ObservableObject {
 
     func pause() {
         guard usesEngine || player != nil else { return }
-        // Sweet fade out then pause
+        // Fade both tracks from their current levels without a sudden jump in volume.
+        mixTimer?.invalidate()
+        outgoing?.pause()
         fadeVolume(to: 0) { [weak self] in
             guard let self else { return }
             if self.usesEngine { self.engineTrack.pause() } else { self.player?.pause() }
+            self.finishCrossfade()
             self.state = .paused
         }
     }
@@ -272,6 +351,7 @@ class MusicPlayer: ObservableObject {
     }
 
     func seek(to time: TimeInterval) {
+        finishCrossfade()
         if usesEngine {
             seekTarget = time
             Task {
@@ -302,7 +382,7 @@ class MusicPlayer: ObservableObject {
 
     // MARK: - Volume Fading
 
-    private var outputVolume: Float {
+    private(set) var outputVolume: Float {
         get { usesEngine ? engineTrack.volume : player?.volume ?? 1 }
         set { if usesEngine { engineTrack.volume = newValue } else { player?.volume = newValue } }
     }
@@ -335,6 +415,9 @@ class MusicPlayer: ObservableObject {
     // MARK: - Cleanup
 
     private func cleanUp() {
+        finishCrossfade()
+        preloading = false
+        readyForCrossfade = false
         fadeTimer?.invalidate()
         fadeTimer = nil
 

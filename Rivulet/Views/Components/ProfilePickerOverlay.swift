@@ -47,7 +47,7 @@ struct ProfilePickerOverlay: View {
                             .font(.system(size: 64, weight: .bold))
                             .foregroundStyle(Color.primary)
     
-                        Text("Select a profile to continue")
+                        Text(verbatim: listFailed ? profileManager.usersError ?? "" : String(localized: "Select a profile to continue"))
                             .font(.system(size: 28))
                             .foregroundStyle(Color.primary.opacity(0.6))
                     }
@@ -100,10 +100,14 @@ struct ProfilePickerOverlay: View {
                     .frame(maxHeight: max(0, proxy.size.height - 320))
                     .fixedSize(horizontal: false, vertical: true)
     
-                    // The profile list did not load (plex.tv unreachable): nothing to pick yet.
+                    // The profile list did not load: plex.tv unreachable, or it no longer takes the
+                    // sign-in, which only signing out gets past (#1014).
                     if !showsServerUsers, profileManager.homeUsers.isEmpty {
-                        Button("Try Again") {
-                            Task { await profileManager.fetchHomeUsers() }
+                        HStack(spacing: 40) {
+                            Button("Try Again") {
+                                Task { await profileManager.fetchHomeUsers() }
+                            }
+                            Button("Sign Out") { PlexAuthManager.shared.signOut() }
                         }
                         .disabled(profileManager.isLoadingUsers)
                     }
@@ -148,6 +152,16 @@ struct ProfilePickerOverlay: View {
                 focusedID = String(first.id)
             }
         }
+    }
+
+    private var listFailed: Bool {
+        !showsServerUsers && profileManager.homeUsers.isEmpty && profileManager.usersError != nil
+    }
+
+    /// Whether to list Jellyfin and Emby users. Never while Plex content waits for a profile:
+    /// a server user can't unlock it, and an unloaded Plex list has to keep its Try Again (#1014).
+    static func listsServerUsers(plexHasMultipleProfiles: Bool, plexNeedsProfile: Bool) -> Bool {
+        !plexHasMultipleProfiles && !plexNeedsProfile
     }
 
     /// Server names show only when the users come from more than one server.

@@ -10,7 +10,7 @@ enum DolbyVisionProfile7Mode: String, CaseIterable {
     case foldCurves
     /// Plain Profile 8.1 conversion.
     case standard
-    /// The HDR10 base layer, for every Dolby Vision title.
+    /// The HDR10 base layer, for Profile 7 only (AE#1157).
     case hdr10
     /// Both layers composed. Self-builds only (`dualLayerBuilt`).
     case dualLayer

@@ -59,7 +59,7 @@ actor IPTVProvider: LiveTVProvider {
     /// channel id. Surfaced via `channelLogosFromEPG()` so the data store can
     /// fill in artwork the M3U playlist didn't provide.
     private var cachedChannelLogos: [String: URL] = [:]
-    private var lastChannelFetch: Date?
+    private(set) var lastChannelFetch: Date?
     private var lastEPGFetch: Date?
 
     // Cache duration
@@ -487,6 +487,7 @@ actor IPTVProvider: LiveTVProvider {
                  NSURLErrorDNSLookupFailed,
                  NSURLErrorNotConnectedToInternet,
                  NSURLErrorBadServerResponse,
+                 NSURLErrorCannotDecodeRawData,
                  NSURLErrorSecureConnectionFailed,
                  NSURLErrorServerCertificateHasBadDate,
                  NSURLErrorServerCertificateUntrusted,

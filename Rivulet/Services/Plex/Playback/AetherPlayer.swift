@@ -4,7 +4,7 @@
 //
 //  PlayerProtocol adapter around AetherEngine, for VOD and each Live TV slot. Video
 //  renders through `bind(view:)` / AetherVideoSurfaceView; `currentAVPlayer` is
-//  republished only for mute and item metadata. HDR and DV handling: CLAUDE.md, "HDR / DV".
+//  republished only for mute and item metadata. HDR and DV handling: Docs/agent/player.md.
 //
 
 import AVFoundation
@@ -1267,7 +1267,7 @@ final class AetherPlayer: PlayerProtocol {
         let dv = dvMode.hostValues(dualLayerBuilt: Self.buildsFEL)
         appliedDolbyVisionMode = dvMode
         options.foldsDolbyVisionFEL = dv.foldsCurves
-        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnly : .automatic
+        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnlyForProfile7 : .automatic
         options.preferDualLayerDolbyVision = dv.dualLayer && Self.displaySupportsDolbyVision
         // The engine takes it only for SDR below 1080p and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)
@@ -1543,7 +1543,7 @@ final class AetherPlayer: PlayerProtocol {
         }
         audioTapOwner += 1
         let owner = audioTapOwner
-        continuation.onTermination = { _ in
+        continuation.onTermination = { [weak self] _ in
             task.cancel()
             // A newer stream may already own the engine's one tap; only the latest removes it.
             Task { @MainActor [weak self] in

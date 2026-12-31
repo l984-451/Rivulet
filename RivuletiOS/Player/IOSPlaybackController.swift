@@ -73,7 +73,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
         // A Live session's item changes with each programme; only Plex's next item is a new play.
         let itemIsPlay = newSession is IOSPlexPlayback
         newSession.onItemChange = { [weak self] in
-            if itemIsPlay { self?.history.begin(kind: "vod") }
+            if itemIsPlay, (self?.session as? IOSPlexPlayback)?.cinemaClip == nil { self?.history.begin(kind: "vod") }
             self?.startNowPlaying()
         }
         observe(player)
@@ -139,6 +139,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     private func observe(_ player: AetherPlayer) {
         player.$state
             .removeDuplicates()
+            .filter { [weak self] _ in (self?.session as? IOSPlexPlayback)?.cinemaClip == nil }
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak player = player] state in
                 guard let self, let player else { return }
@@ -152,6 +153,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
             .store(in: &cancellables)
         player.$isStalled
             .removeDuplicates()
+            .filter { [weak self] _ in (self?.session as? IOSPlexPlayback)?.cinemaClip == nil }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.history.stalled($0) }
             .store(in: &cancellables)

@@ -10,7 +10,7 @@
 
 import Foundation
 
-struct MusicTrack: Identifiable, Hashable, Sendable {
+nonisolated struct MusicTrack: Identifiable, Hashable, Sendable, Codable {
     var id: MediaItemRef { ref }
     let ref: MediaItemRef
     let title: String
@@ -24,6 +24,6 @@ struct MusicTrack: Identifiable, Hashable, Sendable {
     let audioCodec: String?
     let bitrate: Int?
     let sampleRate: Int?
-    let artwork: MediaArtwork
+    var artwork: MediaArtwork
     let userState: MusicUserState
 }

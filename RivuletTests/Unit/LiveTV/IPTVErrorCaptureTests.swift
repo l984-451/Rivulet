@@ -25,6 +25,12 @@ final class IPTVErrorCaptureTests: XCTestCase {
         XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(error))
     }
 
+    // A body that doesn't match its Content-Encoding (RIVULET-GV).
+    func test_undecodableBody_isNotCaptured() {
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotDecodeRawData)
+        XCTAssertFalse(IPTVProvider.shouldCaptureEPGError(error))
+    }
+
     func test_unexpectedError_isStillCaptured() {
         struct Boom: Error {}
         XCTAssertTrue(IPTVProvider.shouldCaptureEPGError(Boom()))

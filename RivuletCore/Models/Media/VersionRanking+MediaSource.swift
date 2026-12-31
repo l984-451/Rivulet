@@ -26,7 +26,8 @@ extension VersionRanking {
         return Key(is3D: source.is3D || is3D(name: source.versionName) || is3D(name: source.fileName),
                    tier: tier(label: source.videoResolution, height: video?.height),
                    range: rangeRank(video?.videoRange ?? .sdr),
-                   bitrate: source.bitrate ?? 0)
+                   bitrate: source.bitrate ?? 0,
+                   serverRank: source.serverRank)
     }
 
     /// Distinct versions, best first.

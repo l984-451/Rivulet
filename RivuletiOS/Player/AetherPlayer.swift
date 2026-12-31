@@ -671,7 +671,7 @@ final class AetherPlayer: ObservableObject {
         dolbyVisionEnhancementLayer = nil
         enhancementLayerURL = url
         options.foldsDolbyVisionFEL = dv.foldsCurves
-        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnly : .automatic
+        options.dolbyVisionHandling = dv.baseLayerOnly ? .baseLayerOnlyForProfile7 : .automatic
 
         do {
             // Opens on the host's audio pick. Switching once the engine lists its tracks rebuilds

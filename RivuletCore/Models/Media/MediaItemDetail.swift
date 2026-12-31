@@ -13,7 +13,9 @@
 import Foundation
 
 struct MediaItemDetail: Sendable {
-    let item: MediaItem
+    var item: MediaItem
+    /// Files the title is split into (Jellyfin and Emby `PartCount`, pt1/pt2).
+    var partCount = 1
 
     let tagline: String?
     let genres: [String]
@@ -55,6 +57,10 @@ struct MediaItemDetail: Sendable {
 
     /// The library the item sits in ("TV Shows 4K"), when the server says.
     var library: String? = nil
+
+    /// Set while the server holds the title's versions back until asked (AIOStreams): the ref whose
+    /// detail lists them. `VersionPicker.loadVersions` asks.
+    var versionLoader: MediaItemRef? = nil
 
     /// The YouTube trailer the Trailers & Extras row offers, only when the title has no trailer of its own.
     var youTubeTrailerID: String? {

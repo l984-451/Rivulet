@@ -12,10 +12,13 @@ final class PlaybackTimeline {
     enum State: String, Sendable { case playing, paused, buffering, stopped }
     enum Transport { case playing, paused, buffering, other }
 
-    /// Captures the item when called; the returned send gives the server's reason when it has ended the session.
-    typealias Report = (State, TimeInterval) -> @MainActor () async -> String?
+    /// Captures the item when called; the returned send gives what the server's reply asks of the player.
+    typealias Report = (State, TimeInterval) -> @MainActor () async -> ServerSessionChange?
 
     var onTerminated: ((String) -> Void)?
+    /// The server will no longer send the file: the player plays its transcode from the playhead,
+    /// or stops with the server's reason when it can't (#572).
+    var onDirectPlayWithdrawn: ((String) -> Void)?
     private(set) var isStopped = false
 
     var heartbeatInterval: Duration
@@ -108,14 +111,20 @@ final class PlaybackTimeline {
     }
 
     @discardableResult
-    func enqueue(_ op: @escaping @MainActor () async -> String?) -> Task<Void, Never> {
+    func enqueue(_ op: @escaping @MainActor () async -> ServerSessionChange?) -> Task<Void, Never> {
         let session = reports.session
         return reports.enqueue { [weak self] in
-            guard let reason = await op() else { return }
-            session.isRevoked = true
-            guard let self, self.reports.session === session else { return }
-            self.close()
-            self.onTerminated?(reason)
+            switch await op() {
+            case nil: return
+            case .withdrewDirectPlay(let reason):
+                guard let self, self.reports.session === session else { return }
+                self.onDirectPlayWithdrawn?(reason)
+            case .ended(let reason):
+                session.isRevoked = true
+                guard let self, self.reports.session === session else { return }
+                self.close()
+                self.onTerminated?(reason)
+            }
         }
     }
 

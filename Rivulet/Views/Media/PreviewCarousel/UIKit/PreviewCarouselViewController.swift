@@ -273,6 +273,13 @@ final class PreviewCarouselViewController: UIViewController {
             let size = InfoPopupViewController.descriptionSize
             self.present(InfoPopupViewController(content: content, width: size.width, height: size.height), animated: true)
         }
+        expandedDetail.onSelectUpcoming = { [weak self] episode in
+            let content = InfoPopupContent.description(
+                title: episode.title, subtitle: episode.airLabel,
+                body: episode.overview ?? String(localized: "No description yet."))
+            let size = InfoPopupViewController.descriptionSize
+            self?.present(InfoPopupViewController(content: content, width: size.width, height: size.height), animated: true)
+        }
         expandedDetail.onSelectAdvisory = { [weak self] advisory in
             let content = InfoPopupContent.advisory(advisory)
             self?.present(InfoPopupViewController(content: content, width: 720, scrollable: true), animated: true)

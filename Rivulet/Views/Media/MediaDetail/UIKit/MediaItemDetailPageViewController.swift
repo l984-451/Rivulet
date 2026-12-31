@@ -72,6 +72,8 @@ final class MediaItemDetailPageViewController: UIViewController {
     private weak var versionsButton: FocusableActionButton?
     /// Other copies of the episode, from other libraries and servers.
     private var otherCopies: [VersionPicker.Copy] = []
+    /// The episode again, once a server that holds its files back has listed them.
+    private var loadedVersions: MediaItemDetail?
     private var copiesTask: Task<Void, Never>?
     private var onWatchlist = false
     /// The show above this episode, kept from `loadDetail` so Go to Show opens
@@ -107,6 +109,7 @@ final class MediaItemDetailPageViewController: UIViewController {
         themeVideo.frame = backdrop.bounds
         themeVideo.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.addSubview(themeVideo)
+        themeVideo.backdrop.playsThemeMusic = true
         themeVideo.configure(item: item.ref, host: self)
 
         // Transparent scroll view (driven by Down/Up, not the focus engine).
@@ -614,8 +617,8 @@ final class MediaItemDetailPageViewController: UIViewController {
         infoTopConstraint.isActive = true
     }
 
-    /// Versions button after Watchlist while the episode's files and its other copies add up to two
-    /// or more. The first detail also asks the other libraries and servers for copies.
+    /// Versions button after Watchlist while there is a choice (`VersionPicker.isOffered`).
+    /// The first detail also asks the other libraries and servers for copies.
     private func addVersionsButton(_ detail: MediaItemDetail) {
         if copiesTask == nil {
             let servers = TitleCopies.servers(for: item)
@@ -628,13 +631,14 @@ final class MediaItemDetailPageViewController: UIViewController {
                 }
             }
         }
-        guard !versionOptions(detail).isEmpty, versionsButton == nil, let row = actionRow,
+        guard VersionPicker.isOffered(for: detail, copies: otherCopies), versionsButton == nil, let row = actionRow,
               let watchlist = watchlistButton, let index = row.arrangedSubviews.firstIndex(of: watchlist) else { return }
         let button = FocusableActionButton.circle(systemImage: "square.stack")
         button.onPrimaryAction = { [weak self, weak button] in
-            guard let self, let button, let detail = self.detail else { return }
-            VersionPicker.present(self.versionOptions(detail), from: self,
-                                  sourceFrame: button.convert(button.bounds, to: nil)) { [weak self] option in
+            guard let self, let button, let detail = self.loadedVersions ?? self.detail else { return }
+            VersionPicker.present(for: detail, copies: self.otherCopies, from: self,
+                                  sourceFrame: button.convert(button.bounds, to: nil),
+                                  onLoaded: { [weak self] in self?.loadedVersions = $0 }) { [weak self] option in
                 guard let self else { return }
                 switch VersionPicker.pick(option, playTarget: nil, shown: detail.item) {
                 case .version(let id):
@@ -649,10 +653,6 @@ final class MediaItemDetailPageViewController: UIViewController {
         }
         row.insertArrangedSubview(button, at: index + 1)
         versionsButton = button
-    }
-
-    private func versionOptions(_ detail: MediaItemDetail) -> [VersionPicker.Option] {
-        VersionPicker.options(for: detail, copies: otherCopies)
     }
 
     // MARK: - Watch-state refresh (issue #228)

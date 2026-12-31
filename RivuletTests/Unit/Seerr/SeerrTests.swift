@@ -52,7 +52,7 @@ final class SeerrTests: XCTestCase {
         XCTAssertEqual(titles[1].kind, .tv)
         XCTAssertEqual(titles[1].title, "Dune: Prophecy")
         XCTAssertEqual(titles[1].releaseDate, "2024-11-17")
-        XCTAssertEqual(titles[1].availability, .processing)
+        XCTAssertEqual(titles[1].availability, .requested)
 
         XCTAssertEqual(SeerrTitle.requestable(titles).map(\.tmdbID), [438631, 90228])
     }
@@ -80,7 +80,7 @@ final class SeerrTests: XCTestCase {
         """
         let show = try SeerrClient.show(fromDetails: Data(json.utf8))
         XCTAssertEqual(show.seasons.map(\.number), [1, 2, 3, 4])
-        XCTAssertEqual(show.seasons.map(\.status.standard), [.available, .processing, .requested, .requestable])
+        XCTAssertEqual(show.seasons.map(\.status.standard), [.available, .requested, .requested, .requestable])
         XCTAssertEqual(show.open(nil, is4K: false), [4])
         XCTAssertEqual(show.open(nil, is4K: true), [1, 2, 3, 4])
     }
@@ -157,7 +157,21 @@ final class SeerrTests: XCTestCase {
         let done = """
         {"seasons":[{"seasonNumber":1,"name":"S1"}],"mediaInfo":{"status":3,"seasons":[{"seasonNumber":1,"status":3}]}}
         """
-        XCTAssertEqual(try SeerrClient.show(fromDetails: Data(done.utf8)).shown(for: [false]), .processing)
+        XCTAssertEqual(try SeerrClient.show(fromDetails: Data(done.utf8)).shown(for: [false]), .requested)
+    }
+
+    /// Radarr or Sonarr has it but nothing downloads: Seerr's own pages still say Requested.
+    func test_processing_isRequestedUntilSomethingDownloads() throws {
+        func status(_ info: String) throws -> SeerrStatus {
+            try SeerrClient.movieStatus(fromDetails: Data("{\"mediaInfo\":{\(info)}}".utf8))
+        }
+        let download = #"[{"mediaType":"movie","size":100,"sizeLeft":40,"status":"downloading"}]"#
+        XCTAssertEqual(try status(#""status":3"#), SeerrStatus(.requested))
+        XCTAssertEqual(try status(#""status":3,"downloadStatus":[]"#), SeerrStatus(.requested))
+        XCTAssertEqual(try status(#""status":3,"downloadStatus":\#(download)"#), SeerrStatus(.processing))
+        XCTAssertEqual(try status(#""status":3,"status4k":3,"downloadStatus4k":\#(download)"#),
+                       SeerrStatus(.requested, fourK: .processing), "HD and 4K download apart")
+        XCTAssertEqual(try status(#""status":5,"downloadStatus":\#(download)"#), SeerrStatus(.available))
     }
 
     // MARK: - Quality

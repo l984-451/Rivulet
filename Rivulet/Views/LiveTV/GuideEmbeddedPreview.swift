@@ -54,10 +54,13 @@ final class GuideEmbeddedPreview: ObservableObject {
     @Published private(set) var loadingArtworkURL: URL?
 
     /// The hovered tile's artwork when the tile is NOT the currently-airing
-    /// programme on its channel. Past/future tiles never tune a stream — the
-    /// preview box simply holds their artwork (same size, fade and curvature
-    /// as the video surface) until focus returns to a live tile, which tunes
-    /// again and clears this.
+    /// programme on its channel. A past tile never tunes — the preview box
+    /// simply holds its artwork (same size, fade and curvature as the video
+    /// surface) until focus returns to a live tile, which tunes again and
+    /// clears this. A future tile holds its artwork too, but arms a pending
+    /// tune (`futureTuneTask`) that fires the moment the now line catches up
+    /// with the tile's start time — at which point the box switches to the
+    /// live stream on its own.
     @Published private(set) var staticArtworkURL: URL?
 
     /// How long focus must rest on a channel before the preview tunes it.
@@ -82,6 +85,14 @@ final class GuideEmbeddedPreview: ObservableObject {
     /// fetched — can never leave a half-loaded engine player behind, nor a
     /// dangling Plex grab when its grab is released as "superseded".
     private var tuneLoadTask: Task<Void, Never>?
+    /// A tune armed for a FUTURE tile: focus resting on a programme that has
+    /// not started yet holds its artwork, and this task fires at the
+    /// programme's start time — the moment the now line catches up with the
+    /// tile — tuning the channel's live stream through the normal `tune()`
+    /// path (so the artwork→video swap and the info bar's band fade follow).
+    /// Any newer focus move, handoff, adoption or `stop()` cancels it, so
+    /// only the tile focus last rested on can ever fire.
+    private var futureTuneTask: Task<Void, Never>?
 
     // MARK: - Focus
 
@@ -90,40 +101,88 @@ final class GuideEmbeddedPreview: ObservableObject {
     /// is set (the corner player is already playing a channel with sound),
     /// focus on that channel does not tune a second copy of it. `program` is
     /// the focused tile's programme: a tile airing right now tunes the live
-    /// stream, while a past/future tile never tunes — the preview box holds
-    /// that tile's `artworkURL` instead (see `staticArtworkURL`).
+    /// stream, a past tile never tunes, and a future tile holds its artwork
+    /// until the now line catches up with its start time, at which point the
+    /// tune fires on its own (see `focusOutcome` and `futureTuneTask`).
     func focusMoved(to channel: UnifiedChannel?, program: UnifiedProgram?,
                     suppressedChannelID: String?, artworkURL: URL? = nil) {
         tuneTask?.cancel()
         tuneTask = nil
         tuneLoadTask?.cancel()
         tuneLoadTask = nil
+        futureTuneTask?.cancel()
+        futureTuneTask = nil
         guard let channel else { return }
         if let suppressedChannelID, channel.id == suppressedChannelID { return }
         tuneTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: self?.settleDelay ?? .milliseconds(300))
             guard !Task.isCancelled else { return }
-            // Liveness is judged against the wall clock at settle time: only a
-            // tile airing right now can be played, since the preview can only
-            // tune the live edge of the stream.
+            // Liveness is judged against the wall clock at settle time: a tile
+            // airing right now tunes; a past tile holds its artwork; a future
+            // tile holds its artwork AND arms a tune for its start time.
             let now = Date()
-            if let program, !(program.startTime <= now && program.endTime > now) {
+            switch Self.focusOutcome(for: program, now: now) {
+            case .tune:
+                self?.tune(to: channel, artworkURL: artworkURL)
+            case .staticArtwork:
                 self?.showStaticArtwork(artworkURL)
-                return
+            case .futureTune(let startsAt):
+                self?.showStaticArtwork(artworkURL)
+                self?.scheduleFutureTune(to: channel, startsAt: startsAt, artworkURL: artworkURL)
             }
-            self?.tune(to: channel, artworkURL: artworkURL)
         }
     }
 
-    /// The hovered tile is a past or future programme: no tune. Any preview
-    /// session ends and the box holds the tile's artwork instead. Returning
-    /// focus to a live tile runs the normal tune path again (the tuner state
-    /// was released here, so the revisit re-tunes cleanly).
+    /// What the embedded box should do when focus rests on a tile.
+    enum FocusOutcome {
+        /// The tile (or a nil programme, treated like a live edge) is airing
+        /// right now: tune the channel's live stream.
+        case tune
+        /// The tile is a past programme: hold its artwork, never tune.
+        case staticArtwork
+        /// The tile is a future programme: hold its artwork for now and arm
+        /// a tune that fires at `startsAt` — when the now line catches up.
+        case futureTune(startsAt: Date)
+    }
+
+    /// Pure classification of a focused tile against the wall clock. Kept
+    /// static and free of actor state so it can be unit-tested.
+    static func focusOutcome(for program: UnifiedProgram?, now: Date) -> FocusOutcome {
+        guard let program else { return .tune }
+        if program.startTime <= now && program.endTime > now { return .tune }
+        if program.startTime > now { return .futureTune(startsAt: program.startTime) }
+        return .staticArtwork
+    }
+
+    /// Arms the tune for a future tile: sleeps until `startsAt` — the moment
+    /// the now line reaches the tile — then tunes the channel's live stream
+    /// through the normal `tune()` path. A newer focus move, handoff,
+    /// adoption or `stop()` cancels the task, so only the tile focus last
+    /// rested on can ever fire. If the programme is over by fire time (a
+    /// very short tile), the tune simply lands on the live edge.
+    private func scheduleFutureTune(to channel: UnifiedChannel, startsAt: Date, artworkURL: URL?) {
+        futureTuneTask?.cancel()
+        let delay = max(0, startsAt.timeIntervalSinceNow)
+        futureTuneTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.futureTuneTask = nil
+            self.tune(to: channel, artworkURL: artworkURL)
+        }
+    }
+
+    /// The hovered tile is a past programme (or a future one, whose tune is
+    /// armed separately): any preview session ends and the box holds the
+    /// tile's artwork. Returning focus to a live tile runs the normal tune
+    /// path again (the tuner state was released here, so the revisit
+    /// re-tunes cleanly).
     private func showStaticArtwork(_ url: URL?) {
         tuneTask?.cancel()
         tuneTask = nil
         tuneLoadTask?.cancel()
         tuneLoadTask = nil
+        futureTuneTask?.cancel()
+        futureTuneTask = nil
         keepalive.stop()
         enginePlayer?.stop()
         enginePlayer = nil
@@ -219,6 +278,8 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneTask = nil
         tuneLoadTask?.cancel()
         tuneLoadTask = nil
+        futureTuneTask?.cancel()
+        futureTuneTask = nil
         // Only a COMPLETED tune may be handed off: `self.player` is set the
         // moment the load succeeds. Handing off a still-loading engine player
         // would gift the full-screen player a surface that never paints — its
@@ -252,6 +313,8 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneTask = nil
         tuneLoadTask?.cancel()
         tuneLoadTask = nil
+        futureTuneTask?.cancel()
+        futureTuneTask = nil
         // Only one tuner at a time: whatever was previewing before yields.
         enginePlayer?.stop()
         keepalive.stop()
@@ -274,6 +337,8 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneTask = nil
         tuneLoadTask?.cancel()
         tuneLoadTask = nil
+        futureTuneTask?.cancel()
+        futureTuneTask = nil
         keepalive.stop()
         enginePlayer?.stop()
         enginePlayer = nil

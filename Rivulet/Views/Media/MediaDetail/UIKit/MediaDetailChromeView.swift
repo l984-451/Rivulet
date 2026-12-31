@@ -548,6 +548,7 @@ final class MediaDetailChromeView: UIView {
             }
             let extra = await extraRatings
             if !extra.isEmpty { fetched.ratings = MediaRating.ordered(fetched.ratings + extra) }
+            let shown = fetched
             await MainActor.run {
                 defer { self.finishLoad(token) }
                 guard self.loadToken == token else { return }
@@ -559,9 +560,22 @@ final class MediaDetailChromeView: UIView {
                 self.detail = fetched
                 self.resolvedGenres = genres
                 self.applyDetail(item: item, detail: fetched)
+                if needsWorker, extra.isEmpty { self.loadLateRatings(for: shown, item: item, token: token) }
                 // A show's or season's Versions are its Play episode's, loaded with that episode.
                 if item.kind != .show, item.kind != .season { self.loadCopies(of: fetched, token: token) }
             }
+        }
+    }
+
+    /// The Worker's scores when they missed the capped read: the row then shows the source chosen in
+    /// Appearance instead of staying on the fallback.
+    private func loadLateRatings(for detail: MediaItemDetail, item: MediaItem, token: UInt64) {
+        Task { [weak self] in
+            let extra = await RatingsClient.shared.ratings(for: detail)
+            guard let self, !extra.isEmpty, self.loadToken == token, var current = self.detail else { return }
+            current.ratings = MediaRating.ordered(current.ratings + extra)
+            self.detail = current
+            self.rebuildQualityRow(item: item, detail: current)
         }
     }
 

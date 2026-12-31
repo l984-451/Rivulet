@@ -85,13 +85,8 @@ actor RatingsClient {
     /// task of their own that giving up does not cancel, so a slow answer still reaches the cache.
     func ratings(for detail: MediaItemDetail, within seconds: Double) async -> [MediaRating] {
         let fetch = Task { await self.ratings(for: detail) }
-        return await withTaskGroup(of: [MediaRating]?.self) { group in
-            group.addTask { await fetch.value }
-            group.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? []
-        }
+        // Not a task group: it would wait for `fetch.value`, then drop the scores as too late.
+        return await WatchTogetherSession.within(.seconds(seconds)) { await fetch.value } ?? []
     }
 
     private struct Payload: Decodable {

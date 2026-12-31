@@ -52,4 +52,31 @@ final class RatingsTMDBFallbackTests: XCTestCase {
         XCTAssertNil(junk)
         XCTAssertNil(badOwn)
     }
+
+    // MARK: - The capped read
+
+    private var movie: MediaItemDetail {
+        let item = MediaItem(
+            ref: MediaItemRef(providerID: "jellyfin:a", itemID: "m"), kind: .movie, title: "M", sortTitle: nil,
+            overview: nil, year: nil, runtime: nil, parentRef: nil, grandparentRef: nil,
+            episodeNumber: nil, seasonNumber: nil, childProgress: nil,
+            userState: MediaUserState(isPlayed: false, viewOffset: 0, isFavorite: false, lastViewedAt: nil),
+            artwork: MediaArtwork(poster: nil, backdrop: nil, thumbnail: nil, logo: nil),
+            parentArtwork: nil, grandparentArtwork: nil)
+        return MediaItemDetail(item: item, tagline: nil, genres: [], studios: [], cast: [], directors: [], writers: [],
+                               chapters: [], mediaSources: [], trailerURL: nil, contentRating: nil,
+                               nextEpisode: nil, collections: [], externalIDs: ["imdb": "tt0133093"])
+    }
+
+    /// A slow Worker used to hold the detail page until it answered, and its scores were then dropped.
+    func test_cappedRead_returnsAtItsLimit() async {
+        let client = RatingsClient(baseURL: URL(string: "https://example.invalid")!) { _, _ in
+            try? await Task.sleep(for: .seconds(4))
+            return nil
+        }
+        let start = ContinuousClock.now
+        let scores = await client.ratings(for: movie, within: 0.2)
+        XCTAssertTrue(scores.isEmpty)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
+    }
 }

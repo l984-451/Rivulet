@@ -304,7 +304,14 @@ final class PlexSignInViewController: UIViewController {
         tile.layer.cornerRadius = 16
         tile.layer.cornerCurve = .continuous
         tile.translatesAutoresizingMaskIntoConstraints = false
-        let code = UIImageView(image: QRCodeImage.make(text, side: 200, scale: traitCollection.displayScale))
+        let code = UIImageView()
+        let scale = traitCollection.displayScale
+        // CoreImage's first render can block for seconds on older Apple TVs.
+        Task {
+            code.image = await Task.detached(priority: .userInitiated) {
+                QRCodeImage.make(text, side: 200, scale: scale)
+            }.value
+        }
         code.contentMode = .center
         code.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(code)
@@ -341,7 +348,7 @@ private extension UIColor {
 /// A QR code from CoreImage's generator, scaled by a whole number with nearest
 /// sampling so every module lands on pixels. The generator's extent includes a
 /// one-module quiet zone, so the image is at most `side` across.
-enum QRCodeImage {
+nonisolated enum QRCodeImage {
     static func make(_ text: String, side: CGFloat, scale: CGFloat) -> UIImage? {
         let generator = CIFilter.qrCodeGenerator()
         generator.message = Data(text.utf8)

@@ -13,8 +13,8 @@
 //
 //  When the viewer Selects the channel that is previewing, the session is
 //  handed to the full-screen player via `takeHandoff` instead of tuning a
-//  second time — no double tuner grab, no audio stutter. Rendering goes
-//  through `AetherVideoSurfaceView` only (CLAUDE.md rule).
+//  second time — no double tuner grab, no audio stutter. All video output
+//  goes through a single shared `AetherVideoSurfaceView` render surface.
 //
 
 import SwiftUI
@@ -41,9 +41,9 @@ final class GuideEmbeddedPreview: ObservableObject {
 
     /// The channel whose stream has actually started playing in the embedded
     /// box — set the moment a load succeeds, cleared whenever the preview
-    /// stops, re-tunes, or hands the session away. The guide's info bar uses
-    /// it to fade its little artwork band in only after real playback begins
-    /// (2s dwell, dissolve), never during a tune's loading window.
+    /// stops, re-tunes, or hands the session away. The guide uses it to gate
+    /// the crisp top-left artwork, which fades in only after real playback
+    /// begins (2s dwell, 2.5s dissolve), never during a tune's loading window.
     @Published private(set) var playingChannelID: String?
 
     /// The focused programme's artwork URL while its stream loads. While set,

@@ -147,10 +147,9 @@ struct GuideLayoutView: View {
     @State private var incomingBackdropImage: UIImage?
     @State private var backdropProgress: Double = 1
 
-    /// The crisp top-left artwork's dissolve state — the ritual the retired
-    /// info-bar band wore: 0 while the focused channel is still tuning, 1 once
-    /// its stream has been playing for the 2s dwell and the 2.5s fade has run.
-    /// Only live-playing tiles ever show it.
+    /// The crisp top-left artwork's dissolve state: 0 while the focused
+    /// channel is still tuning, 1 once its stream has been playing for the
+    /// 2s dwell and the 2.5s fade has run. Only live-playing tiles show it.
     @State private var liveArtOpacity: Double = 0
     @State private var liveArtFadeTask: Task<Void, Never>?
 
@@ -161,12 +160,11 @@ struct GuideLayoutView: View {
         embeddedPreview.playingChannelID != nil && embeddedPreview.playingChannelID == focusedChannel?.id
     }
 
-    /// Drives the crisp top-left artwork's dissolve — the same ritual the
-    /// retired info-bar band wore: once the channel has been playing for 2s,
-    /// the artwork fades in over 2.5s; stopping (focus move to a non-live tile,
-    /// a re-tune, leaving the guide) hides it immediately. A re-appear with
-    /// playback already running — e.g. Back from full screen — shows it at
-    /// once, with no repeat of the entrance ritual.
+    /// Drives the crisp top-left artwork's dissolve: once the channel has
+    /// been playing for 2s, the artwork fades in over 2.5s; stopping (focus
+    /// move to a non-live tile, a re-tune, leaving the guide) hides it
+    /// immediately. Re-appearing with playback already running — e.g. Back
+    /// from full screen — shows the artwork at once, without replaying the fade.
     private func scheduleLiveArtDissolve(playing: Bool, animated: Bool = true) {
         liveArtFadeTask?.cancel()
         liveArtFadeTask = nil
@@ -275,9 +273,8 @@ struct GuideLayoutView: View {
         .ignoresSafeArea()
         .onAppear(perform: setupStartTime)
         // The crisp top-left artwork only exists for live-playing tiles, and
-        // only once the stream has run for the 2s dwell — the ritual the
-        // retired info-bar band wore. A re-appear with playback already
-        // running (Back from full screen) shows it at once.
+        // only once the stream has run for the 2s dwell. A re-appear with
+        // playback already running (Back from full screen) shows it at once.
         .onAppear { scheduleLiveArtDissolve(playing: livePreviewPlaying, animated: false) }
         .onChange(of: livePreviewPlaying) { _, playing in scheduleLiveArtDissolve(playing: playing) }
         .task {
@@ -330,8 +327,8 @@ struct GuideLayoutView: View {
         }
         .onDisappear {
             // Leaving the guide (another tab, a full-screen page) ends the
-            // corner player. Opening the player takes the session first, so
-            // this never stops a channel that is being handed back.
+            // corner player and the embedded preview. Opening the player takes
+            // the session first, so this never stops a channel being handed back.
             liveArtFadeTask?.cancel()
             liveArtFadeTask = nil
             miniSession?.stop()
@@ -494,10 +491,9 @@ struct GuideLayoutView: View {
         return backdropImage(image)
             .frame(width: width, height: height)
             .clipped()
-            // The light blur this artwork wore before the liquid-glass pass:
-            // enough to soften artwork that carries its own text (logos,
-            // titles) so the info text stays readable on top, without melting
-            // it into the backdrop.
+            // A light blur: enough to soften artwork that carries its own
+            // text (logos, titles) so the info text stays readable on top,
+            // without melting it into the backdrop.
             .blur(radius: 5, opaque: false)
             .mask(
                 LinearGradient(colors: [.white, .clear],

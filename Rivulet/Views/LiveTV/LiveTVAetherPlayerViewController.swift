@@ -869,7 +869,6 @@ final class LiveTVAetherPlayerViewController: UIViewController {
         nativeLegibleGroup = nil
         resetNativeLegibleState()
         subtitleModel.update(cues: [])
-        NSLog("VC UNBIND F id=\(ObjectIdentifier(engineSurfaceView).hashValue)")
         aether.unbind(view: engineSurfaceView)
         // The next surface (a multiview tile) fits its picture.
         aether.fillsScreen = false

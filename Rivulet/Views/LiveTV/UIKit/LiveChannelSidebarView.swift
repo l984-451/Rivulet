@@ -189,7 +189,8 @@ final class LiveChannelSidebarView: UIView {
 
         // Each guide sits in the gap between two columns, so a move across
         // the gap meets it before any row. Enabled only while focus is on the
-        // side it leads away from.
+        // side it leads away from. Half the gap: a focused row grows into it,
+        // and a guide the row overlaps is skipped.
         for (guide, anchor) in [(groupsExit, channels.leadingAnchor),
                                 (scheduleEntry, channels.trailingAnchor),
                                 (scheduleExit, scheduleColumn.leadingAnchor)] {
@@ -198,7 +199,7 @@ final class LiveChannelSidebarView: UIView {
             NSLayoutConstraint.activate([
                 guide.topAnchor.constraint(equalTo: topAnchor),
                 guide.bottomAnchor.constraint(equalTo: bottomAnchor),
-                guide.widthAnchor.constraint(equalToConstant: Metrics.contentInset),
+                guide.widthAnchor.constraint(equalToConstant: Metrics.contentInset / 2),
                 guide === scheduleEntry
                     ? guide.trailingAnchor.constraint(equalTo: anchor)
                     : guide.leadingAnchor.constraint(equalTo: anchor),

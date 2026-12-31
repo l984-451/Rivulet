@@ -394,6 +394,25 @@ nonisolated struct PlexMedia: Codable, Sendable {
     var iso: PlexLenientText? = nil
 }
 
+nonisolated extension KeyedDecodingContainer {
+    /// Skips `Media` with no `id`: Plex Discover's streaming offers (text `Part` ids), which rejected
+    /// the whole title. A server's file always has one. Synthesized decoders pick this overload up.
+    func decodeIfPresent(_ type: [PlexMedia].Type, forKey key: Key) throws -> [PlexMedia]? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        return try decode([PlexFileMedia].self, forKey: key).compactMap(\.media)
+    }
+}
+
+private nonisolated struct PlexFileMedia: Decodable {
+    let media: PlexMedia?
+    private enum CodingKeys: String, CodingKey { case id }
+
+    init(from decoder: Decoder) throws {
+        let isFile = try decoder.container(keyedBy: CodingKeys.self).contains(.id)
+        media = isFile ? try PlexMedia(from: decoder) : nil
+    }
+}
+
 /// A string or a number as text; any other shape is nil rather than a failed decode.
 nonisolated struct PlexLenientText: Codable, Sendable {
     let value: String?

@@ -36,4 +36,30 @@ final class PlexDiscoverDecodingTests: XCTestCase {
         XCTAssertEqual(wrapper.MediaContainer.Metadata?.first?.Genre?.compactMap(\._id), [17, 18])
         XCTAssertEqual(wrapper.MediaContainer.Metadata?.first?.Genre?.first?.idString, "17")
     }
+
+    /// A title Plex streams itself carries a `Media` with no `id` and text `Part` ids.
+    func test_discoverStreamingMedia_isDropped() throws {
+        let json = """
+        {"MediaContainer":{"size":1,"Metadata":[
+          {"ratingKey":"5d77682785719b001f3a0d8e","type":"movie","title":"Harry Potter","year":2001,
+           "Media":[{"bitrate":9350,"container":"mp4","protocol":"hls","url":"https://example.com/main.m3u8",
+             "Part":[{"id":"659de900e93b86d9510a0300","key":"/library/parts/x",
+               "Stream":[{"id":"eng","streamType":3}]}]}]}]}}
+        """
+        let wrapper = try JSONDecoder().decode(PlexMediaContainerWrapper.self, from: Data(json.utf8))
+        let meta = try XCTUnwrap(wrapper.MediaContainer.Metadata?.first)
+        XCTAssertEqual(meta.year, 2001)
+        XCTAssertEqual(meta.Media?.count, 0)
+    }
+
+    /// A server's files are kept, and survive the round trip through the cache.
+    func test_serverMedia_isKept() throws {
+        let json = """
+        {"ratingKey":"101","Media":[{"id":7,"Part":[{"id":8,"key":"/library/parts/8/file.mkv"}]}]}
+        """
+        let meta = try JSONDecoder().decode(PlexMetadata.self, from: Data(json.utf8))
+        let again = try JSONDecoder().decode(PlexMetadata.self, from: JSONEncoder().encode(meta))
+        XCTAssertEqual(again.Media?.map(\.id), [7])
+        XCTAssertNil(try JSONDecoder().decode(PlexMetadata.self, from: Data("{}".utf8)).Media)
+    }
 }

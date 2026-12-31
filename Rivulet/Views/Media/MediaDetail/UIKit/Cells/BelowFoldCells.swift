@@ -10,6 +10,8 @@ import UIKit
 
 final class EpisodeCollectionCell: UICollectionViewCell {
     static let reuseID = "EpisodeCollectionCell"
+    /// Trailers are taller and get their own pool: a card that changes height keeps the wrong focus growth.
+    static let trailerReuseID = "EpisodeCollectionCell.trailer"
     private let episodeView = EpisodeCell()
     /// Fires when the thumb or description gains focus, including moves within the row,
     /// which the collection's didUpdateFocus misses. Drives season-pill tracking.
@@ -50,6 +52,10 @@ final class EpisodeCollectionCell: UICollectionViewCell {
         episodeView.configure(searchResult: item)
     }
 
+    func configure(upcoming: UpcomingEpisode, fallbackArt: URL?) {
+        episodeView.configure(upcoming: upcoming, fallbackArt: fallbackArt)
+    }
+
     /// Search's row focuses this cell as one target; the detail rail focuses the card's parts.
     private var isSearchTile = false
 
@@ -61,7 +67,7 @@ final class EpisodeCollectionCell: UICollectionViewCell {
 
     /// Search's row tile: the rail's card with its description, as tall as the rail's.
     static let searchTile = MediaRowMetrics.Tile(
-        art: CGSize(width: EpisodeCell.cardWidth, height: EpisodeCell.thumbHeight + 190), growth: .zero)
+        art: CGSize(width: EpisodeCell.cardWidth, height: EpisodeCell.thumbHeight + EpisodeCell.textBlockHeight), growth: .zero)
 
     /// Trailers render with the SAME episode card so the two rows match exactly.
     func configure(trailer: BelowFoldTrailer) {
@@ -296,9 +302,9 @@ final class CastCollectionCell: UICollectionViewCell {
 
 final class BelowFoldSectionHeader: UICollectionReusableView {
     static let reuseID = "BelowFoldSectionHeader"
-    /// Baseline above the first row's frame top, measured on device (tvOS 27): a card
-    /// frame carries 20 of focus reserve, so the artwork sits 34.5 below. Cast circles have none beyond 20 above.
-    static let cardBaseline: CGFloat = 14.5
+    /// Baseline above the header's bottom, which sits 8 above a card row's frame (negative: below it).
+    /// Apple's rests 21 above the artwork, 20 under the frame top (tvOS 27, Ted Lasso and F1 on device).
+    static let cardBaseline: CGFloat = -7
     static let castBaseline: CGFloat = 41.5
     private let titleLabel = UILabel()
     private var baselineConstraint: NSLayoutConstraint!
@@ -307,7 +313,7 @@ final class BelowFoldSectionHeader: UICollectionReusableView {
         super.init(frame: frame)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = MediaRowMetrics.headerFont
-        titleLabel.textColor = MediaRowMetrics.headerColor
+        titleLabel.textColor = MediaRowMetrics.pageHeaderColor
         addSubview(titleLabel)
         baselineConstraint = titleLabel.lastBaselineAnchor.constraint(equalTo: bottomAnchor, constant: -Self.cardBaseline)
         NSLayoutConstraint.activate([
@@ -323,16 +329,40 @@ final class BelowFoldSectionHeader: UICollectionReusableView {
         titleLabel.text = title
         baselineConstraint.constant = -baseline
     }
+
+    /// The title's text, not the label's full width.
+    var textFrame: CGRect {
+        CGRect(origin: titleLabel.frame.origin,
+               size: CGSize(width: titleLabel.intrinsicContentSize.width, height: titleLabel.frame.height))
+    }
+
+    /// How far the title sits above its rest, over a focused card (`BelowFoldCollectionView.updateHeaderLift`).
+    var lift: CGFloat = 0 {
+        didSet { titleLabel.transform = CGAffineTransform(translationX: 0, y: -lift) }
+    }
+
+    /// The title's opacity. Not the view's own: UIKit rewrites that from layout attributes on every relayout.
+    var titleAlpha: CGFloat = 1 {
+        didSet { titleLabel.alpha = titleAlpha }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        lift = 0
+        titleAlpha = 1
+    }
 }
 
 // MARK: - Season divider
 
-/// An unfocusable season boundary in the episode rail: a broken hairline with a chip ("S3", "SP").
+/// An unfocusable boundary in the episode rail: a broken hairline with a chip ("S3", "SP"), or a
+/// calendar where the episodes that have not aired begin.
 final class SeasonDividerCell: UICollectionViewCell {
     static let reuseID = "SeasonDividerCell"
     /// Wide enough that the chip is fully off screen when the next season's
     /// first episode rests on the 80 pt margin.
     static let cardWidth: CGFloat = 140
+    static let upcomingWidth: CGFloat = 40
 
     private let topLine = UIView()
     private let bottomLine = UIView()
@@ -374,6 +404,12 @@ final class SeasonDividerCell: UICollectionViewCell {
 
     func configure(label: String) {
         chip.text = label
+    }
+
+    func configureUpcoming() {
+        let icon = UIImage(systemName: "calendar", withConfiguration: UIImage.SymbolConfiguration(font: chip.font))?
+            .withTintColor(.white, renderingMode: .alwaysOriginal)
+        chip.attributedText = icon.map { NSAttributedString(attachment: NSTextAttachment(image: $0)) }
     }
 }
 

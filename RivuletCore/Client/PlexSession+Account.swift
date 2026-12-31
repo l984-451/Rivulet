@@ -9,6 +9,9 @@ extension PlexSession {
     func installProfileHooks() {
         PlexUserProfileManager.onProfileChanged = { [weak self] in
             guard let self else { return }
+            // The queue reports progress with whichever token is current.
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
             contentSessionChanged()
             // Locked: nothing loads, and the last profile's rows must not stay up.
             if !isConfigured { clearContent() }
@@ -29,12 +32,18 @@ extension PlexSession {
             await PlexUserProfileManager.shared.fetchHomeUsers()
         }
         let before = auth.selectedServerURL
-        await auth.verifyAndFixConnection()
+        await auth.verifyAndFixConnection(settle: false)
         let moved = auth.selectedServerURL != before
         if moved {
             await authChanged()
         } else if auth.isConnected, await flushOfflineProgress() {
             await watchStateDidChange()
+        }
+        // Content loads from the first address that answered; the best one can take a LAN timeout.
+        Task {
+            let first = auth.selectedServerURL
+            await auth.settleConnection()
+            if auth.selectedServerURL != first { await authChanged() }
         }
     }
 

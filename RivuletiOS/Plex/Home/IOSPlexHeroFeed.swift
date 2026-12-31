@@ -3,15 +3,19 @@
 
 import SwiftUI
 
-/// A hero carousel over a stack of rows: Home, and a library's Recommended page.
+/// A hero carousel over a stack of rows: Home, a library's Recommended page, and Discover.
 /// The caller applies `iosPlexHeroChrome` with the same `heroItems` so the bar steps aside for the hero.
-struct IOSPlexHeroFeed: View {
+struct IOSPlexHeroFeed<Below: View>: View {
     let rows: [MediaHub]
     let heroItems: [MediaItem]
     var banners: [BrowseStore.FailedServer] = []
     let refresh: () async -> Void
     /// The hero's own lists (trending, watchlist) have arrived, so its first page will not change.
     var heroSettled = true
+    /// Home's Year in Review card, under Continue Watching.
+    var showsYearInReview = false
+    /// Under the hub rows: Discover's own rows, which aren't hubs.
+    @ViewBuilder let below: Below
     @EnvironmentObject private var browse: BrowseStore
     @Environment(\.displayScale) private var displayScale
     @Environment(\.launchHeroReady) private var launchHeroReady
@@ -21,6 +25,8 @@ struct IOSPlexHeroFeed: View {
     /// Hero pages drawn so far, until the launch splash has been told.
     @State private var shownHeroPages: Set<MediaItemRef> = []
     @State private var toldLaunch = false
+    @State private var openYearInReview: YearInReviewSession?
+    @State private var yearInReviewOnHome: YearInReviewSession?
 
     var body: some View {
         let hero = !heroItems.isEmpty
@@ -28,22 +34,29 @@ struct IOSPlexHeroFeed: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 30) {
                     if hero {
+                        // The scroll view keeps the top safe area (so pull to refresh sits below the bar);
+                        // only the hero reaches up under it.
                         IOSPlexHomeHero(items: heroItems, size: fullSize(proxy), bleed: proxy.safeAreaInsets,
                                         selection: $heroSelection,
                                         onPageShown: toldLaunch ? nil : { _ = shownHeroPages.insert($0) })
+                            .padding(.top, -proxy.safeAreaInsets.top)
                     }
                     ForEach(banners) { IOSServerFailureBanner(failure: $0) }
+                    if showsYearInReview, !rows.contains(where: { $0.id == browse.continueWatchingHub?.id }) {
+                        yearInReviewCard
+                    }
                     ForEach(rows) { hub in
                         if hub.id == FavoriteChannelsRow.identifier {
                             IOSFavoriteChannelsRow()
                         } else {
                             IOSPlexShelfView(hub: hub)
                         }
+                        if showsYearInReview, hub.id == browse.continueWatchingHub?.id { yearInReviewCard }
                     }
+                    below
                 }
                 .padding(.bottom, 24)
             }
-            .ignoresSafeArea(edges: hero ? .top : [])
             .onScrollGeometryChange(for: Bool.self) { scroll in
                 scroll.contentOffset.y + scroll.contentInsets.top < IOSPlexHomeHero.height(for: fullSize(proxy)) - 120
             } action: { _, under in heroUnderBar = under }
@@ -60,6 +73,19 @@ struct IOSPlexHeroFeed: View {
             }
             .iosPlexAmbient(hero ? heroItems.first { $0.ref == heroSelection } ?? heroItems.first : nil)
         }
+        .loadsYearInReview(into: $yearInReviewOnHome, when: showsYearInReview)
+        // The pages' full-screen backdrops are slow the first time; load them before they open.
+        .task(id: yearInReviewOnHome?.id) {
+            guard let art = yearInReviewOnHome?.artwork else { return }
+            for url in art.backdrops + art.posters { _ = await IOSArtworkCache.shared.image(for: url) }
+        }
+        .fullScreenCover(item: $openYearInReview) { session in
+            YearInReviewPages(session: session) { IOSPlexImage(url: $0) }
+        }
+    }
+
+    private var yearInReviewCard: some View {
+        YearInReviewCard(session: $yearInReviewOnHome, margin: IOSShelfGeometry.leading) { openYearInReview = $0 }
     }
 
     /// Warms the hero pages' logos and art at the size the hero requests.
@@ -76,6 +102,14 @@ struct IOSPlexHeroFeed: View {
 
     private func fullSize(_ proxy: GeometryProxy) -> CGSize {
         CGSize(width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.top)
+    }
+}
+
+extension IOSPlexHeroFeed where Below == EmptyView {
+    init(rows: [MediaHub], heroItems: [MediaItem], banners: [BrowseStore.FailedServer] = [],
+         refresh: @escaping () async -> Void, heroSettled: Bool = true, showsYearInReview: Bool = false) {
+        self.init(rows: rows, heroItems: heroItems, banners: banners, refresh: refresh, heroSettled: heroSettled,
+                  showsYearInReview: showsYearInReview, below: { EmptyView() })
     }
 }
 

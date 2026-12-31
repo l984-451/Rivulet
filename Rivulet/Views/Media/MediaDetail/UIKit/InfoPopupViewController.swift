@@ -15,7 +15,7 @@ struct InfoPopupCardLayout {
     let insetBottom: CGFloat
 
     /// Breathing room for content scrolling in and out of the card's edges.
-    private static let scrollInsetTop: CGFloat = 8
+    static let scrollInsetTop: CGFloat = 8
     private static let scrollInsetBottom: CGFloat = 72
 
     static func make(contentHeight: CGFloat, pad: CGFloat, screenHeight: CGFloat) -> InfoPopupCardLayout {
@@ -100,6 +100,7 @@ final class InfoPopupViewController: UIViewController {
 
         // Match the carousel detail's left margin so the popup padding feels native.
         let pad: CGFloat = PreviewCarouselGeometry.expandedChromeInset
+        let topPad = descriptionTopPad ?? pad
         var constraints: [NSLayoutConstraint] = [
             card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -128,7 +129,7 @@ final class InfoPopupViewController: UIViewController {
             cardHeight = card.heightAnchor.constraint(equalToConstant: 320)
             constraints += [
                 cardHeight,
-                scroll.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: pad),
+                scroll.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: topPad),
                 scroll.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor, constant: pad),
                 scroll.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor, constant: -pad),
                 scroll.bottomAnchor.constraint(equalTo: blur.contentView.bottomAnchor, constant: -pad),
@@ -171,6 +172,13 @@ final class InfoPopupViewController: UIViewController {
                 }
             )
         }
+    }
+
+    /// Apple anchors the description popup's title cap 70.5 below the card top, not at the side padding.
+    private var descriptionTopPad: CGFloat? {
+        guard cardWidth == Self.descriptionSize.width, fixedHeight == Self.descriptionSize.height else { return nil }
+        let title = InfoPopupContent.descriptionTitleFont
+        return 70.5 - InfoPopupCardLayout.scrollInsetTop - (title.ascender - title.capHeight)
     }
 
     /// Left/Right, for content that pages sideways (the ratings popup's reviews). Set before presenting.
@@ -256,17 +264,36 @@ final class InfoPopupViewController: UIViewController {
 
 enum InfoPopupContent {
 
-    /// Title + genre line + full body (the About "description" popup).
+    static let descriptionTitleFont = UIFont.systemFont(ofSize: 31, weight: .bold)
+
+    /// Title + genre line + full body (the About "description" popup). Spaced by baselines as
+    /// Apple's is: title to genre 48.5, genre to body 66, body to body 32; no genre, title to body 66.
     static func description(title: String, subtitle: String?, body: String?) -> UIView {
-        let stack = verticalStack(spacing: 10)
-        stack.addArrangedSubview(label(title, size: 31, weight: .bold, color: .white, lines: 2))
+        let stack = verticalStack(spacing: 0)
+        let titleFont = descriptionTitleFont
+        let textFont = UIFont.systemFont(ofSize: 25, weight: .medium)
+        let titleLabel = label(title, size: 31, weight: .bold, color: .white, lines: 2)
+        stack.addArrangedSubview(titleLabel)
+        var above = titleLabel
+        var aboveFont = titleFont
+        let baselines: CGFloat = 66
         if let subtitle, !subtitle.isEmpty {
-            let s = label(subtitle, size: 20, weight: .medium, color: .white.withAlphaComponent(0.6), lines: 1)
+            let s = label(subtitle, size: 25, weight: .medium, color: .white.withAlphaComponent(0.65), lines: 1)
             stack.addArrangedSubview(s)
-            stack.setCustomSpacing(20, after: s)
+            stack.setCustomSpacing(48.5 + titleFont.descender - textFont.ascender, after: above)
+            above = s
+            aboveFont = textFont
         }
         if let body, !body.isEmpty {
-            stack.addArrangedSubview(label(body, size: 24, weight: .regular, color: .white.withAlphaComponent(0.9), lines: 0))
+            let paragraph = NSMutableParagraphStyle()
+            let bodyFont = UIFont.systemFont(ofSize: 25, weight: .regular)
+            paragraph.lineSpacing = 32 - bodyFont.lineHeight
+            let text = UILabel()
+            text.numberOfLines = 0
+            text.attributedText = NSAttributedString(string: body, attributes: [
+                .font: bodyFont, .foregroundColor: UIColor.white.withAlphaComponent(0.52), .paragraphStyle: paragraph])
+            stack.addArrangedSubview(text)
+            stack.setCustomSpacing(baselines + aboveFont.descender - bodyFont.ascender, after: above)
         }
         return stack
     }
@@ -348,7 +375,10 @@ enum InfoPopupContent {
             // Seasons (and some shows) carry no synopsis of their own on Plex,
             // which left the popup showing only the title. Say so rather than
             // render a blank card.
-            let placeholder = label(String(localized: "No information found on Plex."), size: 24, weight: .regular,
+            let emptyMessage = detail.item.isMetadataOnly
+                ? String(localized: "No description available.")
+                : String(localized: "No information found on Plex.")
+            let placeholder = label(emptyMessage, size: 24, weight: .regular,
                                      color: .white.withAlphaComponent(0.5), lines: 0)
             stack.addArrangedSubview(placeholder)
             stack.setCustomSpacing(22, after: placeholder)
@@ -360,54 +390,12 @@ enum InfoPopupContent {
             stack.addArrangedSubview(RatingsGridView.row(detail.ratings))
         }
 
-        let source = detail.primarySource
-        let isContainer = detail.item.kind == .season || detail.item.kind == .show
-
-        // Information
-        var info: [(String, String)] = []
-        if let y = detail.item.year { info.append((String(localized: "Released"), "\(y)")) }
-        // Containers have no runtime; surface episode count + watched progress,
-        // which is the useful "info" for a season/show.
-        if isContainer, let progress = detail.item.childProgress, progress.total > 0 {
-            info.append((String(localized: "Episodes"), "\(progress.total)"))
-            info.append((String(localized: "Watched"), String(localized: "\(progress.played) of \(progress.total)")))
+        // The rows are shared with the Mac and iOS info sheets (TitleInfoSections).
+        let runtime = detail.item.runtime.flatMap { $0 > 0 ? runtimeString($0) : nil }
+        for section in TitleInfoSections.sections(detail: detail, source: detail.primarySource, runtimeText: runtime,
+                                                  languageName: { InfoColumnsView.languageName($0) }) {
+            addSection(title: section.title, rows: section.rows.map { ($0.label, $0.value) }, to: stack)
         }
-        if let rt = detail.item.runtime, rt > 0 { info.append((String(localized: "Run Time"), runtimeString(rt))) }
-        if let r = detail.contentRating, !r.isEmpty { info.append((String(localized: "Rated"), r)) }
-        if let region = detail.regionOfOrigin, !region.isEmpty { info.append((String(localized: "Region of Origin"), region)) }
-        let video = [source?.resolutionBadge, source?.videoTracks.first.flatMap { VersionPicker.codecName($0.codec) }]
-            .compactMap { $0 }
-        if !video.isEmpty { info.append((String(localized: "Video"), video.joined(separator: " · "))) }
-        if let ratio = source?.aspectRatioLabel { info.append((String(localized: "Aspect Ratio"), ratio)) }
-        addSection(title: String(localized: "Information"), rows: info, to: stack)
-
-        // Languages
-        var langs: [(String, String)] = []
-        if let first = source?.audioTracks.first, let n = InfoColumnsView.languageName(first.language) {
-            langs.append((String(localized: "Original Audio"), n))
-        }
-        if let audio = source?.audioTracks, !audio.isEmpty {
-            let summary = audioSummary(audio)
-            if !summary.isEmpty { langs.append((String(localized: "Audio"), summary)) }
-        }
-        if let subs = source?.subtitleTracks, !subs.isEmpty {
-            let names = uniqueOrdered(subs.compactMap { t -> String? in
-                guard let n = InfoColumnsView.languageName(t.language) else { return nil }
-                return t.isHearingImpaired ? "\(n) (SDH)" : n
-            })
-            if !names.isEmpty { langs.append((String(localized: "Subtitles"), names.joined(separator: ", "))) }
-        }
-        addSection(title: String(localized: "Languages"), rows: langs, to: stack)
-
-        // Accessibility
-        var access: [(String, String)] = []
-        if source?.subtitleTracks.contains(where: { $0.isHearingImpaired }) ?? false {
-            access.append(("SDH", String(localized: "Subtitles for the deaf and hard of hearing (SDH) refer to subtitles in the original language with the addition of relevant non-dialogue information.")))
-        }
-        if source?.audioTracks.contains(where: { ($0.title ?? $0.extendedTitle ?? "").localizedCaseInsensitiveContains("descri") }) ?? false {
-            access.append(("AD", String(localized: "Audio descriptions (AD) refer to a narration track describing what is happening on screen, to provide context for those who are blind or have low vision.")))
-        }
-        if !access.isEmpty { addSection(title: String(localized: "Accessibility"), rows: access, to: stack) }
         return stack
     }
 
@@ -464,52 +452,10 @@ enum InfoPopupContent {
 
     /// "English (Dolby Atmos, Dolby 5.1, AAC, AD), French (Canada) (…)" — group
     /// audio tracks by language and list each language's distinct formats.
-    private static func audioSummary(_ tracks: [AudioTrack]) -> String {
-        var byLang: [String: [String]] = [:]
-        var order: [String] = []
-        for t in tracks {
-            guard let name = InfoColumnsView.languageName(t.language) else { continue }
-            if byLang[name] == nil { byLang[name] = []; order.append(name) }
-            let fmt = audioFormat(t)
-            if !fmt.isEmpty, !(byLang[name]?.contains(fmt) ?? false) { byLang[name]?.append(fmt) }
-            if (t.title ?? t.extendedTitle ?? "").localizedCaseInsensitiveContains("descri"),
-               !(byLang[name]?.contains("AD") ?? false) { byLang[name]?.append("AD") }
-        }
-        return order.map { name in
-            let fmts = byLang[name] ?? []
-            return fmts.isEmpty ? name : "\(name) (\(fmts.joined(separator: ", ")))"
-        }.joined(separator: ", ")
-    }
-
-    private static func audioFormat(_ t: AudioTrack) -> String {
-        let codec = t.codec.lowercased()
-        let title = (t.extendedTitle ?? t.title ?? "").lowercased()
-        if title.contains("atmos") || (t.channelLayout ?? "").lowercased().contains("atmos") {
-            return "Dolby Atmos"
-        }
-        let layout = t.channelLayout ?? t.channels.map { $0 >= 6 ? "\($0 - 1).1" : ($0 >= 2 ? "Stereo" : "Mono") } ?? ""
-        let isDolby = (codec == "eac3" || codec == "ac3" || codec == "truehd")
-        if isDolby, !layout.isEmpty, layout != "Stereo", layout != "Mono" { return "Dolby \(layout)" }
-        switch codec {
-        case "aac": return "AAC"
-        case "dts", "dca": return "DTS"
-        case "truehd": return "Dolby TrueHD"
-        case "flac": return "FLAC"
-        case "ac3", "eac3": return layout.isEmpty ? "Dolby Digital" : "Dolby \(layout)"
-        default: return layout.isEmpty ? codec.uppercased() : layout
-        }
-    }
-
     private static func runtimeString(_ seconds: TimeInterval) -> String {
         let total = Int(seconds.rounded()); let h = total / 3600, m = (total % 3600) / 60
         if h > 0 { return m > 0 ? String(localized: "\(h) hr \(m) min") : String(localized: "\(h) hr") }
         return String(localized: "\(m) min")
-    }
-
-    private static func uniqueOrdered(_ values: [String]) -> [String] {
-        var seen = Set<String>(); var out: [String] = []
-        for v in values where !seen.contains(v) { seen.insert(v); out.append(v) }
-        return out
     }
 
     // MARK: helpers

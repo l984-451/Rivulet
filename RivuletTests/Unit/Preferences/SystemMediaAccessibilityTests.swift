@@ -42,4 +42,28 @@ final class SystemMediaAccessibilityTests: XCTestCase {
                                                               captionsAlwaysOn: true)
         XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: subtitles)?.id, 12)
     }
+
+    func test_settingsReadAndWriteTheStoredIntent_whileCaptionsAlwaysOn() {
+        let suite = UserDefaults(suiteName: "captionsStored")!
+        suite.removePersistentDomain(forName: "captionsStored")
+        let saved = TrackIntentStore.defaults
+        TrackIntentStore.defaults = suite
+        SystemMediaAccessibility.captionsAlwaysOnOverride = true
+        defer {
+            TrackIntentStore.defaults = saved
+            SystemMediaAccessibility.captionsAlwaysOnOverride = nil
+        }
+
+        let sdh = SubtitleIntent.track(language: TrackLanguage.device, forced: false, hearingImpaired: true, codec: nil)
+        TrackIntentStore.setSubtitles(mode: .off)
+        XCTAssertEqual(SubtitleMode.current, .off)
+        XCTAssertFalse(TrackIntentStore.subtitleSDH)
+        XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent, sdh)
+        TrackIntentStore.setSubtitles(mode: .forcedOnly)
+        XCTAssertEqual(SubtitleMode.current, .forcedOnly)
+        XCTAssertFalse(TrackIntentStore.subtitleSDH)
+        XCTAssertEqual(TrackIntentStore.subtitleIntent,
+                       .track(language: TrackLanguage.device, forced: true, hearingImpaired: false, codec: nil))
+        XCTAssertEqual(TrackIntentStore.effectiveSubtitleIntent, sdh)
+    }
 }

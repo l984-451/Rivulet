@@ -23,13 +23,28 @@ class LiveTVDataStore: ObservableObject {
 
     /// Current EPG data (channelId -> programs)
     @Published var epg: [String: [UnifiedProgram]] = [:] {
-        didSet { rememberEventSlots() }
+        didSet { epgGeneration += 1; rememberEventSlots() }
     }
+    /// Bumped on every guide write, so a merge built off the main actor can tell it went stale.
+    private(set) var epgGeneration = 0
 
     /// Channels whose guide has carried an event slot (a pregame block or "No
     /// game scheduled"), so a guide gap on one means no game is on. Kept
     /// because midweek the loaded window holds no such block.
     private(set) var eventSlotIds: Set<String> = []
+
+    /// When a full load last came back empty with every source failing, per provider set.
+    /// Automatic loads wait `epgFailureBackoff` after it: a server still building the guide
+    /// it was asked for would only be asked again.
+    private var lastEPGFailure: (at: Date, generation: Int)?
+    nonisolated static let epgFailureBackoff: TimeInterval = 5 * 60
+
+    /// Whether an automatic load holds off: the same sources failed within `epgFailureBackoff`.
+    nonisolated static func waitsAfterFailure(_ failure: (at: Date, generation: Int)?, generation: Int,
+                                              now: Date) -> Bool {
+        guard let failure, failure.generation == generation else { return false }
+        return now.timeIntervalSince(failure.at) < epgFailureBackoff
+    }
 
     /// End of the currently loaded EPG window. `fillGuide` moves it out to
     /// `epgMaxHoursAhead` after each `loadEPG`. nil until the first load completes.
@@ -151,6 +166,7 @@ class LiveTVDataStore: ObservableObject {
     private let recentsKey = "liveTVRecentChannelIds"
     private let eventSlotsKey = "liveTVEventSlotChannelIds"
     private let viewingsKey = "liveTVViewings"
+    private let eventSlotsFile = URL.cachesDirectory.appending(path: "liveTVEventSlots.json")
     let sourcesKey = "liveTVSourceConfigurations"
 
     // MARK: - Source Configuration (Persistable)
@@ -232,7 +248,7 @@ class LiveTVDataStore: ObservableObject {
         secureSavedM3USources()
         loadFavorites()
         recentChannelIds = userDefaults.stringArray(forKey: recentsKey) ?? []
-        eventSlotIds = Set(userDefaults.stringArray(forKey: eventSlotsKey) ?? [])
+        eventSlotIds = Self.loadEventSlots(from: eventSlotsFile, migrating: userDefaults, key: eventSlotsKey)
         viewings = userDefaults.data(forKey: viewingsKey)
             .flatMap { try? JSONDecoder().decode([LiveViewing].self, from: $0) } ?? []
         loadSavedSources()
@@ -300,13 +316,22 @@ class LiveTVDataStore: ObservableObject {
         }
     }
 
+    /// The fill waits this long after a load, so the far days never compete with the first paint.
+    nonisolated static let fillStartDelay: Duration = .seconds(30)
+
     /// Pulls the rest of the guide in half-day requests after the first
     /// window paints. Stops at the ceiling or on a failure; the next refresh
     /// starts it again.
     private func fillGuide() {
         guard fillTask == nil, !epg.isEmpty, playersHoldingGuideFill == 0 else { return }
         fillTask = Task { [weak self] in
-            while !Task.isCancelled, await self?.extendEPG() == true {}
+            try? await Task.sleep(for: Self.fillStartDelay)
+            // Rests as long as each chunk took, so a slow server is never asked back to back.
+            while !Task.isCancelled {
+                let started = ContinuousClock.now
+                guard await self?.extendEPG() == true else { break }
+                try? await Task.sleep(for: ContinuousClock.now - started)
+            }
             // A cancelled fill was already replaced by `loadEPG`, or paused for playback.
             if !Task.isCancelled { self?.fillTask = nil }
         }
@@ -906,11 +931,12 @@ class LiveTVDataStore: ObservableObject {
 
         // Probed together: a dead source's timeout no longer queues the others behind it.
         let probed = providers
-        let connected = await withTaskGroup(of: (String, Bool).self) { group in
+        typealias Answer = (connected: Bool, lastSync: Date?)
+        let answers = await withTaskGroup(of: (String, Answer).self) { group in
             for (id, provider) in probed {
-                group.addTask { (id, await provider.isConnected) }
+                group.addTask { (id, (await provider.isConnected, await provider.lastChannelFetch)) }
             }
-            return await group.reduce(into: [String: Bool]()) { $0[$1.0] = $1.1 }
+            return await group.reduce(into: [String: Answer]()) { $0[$1.0] = $1.1 }
         }
         // A newer run supersedes this one, so a slow probe cannot overwrite fresher state.
         guard run == sourceInfoRun else { return }
@@ -921,8 +947,8 @@ class LiveTVDataStore: ObservableObject {
                 sourceType: provider.sourceType,
                 displayName: provider.displayName,
                 channelCount: channelCounts[id] ?? 0,
-                isConnected: connected[id] ?? false,
-                lastSync: nil,  // TODO: Track last sync time
+                isConnected: answers[id]?.connected ?? false,
+                lastSync: answers[id]?.lastSync,
                 channelProfile: (provider as? IPTVProvider)?.channelProfile
             ))
         }
@@ -1067,6 +1093,12 @@ class LiveTVDataStore: ObservableObject {
 
     // MARK: - EPG Loading
 
+    /// Re-reads one source's guide from its server, past the provider's cache.
+    func refreshGuide(sourceID: String) async {
+        await providers[sourceID]?.discardGuideCache()
+        await loadEPG(startDate: Date(), hours: Self.refreshWindowHours, force: true)
+    }
+
     /// How far before now a full EPG load keeps programmes: the live player's
     /// timeline splits a stream's rewind window at the programmes it reaches
     /// into, and those have ended (`LiveTimelineLayout.maximumLookback`).
@@ -1074,8 +1106,13 @@ class LiveTVDataStore: ObservableObject {
 
     /// Load EPG for the specified time range. The provider fetch also reaches
     /// back `epgLookback`; the guide drops whatever ended before its timeline.
-    func loadEPG(startDate: Date = Date(), hours: Int = 24) async {
+    /// `force` (a user's refresh) skips the wait after a failed load.
+    func loadEPG(startDate: Date = Date(), hours: Int = 24, force: Bool = false) async {
         guard !providers.isEmpty, !channels.isEmpty else {
+            return
+        }
+        if !force, epg.isEmpty,
+           Self.waitsAfterFailure(lastEPGFailure, generation: providersGeneration, now: Date()) {
             return
         }
 
@@ -1114,6 +1151,7 @@ class LiveTVDataStore: ObservableObject {
         // the merge of every source's programs below does not, and is the part
         // that scales with the lineup.
         let channelsBySource = Dictionary(grouping: channels, by: { $0.sourceId })
+        let generation = providersGeneration
 
         // Detached for the same reason as loadChannels: `Task {}` would inherit
         // MainActor and put the EPG merge on the main thread.
@@ -1190,6 +1228,7 @@ class LiveTVDataStore: ObservableObject {
                 self.epgIssues = finalIssues
                 self.epgLoadedThrough = endDate
                 self.applyXMLTVChannelLogos(finalLogos)
+                self.lastEPGFailure = finalEPG.isEmpty && !finalIssues.isEmpty ? (Date(), generation) : nil
                 // See the note in loadChannels: an empty grid is not "fresh".
                 if !finalEPG.isEmpty { self.lastEPGLoad = Date(); self.lastFullEPGLoad = Date() }
             }
@@ -1250,8 +1289,15 @@ class LiveTVDataStore: ObservableObject {
             }
         }
         guard !isLoadingEPG, !Task.isCancelled else { return false }
+        // A big lineup's merge held the main actor for most of a second per chunk: build it
+        // off it, and merge again in place only if another write landed meanwhile.
+        let base = epg, incoming = newEPG, generation = epgGeneration
+        let merged = await Task.detached(priority: .utility) {
+            Self.merging(incoming, into: base, from: from, to: to)
+        }.value
+        guard !isLoadingEPG, !Task.isCancelled else { return false }
         // No banner on failure: the guide already on screen stays usable.
-        epg = Self.merging(newEPG, into: epg, from: from, to: to)
+        epg = generation == epgGeneration ? merged : Self.merging(incoming, into: epg, from: from, to: to)
         return answered > 0
     }
 
@@ -1292,12 +1338,14 @@ class LiveTVDataStore: ObservableObject {
             switch xmltv {
             case .httpError(let code):
                 return String(localized: "EPG server returned HTTP \(code)")
-            case .parseFailed:
+            case .parseFailed, .notXML:
                 return String(localized: "EPG data could not be parsed")
             case .tooLarge:
                 return String(localized: "EPG data is too large")
             }
         }
+
+        if error is BoundedDownload.TooLarge { return String(localized: "EPG data is too large") }
 
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
@@ -1621,14 +1669,37 @@ class LiveTVDataStore: ObservableObject {
             .sorted { key($0) < key($1) }
     }
 
+    /// Off the main actor: two regexes per programme held it for seconds on a big lineup.
     private func rememberEventSlots() {
-        let seen = epg.compactMap { id, programs in
-            eventSlotIds.contains(id) ? nil
-                : programs.contains { $0.isPregameBlock || $0.isEmptySlot } ? id : nil
+        let epg = epg, known = eventSlotIds
+        Task { [weak self] in
+            let seen = await Task.detached(priority: .utility) { Self.eventSlotChannels(in: epg, excluding: known) }.value
+            guard let self, !seen.isEmpty else { return }
+            eventSlotIds.formUnion(seen)
+            Self.saveEventSlots(eventSlotIds, to: eventSlotsFile)
         }
-        guard !seen.isEmpty else { return }
-        eventSlotIds.formUnion(seen)
-        userDefaults.set(Array(eventSlotIds), forKey: eventSlotsKey)
+    }
+
+    /// A file, because a big lineup's ids pass the size at which tvOS kills the app
+    /// for writing UserDefaults. Older builds' list moves over once.
+    nonisolated static func loadEventSlots(from file: URL, migrating defaults: UserDefaults, key: String) -> Set<String> {
+        var ids = (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: file))) ?? []
+        if let old = defaults.stringArray(forKey: key) {
+            ids.formUnion(old)
+            defaults.removeObject(forKey: key)
+            saveEventSlots(ids, to: file)
+        }
+        return ids
+    }
+
+    nonisolated static func saveEventSlots(_ ids: Set<String>, to file: URL) {
+        try? JSONEncoder().encode(ids).write(to: file, options: .atomic)
+    }
+
+    nonisolated static func eventSlotChannels(in epg: [String: [UnifiedProgram]], excluding known: Set<String>) -> [String] {
+        epg.compactMap { id, programs in
+            known.contains(id) ? nil : programs.contains { $0.isPregameBlock || $0.isEmptySlot } ? id : nil
+        }
     }
 
     func loadFavorites() {

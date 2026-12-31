@@ -19,15 +19,24 @@ struct IOSPlexDetailView: View {
     @State private var episodesSeasonKey: MediaItemRef?
     /// The picked season's own extras, shown with the show's.
     @State private var seasonExtras: [MediaItemDetail.Extra] = []
+    @State private var upcoming: [UpcomingEpisode] = []
+    @AppStorage(UpcomingEpisode.key) private var showsUpcoming = true
     @State private var related: [MediaItem] = []
     @State private var error: String?
     @State private var loadedRevision: Int?
-    @State private var summaryExpanded = false
+    @State private var showingInfo = false
+    /// The system's appearance, for the info sheet: the page itself is always dark.
+    @Environment(\.colorScheme) private var systemColorScheme
+    /// The synopsis at three lines and in full, to tell whether the three lines cut it off.
+    @State private var summaryHeight = (shown: CGFloat.zero, full: CGFloat.zero)
 
     private var shown: MediaItem { detail?.item ?? item }
 
-    /// A season opens its show: only the season picker shows one season.
-    init(item: MediaItem) { self.item = item.seasonShow ?? item }
+    /// A season opens its show: only the season picker shows one season. It starts on that season.
+    init(item: MediaItem) {
+        self.item = item.seasonShow ?? item
+        _seasonKey = State(initialValue: item.kind == .season ? item.ref : nil)
+    }
     private var isSeries: Bool { shown.kind == .show || shown.kind == .season }
     private var regular: Bool { sizeClass == .regular }
 
@@ -67,6 +76,11 @@ struct IOSPlexDetailView: View {
         }
         .task(id: seasonKey) { await loadEpisodes() }
         .task(id: seasonKey) { await loadSeasonExtras() }
+        // Turning the setting off runs it again, and the load answers with none.
+        .task(id: showsUpcoming ? detail?.item.ref : nil) {
+            guard let detail, !item.isMetadataOnly else { return }
+            upcoming = await UpcomingEpisode.load(for: detail)
+        }
     }
 
     @ViewBuilder
@@ -84,7 +98,8 @@ struct IOSPlexDetailView: View {
         } else if let summary = shown.overview, !summary.isEmpty {
             summaryView(summary).padding(.horizontal, leading)
         }
-        if isSeries {
+        // A title not in the library has no seasons to browse; Request lists them.
+        if isSeries, !shown.isMetadataOnly {
             episodesSection(leading: leading)
         }
         IOSPlexExtrasRow(detail: detail?.adding(extras: seasonExtras))
@@ -98,18 +113,32 @@ struct IOSPlexDetailView: View {
     }
 
     private func summaryView(_ summary: String, prefix: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            (Text(verbatim: prefix.map { $0 + " " } ?? "").bold() + Text(verbatim: summary))
+        let text = Text(AttributedString(boldPrefix: prefix.map { $0 + " " } ?? "", summary))
+        return VStack(alignment: .leading, spacing: 4) {
+            text
                 .font(.body)
-                .lineLimit(summaryExpanded ? nil : 3)
-            if summary.count > 160 {
-                Button(summaryExpanded ? "Less" : "More") {
-                    withAnimation(.easeInOut(duration: 0.2)) { summaryExpanded.toggle() }
+                .lineLimit(3)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { summaryHeight.shown = $0 }
+                // The whole text at the same width, never drawn: taller than the three lines means they cut it.
+                .background(alignment: .topLeading) {
+                    text
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { summaryHeight.full = $0 }
                 }
-                .font(.subheadline.bold())
+            // As in the Apple TV app: the whole text, with the title's information, in a sheet. Shown when
+            // the lines cut the text off, or for a tagline, which only the sheet shows.
+            if !(detail?.tagline ?? "").isEmpty || summaryHeight.full > summaryHeight.shown + 1 {
+                Button("More") { showingInfo = true }
+                    .font(.subheadline.bold())
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
+        .sheet(isPresented: $showingInfo) {
+            IOSDetailInfoSheet(item: shown, detail: detail, playTarget: playTarget, summary: summary, prefix: prefix)
+                .environment(\.colorScheme, systemColorScheme)
+        }
     }
 
     // MARK: - Episodes
@@ -124,22 +153,42 @@ struct IOSPlexDetailView: View {
         return (episodes.first(where: \.isInProgress) ?? episodes.first(where: { !$0.countsAsWatched }))?.id
     }
 
+    /// Dated episodes that follow the season showing.
+    private var seasonUpcoming: [UpcomingEpisode] {
+        upcoming.excluding(episodes)
+            .following(season: currentSeason?.seasonNumber, of: seasons.compactMap(\.seasonNumber))
+    }
+
     private func episodesSection(leading: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let next = seasonUpcoming
+        return VStack(alignment: .leading, spacing: 14) {
             seasonPicker.padding(.horizontal, leading)
             if episodesSeasonKey != seasonKey {
                 ProgressView().frame(maxWidth: .infinity).padding()
             } else if regular {
-                IOSShelfRow(kind: .landscape, items: episodes, initialID: nextUpID) {
+                let entries = episodes.map(IOSPlexEpisodeEntry.episode)
+                    + (next.isEmpty ? [] : [.divider] + next.map(IOSPlexEpisodeEntry.upcoming))
+                IOSShelfRow(kind: .landscape, items: entries, initialID: nextUpID.map(AnyHashable.init)) {
                     EmptyView()
-                } tile: { episode, width in
-                    IOSPlexEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, layout: .card(width))
+                } tile: { entry, width in
+                    switch entry {
+                    case .episode(let episode):
+                        IOSPlexEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, layout: .card(width))
+                    case .divider:
+                        IOSPlexUpcomingDivider(layout: .card(width))
+                    case .upcoming(let episode):
+                        IOSPlexUpcomingCell(show: shown, episode: episode, layout: .card(width))
+                    }
                 }
             } else {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     ForEach(episodes) { episode in
                         IOSPlexEpisodeCell(episode: episode, isNextUp: episode.id == nextUpID, layout: .row)
                             .transition(.opacity)
+                    }
+                    if !next.isEmpty {
+                        IOSPlexUpcomingDivider(layout: .row)
+                        ForEach(next) { IOSPlexUpcomingCell(show: shown, episode: $0, layout: .row) }
                     }
                 }
                 .padding(.horizontal, leading)
@@ -192,6 +241,7 @@ struct IOSPlexDetailView: View {
     // MARK: - Loading
 
     private func load() async {
+        if item.isMetadataOnly { return await loadCatalogTitle() }
         do {
             let provider = try browse.provider(for: item.ref)
             let loaded = try await provider.fullDetail(for: item.ref)
@@ -217,6 +267,24 @@ struct IOSPlexDetailView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// A title not in the library (a Seerr result, a Discover pick) has no server: its page fills in
+    /// as TMDB, Plex Discover and Seerr each answer.
+    private func loadCatalogTitle() async {
+        for await page in CatalogTitlePage.updates(for: item, from: CatalogTitlePage(detail: detail, related: related)) {
+            guard !Task.isCancelled else { return }
+            if let found = page.detail { detail = found }
+            related = page.related
+        }
+        guard !Task.isCancelled else { return }
+        // The catalog answers every failure with "not found".
+        guard detail != nil else {
+            error = String(localized: "Try again in a moment.")
+            return
+        }
+        error = nil
+        loadedRevision = browse.watchStateRevision
     }
 
     /// Selecting a new season loads it through `.task(id: seasonKey)`; the
@@ -279,6 +347,12 @@ private struct IOSPlexDetailHeader: View {
     @State private var onList: Bool?
     @State private var onScreen = false
     @State private var inView = true
+    /// What Versions plays (a show's Play episode) and the other copies of it.
+    @State private var versionSubject: MediaItemDetail?
+    @State private var otherCopies: [VersionPicker.Copy] = []
+    /// Seerr's state for a title not in the library; nil otherwise or when Seerr is off.
+    @State private var request: SeerrRequestModel?
+    @State private var findingVersions = false
 
     private var isWide: Bool { size.width > size.height }
 
@@ -292,7 +366,7 @@ private struct IOSPlexDetailHeader: View {
             // The fade is extended with the art, so the strip under a side bar darkens with it.
             IOSItemArtwork(item: item, kind: .backdrop, width: size.width, aspectRatio: 16 / 9)
                 .overlay {
-                    IOSThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView)
+                    IOSThemeVideoBackdrop(item: item.ref, isActive: onScreen && inView, playsThemeMusic: true)
                         .allowsHitTesting(false)
                 }
                 .overlay {
@@ -339,6 +413,9 @@ private struct IOSPlexDetailHeader: View {
             .filter { !$0.isEmpty }
     }
 
+    /// 4K, DV, Atmos, CC, SDH, AD, in the Apple TV app's order, from the file Play starts (a show's episode).
+    private var badges: [String] { versionSubject?.primarySource?.detailBadges ?? [] }
+
     private var titleBlock: some View {
         VStack(alignment: isWide ? .leading : .center, spacing: 10) {
             IOSPlexResolvedLogo(
@@ -365,6 +442,11 @@ private struct IOSPlexDetailHeader: View {
             .font(.subheadline)
             .foregroundStyle(.white.opacity(0.8))
             .lineLimit(1)
+            if !badges.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(badges, id: \.self) { IOSMediaBadge(text: $0) }
+                }
+            }
 
             actionRow.padding(.top, 6)
 
@@ -384,7 +466,14 @@ private struct IOSPlexDetailHeader: View {
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             // Play shows only where `IOSPlaybackGate` allows it.
-            if canPlay { playButton.layoutPriority(1) }
+            if canPlay {
+                playButton.layoutPriority(1)
+            } else if let request {
+                // A title not in the library: Request in Play's place.
+                IOSSeerrRequestButton(model: request).layoutPriority(1)
+            } else if isCatalogTitle {
+                watchlistButton.layoutPriority(1)
+            }
             HStack(spacing: 12) {
                 if canPlay, item.kind == .show {
                     Button { actions.shuffleShow(item) } label: {
@@ -399,7 +488,7 @@ private struct IOSPlexDetailHeader: View {
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Shuffle")
                 }
-                if browse.supportsWatchlist(item) {
+                if browse.supportsWatchlist(item), !(isCatalogTitle && request == nil) {
                     let onList = onList ?? false
                     circleButton(onList ? "checkmark" : "plus", label: onList ? "Remove from Watchlist" : "Add to Watchlist") {
                         actions.setWatchlisted(item, !onList)
@@ -412,39 +501,82 @@ private struct IOSPlexDetailHeader: View {
                         actions.setFavorite(item, !isFavorite)
                     }
                 }
-                if canPlay, item.isPlayable, let detail {
-                    let versions = VersionPicker.versions(in: detail)
-                    if !versions.isEmpty { versionMenu(versions) }
+                if canPlay, let subject = versionSubject {
+                    if subject.versionLoader != nil {
+                        findVersionsButton(subject)
+                    } else {
+                        let options = VersionPicker.options(for: subject, copies: otherCopies)
+                        if !options.isEmpty { IOSVersionMenu(options: options, subject: subject.item) }
+                    }
                 }
                 if item.isPlayable, canDownload {
                     IOSDownloadButton(item: item)
                 }
-                Menu {
-                    // No Delete: the page would be left showing what it deleted.
-                    IOSPlexItemMenu(item: item, showsPlay: false, showsWatchlist: false, showsFavorite: false, showsDelete: false)
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 22, height: 22)
+                // Its actions (watched, refresh metadata) need the title on a server.
+                if !item.isMetadataOnly {
+                    Menu {
+                        // No Delete: the page would be left showing what it deleted.
+                        IOSPlexItemMenu(item: item, showsPlay: false, showsWatchlist: false, showsFavorite: false, showsDelete: false)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("More")
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("More")
             }
         }
         .frame(maxWidth: 480)
         .controlSize(.large)
         .task(id: item.ref) { await loadWatchlistState() }
+        .task(id: [detail?.item.ref, playTarget?.ref]) { await loadVersions() }
+        .task(id: item.ref) { await loadSeerr() }
+        .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+            Task { await loadSeerr() }
+        }
         .onReceive(PlexWatchlistService.shared.$watchlistItems.dropFirst()) { _ in
             Task { await loadWatchlistState() }
         }
     }
 
+    private func loadSeerr() async {
+        guard let model = SeerrRequestModel(item: item) else { request = nil; return }
+        request = model
+        await model.load()
+    }
+
+    /// Versions' files first, then the other libraries' and servers' copies.
+    private func loadVersions() async {
+        versionSubject = nil
+        otherCopies = []
+        guard let detail, let subject = await TitleCopies.subject(of: detail, playTarget: playTarget),
+              !Task.isCancelled else { return }
+        versionSubject = subject
+        let servers = TitleCopies.servers(for: item, libraries: browse.libraries)
+        guard !servers.isEmpty else { return }
+        let found = await TitleCopies.versions(of: subject, on: servers)
+        guard !Task.isCancelled else { return }
+        otherCopies = found.copies
+    }
+
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
     private var canDownload: Bool { browse.canDownload(item) }
+    /// A TMDB title (Discover) has nothing to play: Watchlist is its main button, as on tvOS.
+    private var isCatalogTitle: Bool { item.isMetadataOnly && browse.supportsWatchlist(item) }
 
-    /// Plex answers from its watchlist; an episode or season stands for its show.
+    private var watchlistButton: some View {
+        let onList = onList ?? false
+        let label: LocalizedStringKey = onList ? "Remove from Watchlist" : "Add to Watchlist"
+        return Button { actions.setWatchlisted(item, !onList) } label: {
+            Label("Watchlist", systemImage: onList ? "checkmark" : "plus")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        .accessibilityLabel(label)
+    }
+
     private func loadWatchlistState() async {
-        guard browse.supportsWatchlist(item), let provider = browse.provider(for: item.ref.providerID) else { return }
-        onList = await provider.isOnWatchlist(item.ref)
+        if let state = await browse.watchlistState(item) { onList = state }
     }
 
     private var playButton: some View {
@@ -486,18 +618,25 @@ private struct IOSPlexDetailHeader: View {
         }
     }
 
-    /// Plays one of the title's files instead of the best one.
-    private func versionMenu(_ versions: [MediaSource]) -> some View {
-        Menu {
-            ForEach(Array(zip(versions, VersionPicker.labels(for: versions))), id: \.0.id) { source, label in
-                Button(label) { if let playTarget { actions.playVersion(playTarget, source.id) } }
+    /// Asks a server that holds a title's versions back; the menu takes this button's place.
+    private func findVersionsButton(_ subject: MediaItemDetail) -> some View {
+        Button {
+            findingVersions = true
+            Task {
+                let loaded = await VersionPicker.loadVersions(of: subject)
+                findingVersions = false
+                if let loaded, versionSubject?.item.ref == subject.item.ref { versionSubject = loaded }
             }
         } label: {
-            Image(systemName: "square.stack.3d.up").frame(width: 22, height: 22)
+            Group {
+                if findingVersions { ProgressView() } else { Image(systemName: "square.stack.3d.up") }
+            }
+            .frame(width: 22, height: 22)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .accessibilityLabel("Version")
+        .disabled(findingVersions)
+        .accessibilityLabel("Find Versions")
     }
 
     private func circleButton(_ symbol: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
@@ -507,5 +646,41 @@ private struct IOSPlexDetailHeader: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .accessibilityLabel(label)
+    }
+}
+
+/// One of the hero's technical badges: filled for definition and HDR, outlined for the rest, as Apple
+/// draws them. Dolby's are text, not its logos.
+struct IOSMediaBadge: View {
+    let text: String
+
+    var body: some View {
+        let filled = MediaSource.filledBadges.contains(text)
+        Text(verbatim: text)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            // Primary-based: white on the dark hero, black on a light info sheet.
+            .foregroundStyle(filled ? AnyShapeStyle(.background) : AnyShapeStyle(.primary.opacity(0.85)))
+            .background {
+                if filled {
+                    RoundedRectangle(cornerRadius: 3).fill(.primary.opacity(0.85))
+                } else {
+                    RoundedRectangle(cornerRadius: 3).strokeBorder(.primary.opacity(0.7), lineWidth: 1)
+                }
+            }
+            .accessibilityLabel(Self.spokenName(text))
+    }
+
+    /// "DV" read aloud as "Dolby Vision", and so on.
+    static func spokenName(_ badge: String) -> String {
+        switch badge {
+        case "DV": String(localized: "Dolby Vision")
+        case "Atmos": String(localized: "Dolby Atmos")
+        case "CC": String(localized: "Closed Captions")
+        case "SDH": String(localized: "Subtitles for the Deaf and Hard of Hearing")
+        case "AD": String(localized: "Audio Description")
+        default: badge
+        }
     }
 }

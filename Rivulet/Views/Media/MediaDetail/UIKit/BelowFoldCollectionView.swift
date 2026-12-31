@@ -25,6 +25,10 @@ nonisolated enum BelowFoldItem: Hashable, Sendable {
     /// Boundary marker between seasons in the flat rail, keyed by the season
     /// ref itemID it introduces. Structural only — never a focus stop.
     case seasonDivider(String)
+    /// Marks where the episodes that have not aired begin. Never a focus stop.
+    case upcomingDivider
+    /// A dated episode that has not aired, keyed by `UpcomingEpisode.id`.
+    case upcoming(String)
     case trailer(String)
     case extra(String)
     /// The whole Related row as ONE item — a ShelfRowCell hosting its own
@@ -55,7 +59,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Spacing between episode cards (and season dividers).
     static let episodeGap: CGFloat = MediaRowMetrics.tileGap
     /// The thumb frame plus the text block below it.
-    private static let episodeHeight: CGFloat = EpisodeCell.thumbHeight + 190
+    private static let episodeHeight: CGFloat = EpisodeCell.thumbHeight + EpisodeCell.textBlockHeight
     private static let trailerWidth: CGFloat = EpisodeCell.cardWidth
     // The trailer frame: 410 x 278 artwork plus the focus reserve, title inside.
     private static let trailerHeight: CGFloat = EpisodeCell.trailerThumbHeight
@@ -63,6 +67,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
 
     /// contentOffset.y + adjustedContentInset.top (0 at rest, grows as scrolled).
     var onScroll: ((CGFloat) -> Void)?
+    var onDetailsTopChanged: ((CGFloat) -> Void)?
+    private var isSyncingDetailsTop = false
+    private var appliedPosterFocusInset: CGFloat = 0
+    private var lowerRowsOffset: CGFloat = 0
     /// Fires when focus lands on an episode cell (the episode), or nil for any
     /// other cell / focus leaving. Drives season-pill tracking in the container.
     var onEpisodeFocused: ((MediaItem?) -> Void)?
@@ -82,6 +90,8 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Selecting the About cards opens the matching popup (synopsis / advisory).
     var onSelectSynopsis: ((MediaItemDetail) -> Void)?
     var onSelectAdvisory: ((ContentAdvisory) -> Void)?
+    /// An upcoming card's Select opens its description; there is nothing to play.
+    var onSelectUpcoming: ((UpcomingEpisode) -> Void)?
     /// The loader's seasons, published as soon as they land, with the index of
     /// the season it resolved as selected. The container builds the season pills
     /// from this instead of fetching `/children` a second time of its own.
@@ -107,12 +117,17 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// fires once when its snapshot is in, so the host's fade waits for content.
     private(set) var isLoadingEpisodes = false
     var onEpisodesApplied: (() -> Void)?
+    var onLateInitialFocusReady: (() -> Void)?
 
     private var episodesByID: [String: MediaItem] = [:]
+    /// Soonest first; empty until TMDB answers.
+    private var upcoming: [UpcomingEpisode] = []
     private var trailersByID: [String: BelowFoldTrailer] = [:]
     private var extrasByID: [String: BelowFoldTrailer] = [:]
     private var castEntriesByID: [String: CastEntry] = [:]
     private var multiSeason = false
+    /// A one-season show titles its rail with the season instead of a pill, as Apple's does.
+    private var singleSeasonTitle: String?
     /// Full detail for the About + Information/Languages/Accessibility blocks.
     private var detail: MediaItemDetail?
     /// SHOW detail for episode/season opens (the About card describes the show);
@@ -128,7 +143,15 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         backgroundColor = .clear
 
         collectionView = FocusScrollControlledCollectionView(frame: bounds, collectionViewLayout: makeLayout())
-        collectionView.topBand = Self.detailsTopY
+        collectionView.topBand = detailsTopY
+        collectionView.onFocusScrollRequest = { [weak self] target in
+            guard let self, self.offsetLink != nil else { return false }
+            let activeTarget = CGFloat((self.offsetMotion?.target ?? .infinity) / self.offsetMotionScale)
+            if self.collectionView.focusedCellIsTopSection
+                || abs(target - activeTarget) < 1 { return true }
+            self.cancelSlide()
+            return false
+        }
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
@@ -137,6 +160,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         // Off: it beats the preferred index path, so Down from a pill would land on season 1.
         collectionView.remembersLastFocusedIndexPath = false
         collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.reuseID)
+        collectionView.register(EpisodeCollectionCell.self, forCellWithReuseIdentifier: EpisodeCollectionCell.trailerReuseID)
         collectionView.register(SeasonDividerCell.self, forCellWithReuseIdentifier: SeasonDividerCell.reuseID)
         collectionView.register(TrailerCollectionCell.self, forCellWithReuseIdentifier: TrailerCollectionCell.reuseID)
         collectionView.register(ShelfRowCell.self, forCellWithReuseIdentifier: ShelfRowCell.reuseID)
@@ -178,19 +202,51 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         // Small top inset = where episodes land in details (so the focus engine
         // aligns them there). The carousel-stable peek offset is provided by the
         // large TOP INSET on the episodes section (see makeLayout), not by this.
-        let topInset = Self.detailsTopY
-        if collectionView.contentInset.top != topInset {
-            collectionView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
-            collectionView.setContentOffset(CGPoint(x: 0, y: -topInset), animated: false)
-        }
+        syncDetailsTop()
         // Position the rail at the carousel item's season BEFORE first render
         // (no visible scroll). Retry until the orthogonal scroller is built.
-        if let target = pendingInitialScroll {
+        if pendingInitialScroll != nil {
             collectionView.layoutIfNeeded()   // ensure the orthogonal scroller exists
-            if scrollOrthogonalEpisodes(toItem: target.item, epSection: target.section, animated: false) {
-                pendingInitialScroll = nil
-            }
+            positionInitialEpisodeIfReady()
         }
+    }
+
+    private func positionInitialEpisodeIfReady() {
+        guard let target = pendingInitialScroll,
+              scrollOrthogonalEpisodes(toItem: target.item, epSection: target.section, animated: false) else { return }
+        pendingInitialScroll = nil
+    }
+
+    /// Moves the inset and focus band to `detailsTopY`, keeping the rows where they are on screen.
+    private func syncDetailsTop() {
+        let topInset = detailsTopY
+        let oldInset = collectionView.contentInset.top
+        let posterInset = primaryPosterFocusInset
+        let oldPosterInset = appliedPosterFocusInset
+        guard !isSyncingDetailsTop, oldInset != topInset || oldPosterInset != posterInset else { return }
+        let oldY = collectionView.contentOffset.y
+        let oldDetailsY = slideTargetY(.details, topInset: oldInset, posterInset: oldPosterInset)
+        let newDetailsY = slideTargetY(.details, topInset: topInset, posterInset: posterInset)
+        let y: CGFloat
+        if oldInset == 0 {
+            y = -topInset
+        } else if offsetLink == nil, abs(oldY - oldDetailsY) < 0.5 {
+            y = newDetailsY
+        } else {
+            y = oldY - (topInset - oldInset)
+        }
+        offsetMotion?.retarget(
+            to: Double(offsetDestination == .details ? newDetailsY : -topInset) * offsetMotionScale,
+            shiftingPositionBy: Double(y - oldY) * offsetMotionScale
+        )
+        isSyncingDetailsTop = true
+        appliedPosterFocusInset = posterInset
+        collectionView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+        collectionView.topBand = topInset
+        collectionView.collectionViewLayout.invalidateLayout()
+        collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        isSyncingDetailsTop = false
+        onDetailsTopChanged?(scrollOffsetFromHero)
     }
 
     private func makeLayout() -> UICollectionViewCompositionalLayout {
@@ -199,23 +255,26 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             // The first section's large top inset is both the peek and the scroll
             // distance the Down slide and hero fades ride on.
             let isPrimary = (index == 0)
-            let peek = max(0, self.bounds.height - Self.episodePeek - Self.detailsTopY)
+            let peek = max(0, self.bounds.height - Self.episodePeek - self.detailsTopY)
             switch self.sectionKinds[index] {
             // Episodes: LEFT-aligned (ATV+), first card at the metadata inset.
             // The collection's small contentInset.top (= detailsTopY)
             // lets the focus engine land them at ~detailsTopY in details.
             case .episodes:
+                let titled = self.singleSeasonTitle != nil
                 return self.episodesRailSection(
-                    topInset: isPrimary ? peek : 0,
-                    sectionBottomInset: 36
+                    topInset: isPrimary ? (titled ? max(0, peek - 8) : peek) : 0,
+                    sectionBottomInset: 36,
+                    header: titled
                 )
             case .trailers:
                 return self.shelfSection(
                     itemW: Self.trailerWidth,
                     itemH: Self.trailerHeight,
                     gap: MediaRowMetrics.tileGap,
-                    header: !isPrimary,
-                    topInset: isPrimary ? peek : 0,
+                    // Titled even as a movie's first row, as Apple's; the header pad comes out of the peek.
+                    header: true,
+                    topInset: isPrimary ? max(0, peek - 8) : 0,
                     headerTopInset: 8,
                     headerHeight: 44,
                     // Measured on device, tvOS 27: 105 from card bottom to the next header baseline.
@@ -226,8 +285,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                     itemW: Self.trailerWidth,
                     itemH: Self.trailerHeight,
                     gap: MediaRowMetrics.tileGap,
-                    header: !isPrimary,
-                    topInset: isPrimary ? peek : 0,
+                    // Titled even as a movie's first row, as Apple's; the header pad comes out of the peek.
+                    header: true,
+                    topInset: isPrimary ? max(0, peek - 8) : 0,
                     headerTopInset: 8,
                     headerHeight: 44,
                     // Measured on device, tvOS 27: 105 from card bottom to the next header baseline.
@@ -247,20 +307,25 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                     itemH: 355,
                     gap: MediaRowMetrics.tileGap,   // six across on the grid, the seventh peeking
                     header: true,
-                    // Primary on a title with no extras or related: same peek,
-                    // less the header gap, so the strip is the cast row.
-                    topInset: isPrimary ? max(0, peek - 16) : 0,
-                    // The header stays put; the circles rest 41.5 below its baseline.
-                    headerTopInset: 46,
+                    // When Cast leads, use the full peek so the slide and focus land at the same offset.
+                    topInset: isPrimary ? peek : 0,
+                    headerTopInset: 0,
                     headerHeight: 72,
                     headerBaseline: BelowFoldSectionHeader.castBaseline
                 )
-            case .about: return self.fullWidthSection(height: 370, topInset: isPrimary ? peek : 0)
+            case .about:
+                return self.fullWidthSection(height: AboutCollectionCell.height, topInset: isPrimary ? peek : 24)
             case .info:
                 // Sized to its rows, so a short title leaves no empty band below them.
                 let columnsWidth = env.container.contentSize.width - Self.rowLeading - Self.rowTrailing
-                let height = self.detail.map { InfoColumnsCollectionCell.height(for: $0, columnsWidth: columnsWidth) }
-                return self.fullWidthSection(height: height ?? 605, band: true)
+                let height = self.detail.map { InfoColumnsCollectionCell.height(for: $0, columnsWidth: columnsWidth) } ?? 605
+                let section = self.fullWidthSection(height: height, band: true)
+                if self.sectionKinds.first == .about {
+                    // A short footer still needs enough scrollable space to land About at the focus band.
+                    let aboutHeight = AboutCollectionCell.height + Self.aboutBottomInset
+                    section.contentInsets.bottom = max(0, self.bounds.height - self.detailsTopY - aboutHeight - height)
+                }
+                return section
             }
         }
         return layout
@@ -290,10 +355,12 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         return section
     }
 
+    private static let aboutBottomInset: CGFloat = 56
+
     /// A single full-width block (About / Info columns) — no orthogonal scroll,
     /// left/right gutters matching the rails.
     private func fullWidthSection(height: CGFloat, band: Bool = false,
-                                  topInset: CGFloat = 0) -> NSCollectionLayoutSection {
+                                  topInset: CGFloat = 24) -> NSCollectionLayoutSection {
         let item = NSCollectionLayoutItem(layoutSize: .init(
             widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)))
         let group = NSCollectionLayoutGroup.horizontal(
@@ -301,7 +368,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             subitems: [item])
         let section = NSCollectionLayoutSection(group: group)
         section.contentInsetsReference = .none
-        section.contentInsets = .init(top: 24 + topInset, leading: Self.rowLeading, bottom: 56,
+        section.contentInsets = .init(top: topInset, leading: Self.rowLeading, bottom: Self.aboutBottomInset,
                                       trailing: Self.rowTrailing)
         if band {
             // The cell paints the band itself, so it spans the whole collection
@@ -311,15 +378,15 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         return section
     }
 
-    /// A custom group, since episode cards and season dividers differ in width. Frames come
+    /// A custom group, since episode cards and dividers differ in width. Frames come
     /// eagerly from `cachedEpisodes`, so season scrolls and landings read exact attributes.
-    private func episodesRailSection(topInset: CGFloat, sectionBottomInset: CGFloat) -> NSCollectionLayoutSection {
+    private func episodesRailSection(topInset: CGFloat, sectionBottomInset: CGFloat,
+                                     header: Bool) -> NSCollectionLayoutSection {
         let gap = Self.episodeGap
         var frames: [CGRect] = []
         var x: CGFloat = 0
         for railItem in cachedEpisodes {
-            let w: CGFloat
-            if case .seasonDivider = railItem { w = SeasonDividerCell.cardWidth } else { w = Self.episodeWidth }
+            let w = Self.dividerWidth(railItem) ?? Self.episodeWidth
             frames.append(CGRect(x: x, y: 0, width: w, height: Self.episodeHeight))
             x += w + gap
         }
@@ -333,11 +400,20 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         section.orthogonalScrollingBehavior = .continuous
         section.contentInsetsReference = .none
         section.contentInsets = .init(
-            top: topInset,
+            top: (header ? 8 : 0) + topInset,
             leading: Self.rowLeading,
             bottom: sectionBottomInset,
             trailing: Self.rowTrailing
         )
+        if header {
+            // Placed as `shelfSection` places its header.
+            let headerItem = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(44)),
+                elementKind: UICollectionView.elementKindSectionHeader, alignment: .top,
+                absoluteOffset: CGPoint(x: 0, y: topInset))
+            headerItem.contentInsets = .zero
+            section.boundarySupplementaryItems = [headerItem]
+        }
         return section
     }
 
@@ -398,7 +474,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                     // Per-cell focus drives season-pill tracking (fires on every
                     // horizontal move; the collection's didUpdateFocus does not).
                     cell.onFocused = { [weak self] focused in
-                        if focused { self?.pendingInitialFocus = nil; self?.onEpisodeFocused?(ep) }
+                        guard let self, focused else { return }
+                        self.clearPendingInitialFocus()
+                        self.restoreInitialFocusScrollAfterUpdate()
+                        self.onEpisodeFocused?(ep)
                     }
                     // Two focus stops: thumb = play, description = detail page.
                     cell.onPlay = { [weak self] in self?.onPlayEpisode?(ep) }
@@ -415,10 +494,35 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 let cell = cv.dequeueReusableCell(withReuseIdentifier: SeasonDividerCell.reuseID, for: indexPath) as! SeasonDividerCell
                 cell.configure(label: self.railDividerLabels[seasonID] ?? "·")
                 return cell
+            case .upcomingDivider:
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: SeasonDividerCell.reuseID, for: indexPath) as! SeasonDividerCell
+                cell.configureUpcoming()
+                return cell
+            case .upcoming(let id):
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                if let episode = self.upcoming.first(where: { $0.id == id }) {
+                    let art = (self.showDetail ?? self.detail)?.item.artwork
+                    cell.configure(upcoming: episode, fallbackArt: art?.backdrop ?? art?.thumbnail ?? art?.poster)
+                    cell.onFocused = { [weak self] focused in
+                        guard let self, focused else { return }
+                        self.clearPendingInitialFocus()
+                        self.restoreInitialFocusScrollAfterUpdate()
+                        // The pills stay on the season the card follows.
+                        self.onEpisodeFocused?(self.episodeBeforeUpcoming)
+                    }
+                    cell.onPlay = { [weak self] in self?.onSelectUpcoming?(episode) }
+                    cell.onShowDetails = cell.onPlay
+                    cell.onFocusKind = { [weak self] kind in
+                        guard let self else { return }
+                        if kind == .thumb { self.lastThumbFocusTime = CACurrentMediaTime() }
+                        self.focusedEpisodeKind = kind
+                    }
+                }
+                return cell
             case .trailer(let id):
                 // Trailers reuse the EpisodeCollectionCell so they match episodes
                 // exactly (TVCardView thumbnail + sheen + frosted focus panel).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil   // trailers don't drive season-pill tracking
                 if let trailer = self.trailersByID[id] {
                     cell.configure(trailer: trailer)
@@ -427,7 +531,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 return cell
             case .extra(let id):
                 // Extras render exactly like trailers (same cell + playback path).
-                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.reuseID, for: indexPath) as! EpisodeCollectionCell
+                let cell = cv.dequeueReusableCell(withReuseIdentifier: EpisodeCollectionCell.trailerReuseID, for: indexPath) as! EpisodeCollectionCell
                 cell.onFocused = nil
                 if let extra = self.extrasByID[id] {
                     cell.configure(trailer: extra)
@@ -439,11 +543,13 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
                 let row = self.collectionRow
                 self.configurePosterShelf(cell, section: .collection, title: row?.title ?? "",
                                           items: row?.members ?? [], trailing: row?.collection)
+                cell.headerAlpha = indexPath.section == 0 ? self.firstHeaderAlpha : 1
                 return cell
             case .relatedShelf:
                 let cell = cv.dequeueReusableCell(withReuseIdentifier: ShelfRowCell.reuseID, for: indexPath) as! ShelfRowCell
                 self.configurePosterShelf(cell, section: .related, title: String(localized: "Related"),
                                           items: self.relatedItems, trailing: nil)
+                cell.headerAlpha = indexPath.section == 0 ? self.firstHeaderAlpha : 1
                 return cell
             case .cast(let id):
                 let cell = cv.dequeueReusableCell(withReuseIdentifier: CastCollectionCell.reuseID, for: indexPath) as! CastCollectionCell
@@ -473,8 +579,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             case .extras:  header.configure(title: String(localized: "Extras"))
             case .related: header.configure(title: String(localized: "Related"))
             case .cast:    header.configure(title: String(localized: "Cast & Crew"), baseline: BelowFoldSectionHeader.castBaseline)
-            case .episodes, .collection, .about, .info: header.configure(title: "")
+            case .episodes: header.configure(title: self.singleSeasonTitle ?? "")
+            case .collection, .about, .info: header.configure(title: "")
             }
+            header.titleAlpha = indexPath.section == 0 && self.firstRowIsShelf ? self.firstHeaderAlpha : 1
             return header
         }
     }
@@ -501,6 +609,20 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             }
             return poster
         }
+        let identity: (Int) -> String? = { tiles[safe: $0].map { "\($0.ref.providerID)|\($0.ref.itemID)" } }
+        cell.tileIdentity = identity
+        cell.liveIdentity = identity
+        cell.onStale = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            if section == .collection {
+                let row = self.collectionRow
+                self.configurePosterShelf(cell, section: .collection, title: row?.title ?? "",
+                                          items: row?.members ?? [], trailing: row?.collection)
+            } else {
+                self.configurePosterShelf(cell, section: .related, title: String(localized: "Related"),
+                                          items: self.relatedItems, trailing: nil)
+            }
+        }
         cell.onSelect = { [weak self] idx in
             guard let self, idx < tiles.count else { return }
             self.onShowRelatedDetails?(tiles[idx])
@@ -526,26 +648,86 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Load + render the below-fold for `item`. `detail` (if the chrome already
     /// fetched it) supplies cast without a second round-trip.
     func configure(item: MediaItem, detail: MediaItemDetail?) {
+        pendingLateInitialFocus = nil
         loadToken &+= 1
         let token = loadToken
         configuredItem = item
         isLoadingEpisodes = false
+        // A title not in the library has no server; its rows come in one by one.
+        if let updates = MetadataOnlyBelowFold.updates(for: item, detail: detail) {
+            Task { [weak self] in
+                for await content in updates {
+                    guard let self, self.loadToken == token else { return }
+                    self.show(partial: content)
+                }
+                guard let self, self.loadToken == token else { return }
+                self.loadRatings(token: token)
+            }
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             let content = await self.loader.load(for: item, detail: detail)
             guard self.loadToken == token else { return }
+            let hadRows = !self.sectionKinds.isEmpty
             self.ingest(content)
             self.applySnapshot()
             // The load can finish after the user entered the rail; don't move it under them.
-            if self.collectionView.focusedEpisodeIndexPath == nil {
+            if self.focusedRowPath == nil {
                 self.scrollToInitialEpisode(item: content.initialEpisode ?? item)
+                self.retryEntryFocus(allowRowFallback: !hadRows)
             }
             self.loadRatings(token: token)
+            self.loadUpcoming(token: token)
             // Chained after ingest, which would otherwise overwrite it with the partial detail.
             let advisory = await self.loader.loadAdvisory(for: item)
             guard self.loadToken == token, let advisory else { return }
             self.applyContentAdvisory(advisory)
         }
+    }
+
+    /// Shows what is known so far of a title not in the library. The row the user is in keeps its tiles
+    /// and its place on screen, whatever arrives above it.
+    func show(partial update: BelowFoldContent) {
+        var content = update
+        let hadRows = !sectionKinds.isEmpty
+        let focused = focusedRowPath
+        switch focused.flatMap({ sectionKinds[safe: $0.section] }) {
+        case .cast:
+            let people = cachedCastOrder.compactMap { entry in castEntriesByID[entry.0].map { (entry.0, $0.person) } }
+            content.directors = people.filter { $0.0.hasPrefix("dir:") }.map(\.1)
+            content.cast = people.filter { $0.0.hasPrefix("cast:") }.map(\.1)
+        case .related:
+            content.related = relatedItems
+        default:
+            break
+        }
+        let offsets = shelfOffsets
+        ingest(content)
+        if hadRows { shelfOffsets = offsets }
+        applySnapshot(redrawing: true)
+        if focused != nil {
+            collectionView.keepFocusedCellInPlace()
+        } else {
+            retryEntryFocus(allowRowFallback: !hadRows)
+        }
+    }
+
+    private func retryEntryFocus(allowRowFallback: Bool) {
+        if offsetFocusReady != nil {
+            if offsetLink == nil { handOffEntryFocusIfReady() }
+            return
+        }
+        guard let ready = onLateInitialFocusReady else { return }
+        if pendingInitialFocus != nil {
+            guard prepareInitialFocusScroll() else { return }
+        } else {
+            guard allowRowFallback, !sectionKinds.isEmpty else { return }
+            collectionView.layoutIfNeeded()
+        }
+        let request = offsetRequest
+        ready()
+        if offsetRequest == request { restoreInitialFocusScrollAfterUpdate() }
     }
 
     /// Patch the About cell with the rich advisory after it arrives, without a
@@ -560,6 +742,49 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         guard snapshot.sectionIdentifiers.contains(.about) else { return }
         snapshot.reconfigureItems([.about])
         dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    /// Adds the upcoming episodes to the rail once TMDB answers.
+    private func loadUpcoming(token: UInt64) {
+        guard let show = showDetail ?? detail, !cachedEpisodes.isEmpty else { return }
+        Task { [weak self] in
+            let next = await UpcomingEpisode.load(for: show)
+            guard let self, self.loadToken == token else { return }
+            let owned = Array(self.episodesByID.values)
+            // A season's own page lists that season alone.
+            let season = self.configuredItem?.kind == .season ? self.configuredItem?.seasonNumber : nil
+            self.upcoming = next.excluding(owned).filter { season == nil || $0.season == season }
+            let rail = Self.rail(self.cachedEpisodes, adding: self.upcoming, after: self.episodeBeforeUpcoming?.ref.itemID)
+            guard rail != self.cachedEpisodes else { return }
+            self.cachedEpisodes = rail
+            self.applySnapshot()
+        }
+    }
+
+    /// The last episode of the newest season in the rail, wherever the server puts its specials.
+    private var episodeBeforeUpcoming: MediaItem? {
+        let owned = cachedEpisodes.compactMap { item -> MediaItem? in
+            if case let .episode(id) = item { episodesByID[id] } else { nil }
+        }
+        let newest = owned.compactMap(\.seasonNumber).max()
+        return owned.last { $0.seasonNumber == newest }
+    }
+
+    /// The rail with `upcoming` behind its own divider, right after the episode `id`.
+    static func rail(_ rail: [BelowFoldItem], adding upcoming: [UpcomingEpisode], after id: String?) -> [BelowFoldItem] {
+        guard !upcoming.isEmpty, let id, let index = rail.firstIndex(of: .episode(id)) else { return rail }
+        var rail = rail
+        rail.insert(contentsOf: [.upcomingDivider] + upcoming.map { .upcoming($0.id) }, at: index + 1)
+        return rail
+    }
+
+    /// A divider's width in the rail; nil for a card.
+    private static func dividerWidth(_ item: BelowFoldItem) -> CGFloat? {
+        switch item {
+        case .seasonDivider: SeasonDividerCell.cardWidth
+        case .upcomingDivider: SeasonDividerCell.upcomingWidth
+        default: nil
+        }
     }
 
     /// Merges the ratings Worker's scores into the About card's detail. The
@@ -584,6 +809,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Episodes-only load for the carousel-stable peek (per page) — skips the
     /// heavier cast/related fetch until expand.
     func configureEpisodesOnly(item: MediaItem) {
+        pendingLateInitialFocus = nil
         loadToken &+= 1
         let token = loadToken
         // A different item: empty the rail now, so the previous show's
@@ -701,7 +927,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// identifiers whose content actually changed.
     private func applyRefreshedEpisodes(_ episodes: [MediaItem]) {
         var changed: [BelowFoldItem] = []
-        for episode in episodes {
+        for episode in Self.uniqueEpisodes(episodes) {
             let id = episode.ref.itemID
             guard let existing = episodesByID[id] else { continue }
             guard existing != episode else { continue }
@@ -712,9 +938,21 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         let fresh = Set(episodes.map(\.ref.itemID))
         let gone = Set(episodesByID.keys).subtracting(fresh)
         var snapshot = dataSource.snapshot()
+        var entryChanged = false
         if !gone.isEmpty {
             let pruned = Self.prunedRail(cachedEpisodes, removing: gone)
             let dropped = Set(cachedEpisodes).subtracting(pruned)
+            if let target = pendingInitialFocus,
+               let episode = dataSource.itemIdentifier(for: target) {
+                let updatedTarget = pruned.firstIndex(of: episode).map { IndexPath(item: $0, section: target.section) }
+                if updatedTarget != target {
+                    pendingInitialFocus = updatedTarget
+                    pendingInitialScroll = updatedTarget
+                    pendingLateInitialFocus = nil
+                    currentSeasonFirstEpisode = updatedTarget
+                    entryChanged = true
+                }
+            }
             gone.forEach { episodesByID[$0] = nil }
             cachedEpisodes = pruned
             snapshot.deleteItems(Array(dropped.intersection(snapshot.itemIdentifiers)))
@@ -725,7 +963,21 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         let targets = changed.filter { present.contains($0) }
         guard !targets.isEmpty || !gone.isEmpty else { return }
         if !targets.isEmpty { snapshot.reconfigureItems(targets) }
-        dataSource.apply(snapshot, animatingDifferences: !gone.isEmpty)
+        let load = loadToken
+        let request = offsetRequest
+        dataSource.apply(snapshot, animatingDifferences: !gone.isEmpty) { [weak self] in
+            guard entryChanged, let self, self.loadToken == load, self.offsetRequest == request else { return }
+            self.collectionView.layoutIfNeeded()
+            self.positionInitialEpisodeIfReady()
+            self.retryEntryFocus(allowRowFallback: true)
+        }
+    }
+
+    /// A server can list an episode twice (RIVULET-4O, RIVULET-EQ) and snapshot identifiers
+    /// must be unique. The first copy wins, so load and refresh agree.
+    static func uniqueEpisodes(_ episodes: [MediaItem]) -> [MediaItem] {
+        var ids: Set<String> = []
+        return episodes.filter { ids.insert($0.ref.itemID).inserted }
     }
 
     /// The rail without the given episodes; a season divider left with no episode after it goes too.
@@ -747,16 +999,31 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         episodesByID = Dictionary(episodes.map { ($0.ref.itemID, $0) }, uniquingKeysWith: { a, _ in a })
         cachedEpisodes = buildRailItems(from: episodes)
         // Cast/related/about are loaded only on expand.
+        upcoming = []
         trailersByID = [:]; extrasByID = [:]; castEntriesByID = [:]
         cachedTrailers = []; cachedExtras = []; cachedRelated = []; cachedCastOrder = []
         collectionRow = nil; shelfOffsets = [:]
         detail = nil
     }
 
+    private var focusedRowPath: IndexPath? {
+        guard let focused = UIFocusSystem.focusSystem(for: collectionView)?.focusedItem as? UIView else { return nil }
+        return collectionView.ownedCell(containing: focused)?.indexPath
+    }
+
     private func ingest(_ content: BelowFoldContent) {
+        let focusedEpisodeID: String?
+        if let path = focusedRowPath,
+           case let .episode(id) = dataSource.itemIdentifier(for: path) {
+            focusedEpisodeID = id
+        } else {
+            focusedEpisodeID = nil
+        }
         detail = content.detail
         showDetail = content.showDetail
+        upcoming = []
         multiSeason = content.seasons.count > 1
+        singleSeasonTitle = content.seasons.count == 1 ? SeasonPillView.seasonLabel(for: content.seasons[0]) : nil
         episodesByID = Dictionary(content.episodes.map { ($0.ref.itemID, $0) }, uniquingKeysWith: { a, _ in a })
         trailersByID = Dictionary(content.trailers.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         extrasByID = Dictionary(content.extras.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -787,8 +1054,11 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         collectionRow = content.collection
         shelfOffsets = [:]
 
-        // Last, so a handler reading back sees consistent state. The loader picked the season.
-        let selectedSeasonIndex = content.selectedSeason
+        // The focused episode can already be in a different season when the full load arrives.
+        let focusedSeasonIndex = focusedEpisodeID
+            .flatMap { episodesByID[$0]?.parentRef }
+            .flatMap { ref in content.seasons.firstIndex(where: { $0.ref == ref }) }
+        let selectedSeasonIndex = focusedSeasonIndex ?? content.selectedSeason
             .flatMap { sel in content.seasons.firstIndex(where: { $0.ref.itemID == sel.ref.itemID }) } ?? 0
         onSeasonsLoaded?(content.seasons, selectedSeasonIndex)
     }
@@ -796,7 +1066,8 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// Build the flat rail: the episodes, with a season divider inserted at each
     /// boundary. A single-season rail gets none — the divider marks a
     /// transition, and with one season there is nothing to transition from.
-    private func buildRailItems(from episodes: [MediaItem]) -> [BelowFoldItem] {
+    private func buildRailItems(from allEpisodes: [MediaItem]) -> [BelowFoldItem] {
+        let episodes = Self.uniqueEpisodes(allEpisodes)
         let seasonIDs = Set(episodes.compactMap { $0.parentRef?.itemID })
         guard seasonIDs.count > 1 else {
             railDividerLabels = [:]
@@ -829,7 +1100,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// season ref itemID → chip label ("S3" / "SP"), for the divider cells.
     private var railDividerLabels: [String: String] = [:]
 
-    /// The flat rail's items: episodes plus any season dividers.
+    /// The flat rail's items: episodes, season dividers, then what's upcoming.
     private var cachedEpisodes: [BelowFoldItem] = []
     private var cachedTrailers: [BelowFoldItem] = []
     private var cachedExtras: [BelowFoldItem] = []
@@ -844,7 +1115,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     private var shelfOffsets: [BelowFoldSectionKind: CGFloat] = [:]
     private var cachedCastOrder: [(String, BelowFoldItem)] = []
 
-    private func applySnapshot() {
+    /// `redrawing` also repaints the rows that were there: their identifiers don't change with their content.
+    private func applySnapshot(redrawing: Bool = false) {
+        let shown = redrawing ? Set(dataSource.snapshot().itemIdentifiers) : []
         var snapshot = NSDiffableDataSourceSnapshot<BelowFoldSectionKind, BelowFoldItem>()
         sectionKinds = []
         func add(_ kind: BelowFoldSectionKind, _ items: [BelowFoldItem]) {
@@ -865,7 +1138,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
             add(.about, [.about])
             add(.info, [.info])
         }
+        if redrawing { snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(shown.contains)) }
         dataSource.apply(snapshot, animatingDifferences: false)
+        syncDetailsTop()
         // The primary peek row is section 0 (when any content exists). Drives the
         // focus-scroll "top section" logic for episodes OR a movie's related row.
         collectionView.topSectionIndex = sectionKinds.isEmpty ? nil : 0
@@ -885,8 +1160,7 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
 
     /// Targets the item's own episode (a season's first), positioned in `layoutSubviews` before first render.
     func scrollToInitialEpisode(item: MediaItem) {
-        pendingInitialScroll = nil
-        pendingInitialFocus = nil
+        clearPendingInitialFocus()
         currentSeasonFirstEpisode = nil
         guard let epSection = sectionKinds.firstIndex(of: .episodes) else { return }
         let targetIdx: Int?
@@ -948,10 +1222,9 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         } else {
             // Fallback for when the attributes aren't built yet. It cannot assume
             // a fixed pitch any more: the rail mixes episode cards with slimmer
-            // season dividers, so sum the actual widths up to the target.
+            // dividers, so sum the actual widths up to the target.
             delta = cachedEpisodes.prefix(itemIdx).reduce(CGFloat(0)) { acc, railItem in
-                if case .seasonDivider = railItem { return acc + SeasonDividerCell.cardWidth + Self.episodeGap }
-                return acc + Self.episodeWidth + Self.episodeGap
+                acc + (Self.dividerWidth(railItem) ?? Self.episodeWidth) + Self.episodeGap
             }
         }
         let maxX = max(base, scroller.contentSize.width - scroller.bounds.width + scroller.contentInset.right)
@@ -976,17 +1249,82 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
 
     func resetScroll() {
         cancelSlide()
-        collectionView.setContentOffset(CGPoint(x: 0, y: -Self.detailsTopY), animated: false)
+        collectionView.setContentOffset(CGPoint(x: 0, y: -detailsTopY), animated: false)
     }
 
-    /// Screen-y where the first episode lands in details (under the logo + the
-    /// season-pills row, per the ATV+ reference). Also the collection's
-    /// contentInset.top, so the focus engine aligns the focused episode here.
-    /// Artwork rests 96 under the pill top, and a card frame carries half the focus growth above it.
-    static let detailsTopY: CGFloat = ExpandedDetailContainerView.seasonPillTop + 96 - MediaRowMetrics.focusGrowth / 2
+    private static let logoTop = ExpandedDetailContainerView.smallLogoTop
+    /// The first row's title fades in with the scroll, as the pills do: Apple's hero shows the row without it
+    /// (trailers, a one-season show's episodes, Related).
+    var firstHeaderAlpha: CGFloat = 0 {
+        didSet {
+            let first = IndexPath(item: 0, section: 0)
+            (collectionView.cellForItem(at: first) as? ShelfRowCell)?.headerAlpha = firstHeaderAlpha
+            guard firstRowIsShelf else { return }
+            (collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                              at: first) as? BelowFoldSectionHeader)?.titleAlpha = firstHeaderAlpha
+        }
+    }
+    /// A titled row leads the page: a movie's trailers or extras, or a one-season show's episodes.
+    private var firstRowIsShelf: Bool {
+        sectionKinds.first.map(isTitledShelf) ?? false
+    }
+
+    private func isTitledShelf(_ kind: BelowFoldSectionKind) -> Bool {
+        switch kind {
+        case .trailers, .extras: return true
+        case .episodes: return singleSeasonTitle != nil
+        default: return false
+        }
+    }
+
+    /// The small logo's fitted height, up to 100. Apple's rows follow the logo's bottom edge.
+    var logoHeight: CGFloat = 100 {
+        didSet { if logoHeight != oldValue { syncDetailsTop() } }
+    }
+
+    /// The season pills' top under a logo this tall (measured on device, tvOS 27: 63 below the logo).
+    static func seasonPillTop(logoHeight: CGFloat) -> CGFloat { logoTop + logoHeight + 63 }
+
+    /// Screen-y of the first row's frame top in details, and the collection's contentInset.top,
+    /// so the focus engine lands the focused top row here. Measured against the Apple TV app on
+    /// device (tvOS 27): episode art 95.5 under the pills, a movie's trailer art 134 under the logo
+    /// with its header between. A card frame carries half the focus growth above its art.
+    var detailsTopY: CGFloat {
+        let reserve = MediaRowMetrics.focusGrowth / 2
+        switch sectionKinds.first {
+        case .trailers?, .extras?:
+            return Self.logoTop + logoHeight + 134 - reserve
+        case .episodes? where singleSeasonTitle != nil:
+            return Self.logoTop + logoHeight + 134 - reserve
+        case .episodes?, nil:
+            return Self.seasonPillTop(logoHeight: logoHeight) + 95.5 - reserve
+        case .related?, .collection?:
+            // Apple's posters rest 171 under the logo (Napoleon, 1997); ours sit 15 under the row's frame.
+            return Self.logoTop + logoHeight + 171 - 15
+        default:
+            // Cast or About first: Apple always leads with trailers or Related, so nothing to measure.
+            return Self.logoTop + logoHeight + 64 + 96 - reserve
+        }
+    }
+
+    private var primaryPosterFocusInset: CGFloat {
+        switch sectionKinds.first {
+        case .related?, .collection?:
+            // The nested flow layout centers poster cells in the shelf's vertical focus padding.
+            MediaRowMetrics.focusGrowthPadding / 2
+        default: 0
+        }
+    }
 
     /// The `onScroll` value at the details rest, where the pills sit at their resting Y.
-    var detailsRestOff: CGFloat { max(0, bounds.height - Self.episodePeek - Self.detailsTopY) }
+    var detailsRestOff: CGFloat { max(0, detailsTravel(topInset: detailsTopY, posterInset: primaryPosterFocusInset)) }
+
+    private func detailsTravel(topInset: CGFloat, posterInset: CGFloat) -> CGFloat {
+        bounds.height - Self.episodePeek - topInset + posterInset
+    }
+
+    /// False until a load lands: Down must not slide into an empty page, where focus has nowhere to go.
+    var hasRows: Bool { !sectionKinds.isEmpty }
 
     /// Whether focus is on the episodes (top) row vs a lower section. Drives the
     /// Up handler: episodes → pills; lower section → let the engine move up.
@@ -1010,13 +1348,11 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
               let current = collectionView.focusedEpisodeIndexPath,
               current.section == epSection else { return false }
         let count = collectionView.numberOfItems(inSection: epSection)
-        // Step OVER season dividers. They occupy rail indices but are not focus
+        // Step OVER dividers. They occupy rail indices but are not focus
         // stops, so a bare ±1 would arm focus on one and the update would land
         // nowhere.
         func isDivider(_ i: Int) -> Bool {
-            guard i >= 0, i < cachedEpisodes.count else { return false }
-            if case .seasonDivider = cachedEpisodes[i] { return true }
-            return false
+            cachedEpisodes.indices.contains(i) && Self.dividerWidth(cachedEpisodes[i]) != nil
         }
         var targetItem = current.item + (forward ? 1 : -1)
         while isDivider(targetItem) { targetItem += forward ? 1 : -1 }
@@ -1034,61 +1370,133 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     var episodesJustTookFocus: Bool { collectionView.topSectionJustTookFocus }
 
     /// Slides the episodes up to the details top on the display link (see `offsetLink`).
-    func slideToDetailsTop(animated: Bool, completion: (() -> Void)? = nil) {
-        collectionView.cancelFocusScroll()
+    func slideToDetailsTop(animated: Bool, travelDistance: CGFloat? = nil, onReadyForFocus: (() -> Void)? = nil,
+                           completion: (() -> Void)? = nil) {
         // Scroll so the first episode lands at detailsTopY — which is the focus
         // engine's preferred position (contentInset.top == detailsTopY), so
-        // handing focus in afterward causes no re-scroll bounce.
-        let targetY = max(0, bounds.height - Self.episodePeek - 2 * Self.detailsTopY)
-        guard animated else {
-            cancelSlide()
-            setOffsetY(targetY)
-            completion?()
-            return
-        }
-        animateOffsetY(to: targetY, duration: 0.6, completion: completion)
+        // focus entry and the slide share the same target.
+        animateOffsetY(to: .details, animated: animated, travelDistance: travelDistance,
+                       onReadyForFocus: onReadyForFocus, completion: completion)
     }
 
     /// Reverse of slideToDetailsTop: slide the episodes back down to the hero
     /// peek rest (drives the reverse choreography). Completion fires at the end.
-    func slideToHeroRest(animated: Bool, completion: (() -> Void)? = nil) {
+    func slideToHeroRest(animated: Bool, travelDistance: CGFloat? = nil, completion: (() -> Void)? = nil) {
         collectionView.cancelFocusScroll()
-        let targetY = -Self.detailsTopY
-        guard animated else {
-            cancelSlide()
-            setOffsetY(targetY)
-            completion?()
-            return
-        }
-        animateOffsetY(to: targetY, duration: 0.6, completion: completion)
+        animateOffsetY(to: .hero, animated: animated, travelDistance: travelDistance, completion: completion)
     }
 
     // MARK: - One-clock vertical scroll (CADisplayLink)
 
     // UIView.animate on contentOffset fires scrollViewDidScroll once (traced), so the
     // hero fade would snap. Setting it per frame keeps the slide and fade on one clock.
+    private enum SlideDestination { case details, hero }
+
+    private func slideTargetY(_ destination: SlideDestination, topInset: CGFloat, posterInset: CGFloat) -> CGFloat {
+        switch destination {
+        case .details: max(0, detailsTravel(topInset: topInset, posterInset: posterInset) - topInset)
+        case .hero: -topInset
+        }
+    }
+
+    private var offsetDestination: SlideDestination = .details
     private var offsetLink: CADisplayLink?
-    private var offsetStartY: CGFloat = 0
-    private var offsetTargetY: CGFloat = 0
-    private var offsetStartTime: CFTimeInterval = 0
-    private var offsetDuration: CFTimeInterval = 0.6
+    private var offsetMotion: DetailScrollMotion?
+    private var offsetMotionScale: Double = 1
+    private var offsetRequest: UInt = 0
     private var offsetCompletion: (() -> Void)?
+    private var offsetFocusReady: (() -> Void)?
+    private weak var initialFocusScroller: UIScrollView?
+    private var initialFocusScrollWasEnabled = false
+
+    private func handOffEntryFocusIfReady() {
+        guard let ready = offsetFocusReady, prepareInitialFocusScroll() else { return }
+        offsetFocusReady = nil
+        let request = offsetRequest
+        ready()
+        if offsetRequest == request, offsetLink == nil {
+            restoreInitialFocusScrollAfterUpdate()
+        }
+    }
+
+    private func prepareInitialFocusScroll() -> Bool {
+        guard let target = pendingInitialFocus else { return true }
+        guard realizedFocusTarget(target, in: collectionView) != nil else {
+            pendingLateInitialFocus = target
+            return false
+        }
+        pendingLateInitialFocus = nil
+        guard initialFocusScroller == nil,
+              let scroller = orthogonalScrollView(forSection: target.section) else { return true }
+        initialFocusScroller = scroller
+        initialFocusScrollWasEnabled = scroller.isScrollEnabled
+        // The initial episode is already aligned. Suppress UIKit's second horizontal landing
+        // until this focus update returns, then ordinary rail navigation resumes.
+        scroller.isScrollEnabled = false
+        return true
+    }
+
+    private func restoreInitialFocusScroll() {
+        initialFocusScroller?.isScrollEnabled = initialFocusScrollWasEnabled
+        initialFocusScroller = nil
+    }
+
+    private func restoreInitialFocusScrollAfterUpdate() {
+        guard initialFocusScroller != nil else { return }
+        let request = offsetRequest
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.offsetRequest == request else { return }
+            self.restoreInitialFocusScroll()
+        }
+    }
 
     private func setOffsetY(_ y: CGFloat) {
         collectionView.contentOffset.y = y
     }
 
-    private func animateOffsetY(to targetY: CGFloat, duration: CFTimeInterval, completion: (() -> Void)?) {
-        // Supersede any in-flight scroll; drop its completion (don't double-fire).
-        offsetLink?.invalidate()
-        offsetLink = nil
-        offsetCompletion = nil
-        collectionView.isScrollEnabled = false
-        offsetStartY = collectionView.contentOffset.y
-        offsetTargetY = targetY
-        offsetDuration = max(0.0001, duration)
+    private func retryEntryFocusAtRest(request: UInt) {
+        guard offsetRequest == request, collectionView.focusedEpisodeIndexPath == nil else { return }
+        retryEntryFocus(allowRowFallback: true)
+    }
+
+    private func animateOffsetY(to destination: SlideDestination, animated: Bool, travelDistance: CGFloat?,
+                                onReadyForFocus: (() -> Void)? = nil,
+                                completion: (() -> Void)?) {
+        let targetY = slideTargetY(destination, topInset: detailsTopY, posterInset: primaryPosterFocusInset)
+        restoreInitialFocusScroll()
+        guard animated else {
+            cancelSlide()
+            let request = offsetRequest
+            setOffsetY(targetY)
+            guard offsetRequest == request else { return }
+            offsetFocusReady = onReadyForFocus
+            handOffEntryFocusIfReady()
+            guard offsetRequest == request else { return }
+            if destination == .details, onReadyForFocus != nil {
+                DispatchQueue.main.async { [weak self] in
+                    self?.retryEntryFocusAtRest(request: request)
+                }
+            }
+            completion?()
+            return
+        }
+        offsetRequest &+= 1
+        pendingLateInitialFocus = nil
+        offsetDestination = destination
         offsetCompletion = completion
-        offsetStartTime = CACurrentMediaTime()
+        offsetFocusReady = onReadyForFocus
+        if offsetLink != nil {
+            offsetMotion?.target = Double(targetY) * offsetMotionScale
+            return
+        }
+        collectionView.cancelFocusScroll()
+        collectionView.isScrollEnabled = false
+        // The driver measures outer hero travel; primary artwork has a shorter geometric path.
+        let heroTravel = max(1, travelDistance ?? detailsRestOff)
+        let railTravel = max(1, detailsRestOff)
+        offsetMotionScale = Double(heroTravel / railTravel)
+        offsetMotion = DetailScrollMotion(position: Double(collectionView.contentOffset.y) * offsetMotionScale,
+                                          target: Double(targetY) * offsetMotionScale, time: CACurrentMediaTime())
         let link = CADisplayLink(target: self, selector: #selector(stepOffset))
         link.add(to: .main, forMode: .common)
         offsetLink = link
@@ -1099,28 +1507,47 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     }
 
     func advanceSlide(at time: CFTimeInterval) {
-        guard let link = offsetLink else { return }
-        let elapsed = time - offsetStartTime
-        let t = min(1, max(0, elapsed / offsetDuration))
-        // Quadratic ease-in-out — visually matches UIView's .curveEaseInOut.
-        let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
-        setOffsetY(offsetStartY + (offsetTargetY - offsetStartY) * CGFloat(eased))
-        guard t >= 1 else { return }
-        link.invalidate()
-        offsetLink = nil
+        guard let link = offsetLink, var motion = offsetMotion else { return }
+        let request = offsetRequest
+        let finished = motion.advance(at: time)
+        offsetMotion = motion
+        let scale = max(1, traitCollection.displayScale)
+        let position = CGFloat(motion.position / offsetMotionScale)
+        setOffsetY(finished ? CGFloat(motion.target / offsetMotionScale) : (position * scale).rounded() / scale)
+        guard offsetLink === link, offsetRequest == request else { return }
+        let remaining = abs(motion.target - motion.position) / offsetMotionScale
+        let focusRoom = max(0, bounds.height - detailsTopY - max(EpisodeCell.thumbHeight, EpisodeCell.trailerThumbHeight))
+        if remaining <= Double(focusRoom) {
+            handOffEntryFocusIfReady()
+            guard offsetLink === link, offsetRequest == request else { return }
+        }
+        guard finished else { return }
+        stopSlideAnimation()
+        restoreInitialFocusScroll()
         collectionView.isScrollEnabled = true
         let done = offsetCompletion
         offsetCompletion = nil
+        if offsetDestination == .details { retryEntryFocusAtRest(request: request) }
+        guard offsetRequest == request else { return }
         done?()
     }
 
     // A reset or replacement must not hand focus to the superseded destination.
     private func cancelSlide() {
-        offsetLink?.invalidate()
-        offsetLink = nil
+        offsetRequest &+= 1
+        stopSlideAnimation()
         offsetCompletion = nil
+        offsetFocusReady = nil
+        pendingLateInitialFocus = nil
+        restoreInitialFocusScroll()
         collectionView.cancelFocusScroll()
         collectionView.isScrollEnabled = true
+    }
+
+    private func stopSlideAnimation() {
+        offsetLink?.invalidate()
+        offsetLink = nil
+        offsetMotion = nil
     }
 
     deinit { offsetLink?.invalidate() }
@@ -1139,7 +1566,51 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// item's), so the engine doesn't focus item 0 and scroll the rail back.
     /// Cleared once focus lands on an episode.
     private var pendingInitialFocus: IndexPath?
-    func clearPendingInitialFocus() { pendingInitialFocus = nil }
+    private var pendingLateInitialFocus: IndexPath?
+
+    func clearPendingInitialFocus() {
+        pendingInitialScroll = nil
+        pendingInitialFocus = nil
+        pendingLateInitialFocus = nil
+    }
+
+    // MARK: - Header lift
+
+    /// Apple's Trailers title rises 13 over a focused card under it (measured on device, tvOS 27).
+    private static let headerLift: CGFloat = 13
+    private weak var liftedHeader: BelowFoldSectionHeader?
+
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        updateHeaderLift(focused: context.nextFocusedView, coordinator: coordinator)
+    }
+
+    /// Lifts a card rail's header while the focused card sits under its text, as the Apple TV app does.
+    private func updateHeaderLift(focused: UIView?, coordinator: UIFocusAnimationCoordinator) {
+        var header: BelowFoldSectionHeader?
+        var overlaps = false
+        if let focused, focused.isDescendant(of: collectionView),
+           let cell = sequence(first: focused, next: \.superview).first(where: { $0 is UICollectionViewCell }) as? UICollectionViewCell,
+           let path = collectionView.indexPath(for: cell),
+           sectionKinds.indices.contains(path.section),
+           isTitledShelf(sectionKinds[path.section]) {
+            header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                                      at: IndexPath(item: 0, section: path.section)) as? BelowFoldSectionHeader
+            if let header {
+                let tile = focused.convert(focused.bounds, to: header)
+                let text = header.textFrame
+                overlaps = tile.minX < text.maxX && tile.maxX > text.minX
+            }
+        }
+        if let old = liftedHeader, old !== header {
+            coordinator.addCoordinatedAnimations({ old.lift = 0 }, completion: nil)
+        }
+        liftedHeader = header
+        guard let header else { return }
+        let lift = overlaps ? Self.headerLift : 0
+        guard header.lift != lift else { return }
+        coordinator.addCoordinatedAnimations({ header.lift = lift }, completion: nil)
+    }
 
     // MARK: - UICollectionViewDelegate
 
@@ -1147,10 +1618,10 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
     /// (and an episode's description) directly.
     func collectionView(_ collectionView: UICollectionView, canFocusItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .episode, .trailer, .extra: return false
+        case .episode, .upcoming, .trailer, .extra: return false
         // Same answer for a different reason: the others defer to focusable
         // subviews, the divider has none and is never a focus stop at all.
-        case .seasonDivider: return false
+        case .seasonDivider, .upcomingDivider: return false
         // The footer's three columns are the focus stops, not the cell.
         case .info: return false
         default: return true
@@ -1187,10 +1658,58 @@ final class BelowFoldCollectionView: UIView, UICollectionViewDelegate {
         collectionView.finishFocusScroll()
     }
 
+    private var scrollOffsetFromHero: CGFloat {
+        max(0, collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === collectionView else { return }
-        let off = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-        onScroll?(max(0, off))
+        guard scrollView === collectionView, !isSyncingDetailsTop else { return }
+        onScroll?(scrollOffsetFromHero)
+    }
+
+    func setLowerRowsOffset(_ offset: CGFloat) {
+        guard offset != lowerRowsOffset else { return }
+        lowerRowsOffset = offset
+        for cell in collectionView.visibleCells {
+            guard let indexPath = collectionView.indexPath(for: cell) else { continue }
+            cell.transform = lowerRowTransform(for: indexPath)
+        }
+        let kind = UICollectionView.elementKindSectionHeader
+        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind) {
+            collectionView.supplementaryView(forElementKind: kind, at: indexPath)?.transform =
+                CGAffineTransform(translationX: 0, y: lowerRowsOffset)
+        }
+    }
+
+    private func lowerRowTransform(for indexPath: IndexPath) -> CGAffineTransform {
+        guard indexPath.section > 0 else { return .identity }
+        return CGAffineTransform(translationX: 0, y: lowerRowsOffset)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        cell.transform = lowerRowTransform(for: indexPath)
+        guard pendingInitialScroll?.section == indexPath.section || pendingLateInitialFocus == indexPath else { return }
+        let token = loadToken
+        let request = offsetRequest
+        // Updating scroll or focus here would re-enter UIKit while it is displaying the cell.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.loadToken == token, self.offsetRequest == request else { return }
+            if self.pendingInitialScroll?.section == indexPath.section {
+                self.positionInitialEpisodeIfReady()
+            }
+            guard self.pendingLateInitialFocus == indexPath, self.pendingInitialFocus == indexPath else { return }
+            if self.offsetFocusReady != nil {
+                self.handOffEntryFocusIfReady()
+            } else {
+                self.retryEntryFocus(allowRowFallback: false)
+            }
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplaySupplementaryView view: UICollectionReusableView,
+                        forElementKind elementKind: String, at indexPath: IndexPath) {
+        view.layer.zPosition = -1
+        view.transform = CGAffineTransform(translationX: 0, y: lowerRowsOffset)
     }
 
     /// Puts a shelf row (Related) back on its tile and arms it, before the focus update

@@ -55,3 +55,27 @@ nonisolated struct PlexWatchlistItem: Identifiable, Hashable, Codable, Sendable 
         return nil
     }
 }
+
+extension PlexWatchlistItem {
+    /// A TMDB title's entry, keyed on its tmdb guid: what the list shows until the next fetch
+    /// brings Plex's own copy. Nil for an item that isn't a TMDB title.
+    init?(tmdb item: MediaItem) {
+        guard let tmdbID = item.tmdbID else { return nil }
+        let guid = "tmdb://\(tmdbID)"
+        self.init(id: guid, title: item.title, year: item.year, type: item.kind == .movie ? .movie : .show,
+                  posterURL: item.artwork.poster, guids: [guid])
+    }
+
+    /// The entry as a TMDB title, which opens its title page. Nil without a tmdb guid.
+    var catalogItem: MediaItem? {
+        guard let tmdbId else { return nil }
+        let poster = MediaArtwork(poster: posterURL, backdrop: nil, thumbnail: posterURL, logo: nil)
+        return MediaItem(
+            ref: MediaItemRef(providerID: TMDBMediaMapper.providerID,
+                              itemID: TMDBMediaMapper.encodeItemID(tmdbId: tmdbId, type: type == .movie ? .movie : .tv)),
+            kind: type == .movie ? .movie : .show, title: title, sortTitle: nil, overview: nil, year: year,
+            runtime: nil, parentRef: nil, grandparentRef: nil, episodeNumber: nil, seasonNumber: nil, childProgress: nil,
+            userState: MediaUserState(isPlayed: false, viewOffset: 0, isFavorite: false, lastViewedAt: nil),
+            artwork: poster, parentArtwork: nil, grandparentArtwork: nil)
+    }
+}

@@ -78,11 +78,24 @@ final class GrabReorderController: NSObject {
         gestures.forEach { $0.isEnabled = true }
     }
 
-    private func drop() {
+    /// Drops the held item. `swallowingSelect`: a Select press is ending the move, so its
+    /// trailing selection must not also select the item.
+    func drop(swallowingSelect: Bool = true) {
         guard end() else { return }
-        swallowsNextSelect = true
+        swallowsNextSelect = swallowingSelect
+        // The drop's own selection arrives within the same press, or not at all (the tap
+        // recognizer can cancel it). Left set, the flag ate the next real Select.
+        if swallowingSelect {
+            swallowGeneration += 1
+            let generation = swallowGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, self.swallowGeneration == generation else { return }
+                self.swallowsNextSelect = false
+            }
+        }
         onDrop(original, index)
     }
+    private var swallowGeneration = 0
 
     /// Menu: the host puts the original order back. No-op when the host gave no cancel handler.
     func cancel() {

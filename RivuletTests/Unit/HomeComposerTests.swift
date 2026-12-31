@@ -46,11 +46,12 @@ final class HomeComposerTests: XCTestCase {
 final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     nonisolated let id: String
     nonisolated let kind: MediaProviderKind
-    nonisolated let displayName = "Stub"
+    nonisolated let displayName: String
 
-    init(id: String = "stub", kind: MediaProviderKind = .plex) {
+    init(id: String = "stub", kind: MediaProviderKind = .plex, displayName: String = "Stub") {
         self.id = id
         self.kind = kind
+        self.displayName = displayName
     }
     let connectionState = ConnectionState.connected
     let supportsWatchlist = false
@@ -76,32 +77,65 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     func favorites(in library: MediaLibrary, limit: Int) async throws -> [MediaItem] { favoritesByLibrary[library.id] ?? [] }
 
     var supportsPlaylists = false
+    var playlistEntriesError: Error?
+    func playlistEntries(_ playlist: MediaItemRef) async throws -> PlaylistContents {
+        if let playlistEntriesError { throw playlistEntriesError }
+        return PlaylistContents(entries: [], isSmart: false)
+    }
     var playlistList: [MediaPlaylist] = []
     /// Awaited before `videoPlaylists()` answers, so a test can hold a refresh open.
     var playlistsGate: (@Sendable () async -> Void)?
+    var playlistsError: Error?
     func videoPlaylists() async throws -> [MediaPlaylist] {
         await playlistsGate?()
+        if let playlistsError { throw playlistsError }
         return playlistList
     }
     func libraries() async throws -> [MediaLibrary] {
         if let librariesError { throw librariesError }
         return libraryList
     }
+    /// What `items(in:sort:page:)` answers, by library id, and what each request asked for.
+    var itemsByLibrary: [String: [MediaItem]] = [:]
+    private(set) var itemsRequests: [(library: String, sort: SortOption, page: Page)] = []
     func items(in library: MediaLibrary, sort: SortOption, page: Page) async throws -> PagedResult<MediaItem> {
-        PagedResult(items: [], total: 0, nextPage: nil)
+        itemsRequests.append((library.id, sort, page))
+        await onItems?()
+        let items = itemsByLibrary[library.id] ?? []
+        return PagedResult(items: items, total: items.count, nextPage: nil)
     }
     func children(of itemRef: MediaItemRef) async throws -> [MediaItem] { childrenByParent[itemRef.itemID] ?? [] }
+    /// Who `people(named:)` knows, and each one's titles.
+    var filmographies: [String: [MediaItem]] = [:]
+    private(set) var peopleRequests: [String] = []
+    var peopleError: Error?
+    /// Runs while `items(in:)` is being answered.
+    var onItems: (() async -> Void)?
+    func people(named name: String) async throws -> [MediaPerson] {
+        peopleRequests.append(name)
+        if let peopleError { throw peopleError }
+        return filmographies.keys.filter { $0.localizedCaseInsensitiveContains(name) }
+            .map { MediaPerson(id: $0, name: $0, role: nil, imageURL: nil, providerID: id) }
+    }
+    func filmography(of person: MediaPerson) async throws -> [FilmographyEntry] {
+        (filmographies[person.name] ?? []).map { FilmographyEntry(item: $0, isOnServer: true) }
+    }
     var searchItems: [MediaItem] = []
     var searchError: Error?
     func search(_ query: String) async throws -> [MediaItem] {
         if let searchError { throw searchError }
         return searchItems
     }
-    /// What `ownedItems(matching:limit:)` answers, and the titles it was asked for.
+    /// What `ownedItems(matching:limit:)` answers (or throws), and the titles it was asked for.
     var ownedItemsResult: [MediaItem] = []
+    var ownedItemsError: Error?
+    /// Awaited before `ownedItems` answers, so a test can play a slow server.
+    var ownedItemsGate: (@Sendable () async -> Void)?
     private(set) var ownedRequests: [[TitleMatch]] = []
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem] {
         ownedRequests.append(titles)
+        await ownedItemsGate?()
+        if let ownedItemsError { throw ownedItemsError }
         return Array(ownedItemsResult.prefix(limit))
     }
     /// What `related(for:kind:)` answers, and the kinds it was asked for.
@@ -139,9 +173,16 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         recordCall("extras(\(itemRef.itemID),\(sourceID ?? "nil"))")
         return extrasResult
     }
+    /// Awaited after the answer is read, so a test can hold an older answer open.
+    var continueWatchingGate: (@Sendable () async -> Void)?
+    private var recordedContinueWatchingAsks = 0
+    var continueWatchingAsks: Int { callLock.withLock { recordedContinueWatchingAsks } }
     func continueWatching(limit: Int) async throws -> [MediaItem] {
+        callLock.withLock { recordedContinueWatchingAsks += 1 }
         if let continueWatchingError { throw continueWatchingError }
-        return continueWatchingItems
+        let items = continueWatchingItems
+        await continueWatchingGate?()
+        return items
     }
     func recentlyAdded(limit: Int) async throws -> [MediaItem] { recentlyAddedItems }
     func hubs() async throws -> [MediaHub] { [] }
@@ -188,6 +229,9 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
         guard let transcodeResult else { throw MediaProviderError.transcodeRequired }
         return transcodeResult
     }
+    /// The later files of a split title.
+    var partRefs: [MediaItemRef] = []
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] { partRefs }
     /// What `progressReporter(for:sourceID:playSessionID:)` hands out.
     var reporter: any Rivulet.ProgressReporter = StubReporter()
     func progressReporter(for itemRef: MediaItemRef, sourceID: String?, playSessionID: String?) -> any Rivulet.ProgressReporter {

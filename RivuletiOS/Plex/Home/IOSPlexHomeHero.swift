@@ -22,6 +22,8 @@ struct IOSPlexHomeHero: View {
     @State private var onScreen = false
     @State private var inView = true
     @State private var isPaging = false
+    /// Its version menu was opened: rotation stays off until the page changes or the hero leaves the screen.
+    @State private var holdsPage = false
 
     /// Share of the page travel the artwork lags behind, as in `PreviewCarouselLayout`.
     private static let parallax: CGFloat = 0.3
@@ -61,7 +63,6 @@ struct IOSPlexHomeHero: View {
                     )
                     .allowsHitTesting(false)
                 }
-                .ignoresSafeArea(edges: .horizontal)
                 // Fades out at the bottom into the page's ambient wash.
                 .mask {
                     LinearGradient(
@@ -73,22 +74,28 @@ struct IOSPlexHomeHero: View {
                         endPoint: .bottom
                     )
                 }
-                IOSPlexHeroControls(item: current, isWide: isWide)
+                // After the mask, which would otherwise cut the artwork to the safe area.
+                .ignoresSafeArea(edges: .horizontal)
+                IOSPlexHeroControls(item: current, isWide: isWide, holdsPage: $holdsPage)
                 if items.count > 1 {
                     pageDots
                 }
             }
             .frame(height: heroHeight)
             .onAppear { onScreen = true }
-            .onDisappear { onScreen = false }
+            .onDisappear {
+                onScreen = false
+                holdsPage = false
+            }
+            .onChange(of: selection) { holdsPage = false }
             .onScrollVisibilityChange(threshold: 0.3) { inView = $0 }
             .environment(\.colorScheme, .dark)
             // Keyed on the items too, so a refresh that drops the shown page restarts the rotation.
-            .task(id: items.map { "\($0.ref.providerID)|\($0.ref.itemID)" } + ["\(selection?.providerID ?? "")|\(selection?.itemID ?? "")", "\(onScreen && inView)"]) {
+            .task(id: items.map { "\($0.ref.providerID)|\($0.ref.itemID)" } + ["\(selection?.providerID ?? "")|\(selection?.itemID ?? "")", "\(onScreen && inView && !holdsPage)"]) {
                 if selection == nil || !items.contains(where: { $0.id == selection }) {
                     selection = items.first?.id
                 }
-                guard onScreen, inView else { return }
+                guard onScreen, inView, !holdsPage else { return }
                 try? await Task.sleep(for: .seconds(7))
                 guard !Task.isCancelled, items.count > 1,
                       let index = items.firstIndex(where: { $0.id == selection }) else { return }
@@ -127,6 +134,10 @@ struct IOSPlexHomeHero: View {
             .scrollIndicators(.hidden)
             .scrollPosition(id: $selection)
             .onScrollPhaseChange { _, phase in isPaging = phase != .idle }
+            // A title added or dropped ahead of the shown page keeps the old offset, under the wrong title; re-seat it.
+            .onChange(of: items.map(\.id)) {
+                if let selection { reader.scrollTo(selection, anchor: .leading) }
+            }
             // A resize (rotation, opening or closing iPhone Duo) keeps the old offset; re-seat the shown page.
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, _ in
                 if let selection { reader.scrollTo(selection, anchor: .leading) }
@@ -160,7 +171,12 @@ struct IOSPlexHomeHero: View {
 private struct IOSPlexHeroControls: View {
     let item: MediaItem
     let isWide: Bool
+    @Binding var holdsPage: Bool
     @Environment(\.plexActions) private var actions
+    @Environment(\.heroCopies) private var copies
+
+    /// What Play and Details reach: your copy of a Discover title when a server has it.
+    private var target: MediaItem { copies[item.ref] ?? item }
 
     private var metadataLine: String {
         [item.episodeCode ?? item.year.map(String.init), item.genres?.first]
@@ -181,18 +197,26 @@ private struct IOSPlexHeroControls: View {
 
             HStack(spacing: 12) {
                 // Play shows only where `IOSPlaybackGate` allows it.
-                if IOSPlaybackGate.canPlay(item.ref) {
-                    Button { actions.play(item) } label: {
-                        Label(item.isInProgress ? "Resume" : "Play", systemImage: "play.fill")
-                            .overlay { if actions.preparingID == item.ref.actionKey { ProgressView() } }
+                if IOSPlaybackGate.canPlay(target.ref) {
+                    Button { actions.play(target) } label: {
+                        Label(target.isInProgress ? "Resume" : "Play", systemImage: "play.fill")
+                            .overlay { if actions.preparingID == target.ref.actionKey { ProgressView() } }
                     }
                     .buttonStyle(.glassProminent)
+                } else if target.isMetadataOnly {
+                    IOSHeroWatchlistButton(item: item)
                 }
-                NavigationLink(value: IOSPlexDetailRoute(item: item, scope: "hero")) {
+                NavigationLink(value: IOSPlexDetailRoute(item: target, scope: "hero", source: item)) {
                     Label("Details", systemImage: "info.circle")
                 }
                 .buttonStyle(.glass)
+                if target.hasVersionChoice, IOSPlaybackGate.canPlay(target.ref) {
+                    IOSHeroVersionMenu(item: target) { holdsPage = true }
+                        .id(target.ref)
+                }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .controlSize(.large)
             .padding(.top, 4)
         }
@@ -215,6 +239,32 @@ private struct IOSPlexHeroControls: View {
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.85))
                 .lineLimit(1)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Discover: your copy of a hero title (TMDB's), which its Play and Details reach. Empty elsewhere.
+    @Entry var heroCopies: [MediaItemRef: MediaItem] = [:]
+}
+
+/// A TMDB title's main button (Discover's hero): it has nothing to play, as on its page.
+private struct IOSHeroWatchlistButton: View {
+    let item: MediaItem
+    @EnvironmentObject private var browse: BrowseStore
+    @Environment(\.plexActions) private var actions
+    /// Redraws when the list changes, which is where a TMDB title's answer comes from.
+    @ObservedObject private var watchlist = PlexWatchlistService.shared
+
+    var body: some View {
+        if browse.supportsWatchlist(item) {
+            let onList = browse.isOnWatchlist(item)
+            let label: LocalizedStringKey = onList ? "Remove from Watchlist" : "Add to Watchlist"
+            Button { actions.setWatchlisted(item, !onList) } label: {
+                Label("Watchlist", systemImage: onList ? "checkmark" : "plus")
+            }
+            .buttonStyle(.glassProminent)
+            .accessibilityLabel(label)
         }
     }
 }

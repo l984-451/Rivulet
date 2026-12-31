@@ -58,7 +58,7 @@ final class EmbySettingsTests: XCTestCase {
 
     func test_signedIn_showsServerUserRefreshSignOut() throws {
         try signInStub()
-        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyUserInfo", "embyRefresh", "embySignOut"])
+        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyUserInfo", "embyAddUser", "embyRefresh", "embySignOut"])
         let values = SettingsContent.rows(for: .emby).compactMap(\.valueText)
         XCTAssertEqual(Array(values.prefix(2)), ["Den Emby", "bain"])
     }
@@ -73,7 +73,7 @@ final class EmbySettingsTests: XCTestCase {
             id: "emby:settings-test", sourceType: .emby, displayName: "Den Emby Live TV",
             channelCount: 0, isConnected: false, lastSync: nil)
         defer { EmbyLiveTVProvider.hiddenSource = nil }
-        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyLiveTV", "embyUserInfo", "embyRefresh", "embySignOut"])
+        XCTAssertEqual(ids(.emby), ["embyServerInfo", "embyLiveTV", "embyUserInfo", "embyAddUser", "embyRefresh", "embySignOut"])
         XCTAssertNotNil(SettingsDescriptorStore.descriptor(for: "embyLiveTV"))
     }
 
@@ -106,9 +106,10 @@ final class EmbySettingsTests: XCTestCase {
     func test_serversPage_listsEmbyBesideJellyfin_withTheServerName() throws {
         try signInStub()
         let servers = SettingsContent.rows(for: .servers)
-        XCTAssertEqual(servers.map(\.id), ["plexServer", "jellyfinServer", "embyServer"])
-        XCTAssertEqual(servers.last?.valueText, "Den Emby")
-        guard case .navigationAction(let page, _, let prepare) = servers.last?.kind else { return XCTFail("not a navigation row") }
+        XCTAssertEqual(servers.prefix(3).map(\.id), ["plexServer", "jellyfinServer", "embyServer"])
+        let emby = servers.first { $0.id == "embyServer" }
+        XCTAssertEqual(emby?.valueText, "Den Emby")
+        guard case .navigationAction(let page, _, let prepare) = emby?.kind else { return XCTFail("not a navigation row") }
         XCTAssertEqual(page, .emby)
         SettingsContent.addSourceDraft = nil
         prepare()

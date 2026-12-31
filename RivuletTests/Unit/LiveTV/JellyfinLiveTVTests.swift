@@ -331,6 +331,22 @@ final class JellyfinLiveTVTests: XCTestCase {
         LiveTVDataStore.shared.setServerSource(nil, of: .jellyfin)
     }
 
+    func test_sync_aUserSwitch_dropsTheLastUsersSourceEvenWhenTheCheckFails() async {
+        server.respond("/LiveTv/Channels", body: #"{"Items":[],"TotalRecordCount":3}"#)
+        server.respond("/Users/Me", body: #"{"Policy":{"IsAdministrator":true}}"#)
+        func user(_ id: String, _ transport: @escaping JellyfinClient.Transport) -> JellyfinProvider {
+            JellyfinProvider(serverID: "srv", displayName: "NAS", userID: id,
+                             client: JellyfinClient(baseURL: base, token: "tok-\(id)", transport: transport))
+        }
+        await JellyfinLiveTVProvider.sync(user("user-1", server.transport))?.value
+        XCTAssertTrue(LiveTVDataStore.shared.hasSource(id: "jellyfin:srv"))
+
+        await JellyfinLiveTVProvider.sync(user("user-2", { _ in throw URLError(.timedOut) }))?.value
+
+        XCTAssertFalse(LiveTVDataStore.shared.hasSource(id: "jellyfin:srv"), "user-1's channels and token do not carry to user-2")
+        JellyfinLiveTVProvider.sync(nil)
+    }
+
     func test_followsServer_onlyForMediaServers() {
         XCTAssertEqual(LiveTVSourceType.allCases.filter(\.followsServer), [.plex, .jellyfin, .emby])
     }

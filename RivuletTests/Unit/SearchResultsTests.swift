@@ -67,6 +67,17 @@ final class SearchResultsTests: XCTestCase {
         XCTAssertEqual(SearchResults.groups(hits, scope: .shows, providerOrder: ["plex:a"]).flatMap(\.items).map(\.ref.itemID), ["s", "e"])
     }
 
+    func test_seriesAndEpisodesScopes_splitTVShows() {
+        let hits = SearchHits(titles: [item("m", .movie, provider: "plex:a"), item("s", .show, provider: "plex:a"),
+                                       item("e", .episode, provider: "plex:a"), item("n", .season, provider: "plex:a")])
+        let series = SearchResults.groups(hits, scope: .series, providerOrder: ["plex:a"])
+        XCTAssertEqual(series.map(\.section), [.shows])
+        XCTAssertEqual(series.flatMap(\.items).map(\.ref.itemID), ["s"])
+        let episodes = SearchResults.groups(hits, scope: .episodes, providerOrder: ["plex:a"])
+        XCTAssertEqual(episodes.map(\.section), [.episodes])
+        XCTAssertEqual(episodes.flatMap(\.items).map(\.ref.itemID), ["e", "n"])
+    }
+
     // MARK: - Shelves and people
 
     private func person(_ name: String, provider: String) -> MediaPerson {
@@ -93,6 +104,14 @@ final class SearchResultsTests: XCTestCase {
         let groups = SearchResults.groups(hits, scope: .all, providerOrder: ["plex:a"])
         XCTAssertEqual(groups.map(\.section), [.movies, .collection("A")])
         XCTAssertEqual(groups[1].items.map(\.ref.itemID), ["x"])
+    }
+
+    func test_shelves_keepNamedTitlesThatAreNotShown() {
+        let titles = ["m1", "m2"].map { item($0, .movie, provider: "plex:a") }
+        let hits = SearchHits(titles: titles, shelves: [SearchShelf(kind: .collection, name: "A", items: titles)])
+        let groups = SearchResults.groups(hits, scope: .all, providerOrder: ["plex:a"], shown: [titles[0].ref])
+        XCTAssertEqual(groups.last?.section, .collection("A"))
+        XCTAssertEqual(groups.last?.items.map(\.ref.itemID), ["m2"])
     }
 
     func test_people_onlyUnderAll_andShelvesFollowScope() {

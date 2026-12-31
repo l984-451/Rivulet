@@ -168,14 +168,15 @@ enum ShellSidebarModel {
         }
         sections.append(ShellSidebarSection(title: nil, items: header))
 
-        // Search, Discover and the watchlist need a media server. Without one,
-        // Home is only the welcome screen, kept while there is no Live TV instead.
+        // Discover and the watchlist need a media server; Search needs a media server or Live TV,
+        // whose guide it searches. Without a server, Home is only the welcome screen, kept while
+        // there is no Live TV instead.
         var top: [ShellSidebarItem] = []
-        if hasMediaServer {
+        if hasMediaServer || !liveTVSources.isEmpty {
             top.append(ShellSidebarItem(tab: .search, title: String(localized: "Search"), icon: "magnifyingglass"))
         }
         if !opensToLiveTV(hasMediaServer: hasMediaServer, liveTVSources: liveTVSources) {
-            top.append(ShellSidebarItem(tab: .home, title: String(localized: "Home"), icon: "house.fill"))
+            top.append(ShellSidebarItem(tab: .home, title: String(localized: "Home"), icon: SidebarHomeGlyph.name))
         }
 
         let rows = arrangeableRows(libraries: libraries, liveTVSources: liveTVSources, combineLiveTV: combineLiveTV,
@@ -303,9 +304,12 @@ enum ShellSidebarModel {
 
     /// A held or long Up stops at Home and at Search: leaving either upward takes
     /// a fresh press or swipe, so the rarely used profile row is never overshot into.
+    /// The Up that opened the sidebar stops on the row it opened on, whichever it is:
+    /// a swipe from the top of a page must not carry on past the current tab.
     static func stopsUpwardRun(from: SidebarTab?, to: SidebarTab?, headingUp: Bool,
-                               gestureAlreadyMoved: Bool) -> Bool {
-        headingUp && gestureAlreadyMoved && from != to && (from == .home || from == .search)
+                               gestureAlreadyMoved: Bool, gestureOpenedSidebar: Bool = false) -> Bool {
+        guard headingUp, from != to else { return false }
+        return gestureOpenedSidebar || (gestureAlreadyMoved && (from == .home || from == .search))
     }
 
     /// The first word of a display name; a one-word name or handle is whole.

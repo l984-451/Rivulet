@@ -349,6 +349,9 @@ protocol LiveTVProvider: Sendable {
     /// Whether the source is currently connected/available
     var isConnected: Bool { get async }
 
+    /// When the channels last came from the server, not from the cache. nil before the first time.
+    var lastChannelFetch: Date? { get async }
+
     /// Fetch all channels from this source
     func fetchChannels() async throws -> [UnifiedChannel]
 
@@ -377,9 +380,18 @@ protocol LiveTVProvider: Sendable {
     /// id. Used to fill in channel artwork when the playlist (M3U) didn't supply
     /// a `tvg-logo`. Defaults to empty for sources without XMLTV channel icons.
     func channelLogosFromEPG() async -> [String: URL]
+
+    /// Forgets how recently the guide was fetched, so the next `fetchEPG` asks the server.
+    func discardGuideCache() async
 }
 
 extension LiveTVProvider {
+    /// Default: not known.
+    var lastChannelFetch: Date? { get async { nil } }
+
+    /// Default: nothing cached.
+    func discardGuideCache() async {}
+
     /// Default: no XMLTV channel logos available.
     func channelLogosFromEPG() async -> [String: URL] { [:] }
 
@@ -431,7 +443,7 @@ enum LiveTVProviderError: LocalizedError {
 // These live here rather than beside the parsers because they build the unified
 // model declared in this file, not because of any platform split: everything
 // involved is shared. Keeping them out of the parsers is what let those files
-// drop their `#if os(tvOS)` (see CLAUDE.md, Platform Boundary).
+// drop their `#if os(tvOS)` (see Docs/agent/platform-boundary.md).
 
 extension M3UParser.ParsedChannel {
     /// What a channel's id is built from. Playlists repeat it (SD and HD feeds share a tvg-id).

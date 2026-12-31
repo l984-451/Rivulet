@@ -135,7 +135,7 @@ final class LiveBrowseViewController: UIViewController {
 
         Task { @MainActor in
             if store.channels.isEmpty { await store.loadChannels() }
-            if store.epg.isEmpty { await store.loadEPG(startDate: Date(), hours: 12) }
+            if store.epg.isEmpty { await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours) }
             await store.refreshScheduledRecordings()
         }
     }
@@ -431,6 +431,13 @@ final class LiveBrowseViewController: UIViewController {
             if indexPath.item < cards.count { cell.configure(cards[indexPath.item]) }
             return cell
         }
+        row.tileIdentity = { cards[safe: $0]?.id }
+        // The shelf as it is now: `focusedItem` reads it, and a row left behind fails the check.
+        row.liveIdentity = { [weak self] in self?.shelves[shelfId]?.items[safe: $0]?.id }
+        row.onStale = { [weak self, weak row] in
+            guard let self, let row else { return }
+            self.configureRow(row, shelfId: shelfId)
+        }
         row.onSelect = { [weak self, weak row] index in
             guard index < cards.count else { return }
             self?.activate(cards[index], sourceFrame: row?.frameInWindow(forItem: index))
@@ -459,6 +466,7 @@ final class LiveBrowseViewController: UIViewController {
             guard let indexPath = inner.indexPath(for: cell), indexPath.item < cards.count else { continue }
             cell.configure(cards[indexPath.item])
         }
+        row.recordVisibleTileIdentities()
     }
 
     private func rebuildShelves() {
@@ -498,6 +506,14 @@ final class LiveBrowseViewController: UIViewController {
         // prepared just off screen as well as the visible ones.
         snapshot.reconfigureItems(built.map(\.id).filter(existing.contains))
         dataSource.apply(snapshot, animatingDifferences: false)
+
+        // Stand-in cards take no focus, so the collection view itself holds it until real
+        // cards exist, and the shell sees that as content focus and stops asking.
+        if UIFocusSystem.focusSystem(for: view)?.focusedItem === collectionView, hasBuiltShelves {
+            collectionView.layoutIfNeeded()
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
 
         // Keep the header in step with a card whose programme just changed,
         // and give it something to say before anything has focus.

@@ -31,6 +31,25 @@ final class PlaylistAvailabilityTests: XCTestCase {
         XCTAssertEqual(availability.providerIDs, ["plex:a"])
     }
 
+    /// A failed ask keeps the server's last answer, but never one fetched for another user of that server.
+    func test_failedRefresh_keepsTheSameUsersPlaylistsNotTheLastUsers() async {
+        let availability = PlaylistAvailability()
+        let server = StubMediaProvider(id: "jellyfin:b", kind: .jellyfin)
+        server.supportsPlaylists = true
+        server.accountIDValue = "adult"
+        server.playlistList = [playlist("1", providerID: "jellyfin:b")]
+        await availability.refresh(from: [server])
+        XCTAssertEqual(availability.providerIDs, ["jellyfin:b"])
+
+        server.playlistsError = MediaProviderError.unreachable
+        await availability.refresh(from: [server])
+        XCTAssertEqual(availability.providerIDs, ["jellyfin:b"], "a blip keeps the same user's row")
+
+        server.accountIDValue = "kid"
+        await availability.refresh(from: [server])
+        XCTAssertTrue(availability.providerIDs.isEmpty, "the adult's playlists do not stand in for the kid's")
+    }
+
     /// The last playlist was deleted while an older refresh was still out: the older answer must not bring the row back.
     func test_olderRefreshFinishingLast_doesNotOverwriteNewer() async {
         let availability = PlaylistAvailability()

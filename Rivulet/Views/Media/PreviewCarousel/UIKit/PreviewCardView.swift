@@ -188,6 +188,7 @@ final class PreviewCardView: UICollectionViewCell {
         vignetteContainer.alpha = 0
         chromeView.chromeAlpha = 0
         chromeView.reset()
+        chromeView.transform = .identity
         item = nil
     }
 
@@ -203,12 +204,21 @@ final class PreviewCardView: UICollectionViewCell {
         // Cancel any in-flight animations by reading the current
         // presentation alpha and committing it as the model value,
         // then issuing the new animation from there.
-        let currentVignetteAlpha = vignetteContainer.layer.presentation()?.opacity ?? Float(vignetteContainer.alpha)
-        let currentChromeAlpha = chromeView.layer.presentation()?.opacity ?? Float(chromeView.chromeAlpha)
+        // Only while a fade is attached: with none, presentation() still holds the last commit,
+        // which would put back a value set earlier in this transaction (the outgoing card,
+        // zeroed at the end of a page) and set the chrome's alpha again for nothing.
+        let vignetteAnimating = vignetteContainer.layer.animationKeys()?.isEmpty == false
+        let chromeAnimating = chromeView.layer.animationKeys()?.isEmpty == false
+        let currentVignetteAlpha: CGFloat = vignetteAnimating
+            ? CGFloat(vignetteContainer.layer.presentation()?.opacity ?? Float(vignetteContainer.alpha))
+            : vignetteContainer.alpha
+        let currentChromeAlpha: CGFloat = chromeAnimating
+            ? CGFloat(chromeView.layer.presentation()?.opacity ?? Float(chromeView.chromeAlpha))
+            : chromeView.chromeAlpha
         vignetteContainer.layer.removeAllAnimations()
         chromeView.layer.removeAllAnimations()
-        vignetteContainer.alpha = CGFloat(currentVignetteAlpha)
-        chromeView.chromeAlpha = CGFloat(currentChromeAlpha)
+        vignetteContainer.alpha = currentVignetteAlpha
+        chromeView.chromeAlpha = currentChromeAlpha
 
         if !current {
             // Snap to invisible; the travel-driven fade already ran (setPagingFade).
@@ -262,6 +272,8 @@ final class PreviewCardView: UICollectionViewCell {
     var onPlay: ((MediaItem) -> Void)?
     /// Versions → play `item` from the picked file. Set by the VC in cellForItemAt.
     var onPlayVersion: ((MediaItem, String) -> Void)?
+    /// Another library's or server's copy, carrying the resume point `VersionPicker.pick` gave it.
+    var onPlayCopy: ((MediaItem, String) -> Void)?
     /// Info button → show the structured info popup (carries the loaded detail).
     var onShowInfo: ((MediaItemDetail) -> Void)?
 
@@ -294,6 +306,9 @@ final class PreviewCardView: UICollectionViewCell {
             guard let self, let item = self.chromeView.item else { return }
             self.onPlayVersion?(item, sourceID)
         }
+        chromeView.onPlayCopy = { [weak self] copy, sourceID in
+            self?.onPlayCopy?(copy, sourceID)
+        }
         chromeView.onShowFullDescription = { [weak self] detail in
             self?.onShowInfo?(detail)
         }
@@ -322,9 +337,10 @@ final class PreviewCardView: UICollectionViewCell {
     /// the cell redirects focus into Play.
     var actionFocusEnvironment: UIView? { chromeView.playFocusable }
 
-    /// Fade the hero metadata (chrome) as the user scrolls into the details.
-    /// 1 = full hero, 0 = hidden. Restored to 1 when scroll progress returns to 0.
-    func setHeroChromeAlpha(_ alpha: CGFloat) { chromeView.chromeAlpha = alpha }
+    func setHeroChromeOffset(_ offset: CGFloat) {
+        chromeView.chromeAlpha = 1
+        chromeView.transform = CGAffineTransform(translationX: 0, y: offset)
+    }
 
     /// Make the chrome action buttons (un)focusable — disabled while the user is
     /// in the below-fold so focus can't escape up into them.

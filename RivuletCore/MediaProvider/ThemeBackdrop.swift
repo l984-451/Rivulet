@@ -88,6 +88,8 @@ final class ThemeBackdrop {
     var isActive = false { didSet { if isActive != oldValue { activeChanged() } } }
     /// Scrolled away, hidden, or the artwork is mid-change.
     var isSuspended = false { didSet { refresh() } }
+    /// A detail page's backdrop also plays the title's theme song (`ThemeMusic`); a hero's does not.
+    var playsThemeMusic = false
 
     private let session: ThemeVideoSession
     private let systemAllows: @MainActor () -> Bool
@@ -121,18 +123,25 @@ final class ThemeBackdrop {
         }
     }
 
-    deinit {
+    isolated deinit {
         poll?.cancel()
         startup?.cancel()
         notifications.forEach(NotificationCenter.default.removeObserver)
+        if playsThemeMusic { ThemeMusic.shared.release(ObjectIdentifier(self)) }
     }
 
     func refresh() {
+        let covered = isCovered?() ?? false
+        let foreground = isForeground()
         let wanted = Self.wantedItem(
-            item, isActive: isActive, isSuspended: isSuspended, isCovered: isCovered?() ?? false,
-            isForeground: isForeground(), systemAllows: systemAllows()
+            item, isActive: isActive, isSuspended: isSuspended, isCovered: covered,
+            isForeground: foreground, systemAllows: systemAllows()
         )
         session.update(for: wanted)
+        // Music ignores the video-preview settings: those are about motion, not sound.
+        guard playsThemeMusic else { return }
+        ThemeMusic.shared.request(Self.wantedItem(item, isActive: isActive, isSuspended: isSuspended, isCovered: covered,
+                                                  isForeground: foreground, systemAllows: true), from: self)
     }
 
     private func activeChanged() {

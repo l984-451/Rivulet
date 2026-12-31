@@ -6,7 +6,7 @@
 /// first use, so building the app needs no Metal toolchain. The maps come from
 /// tools/welcome/flow_map.py; the look was tuned in a WebGL copy of this shader.
 enum WelcomeGlowShader {
-    static let source = """
+    nonisolated static let source = """
     #include <metal_stdlib>
     using namespace metal;
 

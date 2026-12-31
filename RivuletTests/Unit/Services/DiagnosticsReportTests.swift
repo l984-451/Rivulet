@@ -22,13 +22,23 @@ final class DiagnosticsReportTests: XCTestCase {
         XCTAssertEqual(bucket.lines, ["t1 line 1", "t2 line 2", "… 3 lines omitted …", "t6 line 6", "  (repeated 2x)"])
     }
 
+    /// Per-segment engine lines go to their own bucket; seeks and state changes stay in the engine one (#676).
+    func test_isPerSegment_matchesOnlyPerSegmentLines() {
+        XCTAssertTrue(DiagnosticsSnapshot.isPerSegment("[HLSSegmentProducer] #65 ledger seg-597 base=0 itemAxis=2388.160s"))
+        XCTAssertTrue(DiagnosticsSnapshot.isPerSegment("[AVIOReader] pump conn start gen=112 offset=1414803456"))
+        XCTAssertTrue(DiagnosticsSnapshot.isPerSegment("[AVIOReader] pump window high water: 16MB ahead; ending"))
+        XCTAssertTrue(DiagnosticsSnapshot.isPerSegment("[HLSLocalServer] GET /seg30.mp4 HTTP/1.1 fd=27"))
+        XCTAssertFalse(DiagnosticsSnapshot.isPerSegment("[AetherEngine] seek(to:80.00) deferred until item ready (#127)"))
+        XCTAssertFalse(DiagnosticsSnapshot.isPerSegment("[HLSSegmentProducer] pump finished: reason=eof packetsRead=289993"))
+    }
+
     /// Server addresses reach the log as a kind, never as the address.
     func test_describeURL_hidesAddress() {
         XCTAssertEqual(DiagLog.describe(url: "https://192-168-1-2.abc.plex.direct:32400"), "https plex.direct :32400")
         XCTAssertEqual(DiagLog.describe(url: "http://192.168.1.140:32400"), "http lan ipv4 :32400")
         XCTAssertEqual(DiagLog.describe(url: "http://8.8.8.8:32400"), "http ipv4 :32400")
         XCTAssertEqual(DiagLog.describe(url: "https://media.example.com"), "https hostname")
-        XCTAssertJSONValid(DiagnosticsReport.recentLogLines())
+        XCTAssertJSONValid(DiagnosticsSnapshot.recentLogLines())
     }
 
     private func XCTAssertJSONValid(_ value: Any) {

@@ -6,7 +6,7 @@
 //  Rivulet
 //
 //  View model for Discover (`PlexHomeViewController` in `.discover` mode):
-//  TMDB sections, hero items and the "For You" row, with in-library matches.
+//  TMDB sections, hero items and the "For You" row, with each title's copy on a signed-in server.
 //
 
 import SwiftUI
@@ -16,17 +16,15 @@ import Combine
 final class DiscoverViewModel: ObservableObject {
     @Published private(set) var sectionItems: [TMDBDiscoverSection: [TMDBListItem]] = [:]
     @Published private(set) var forYou: [TMDBListItem] = []
-    @Published private(set) var inLibraryTMDBIds: Set<Int> = []
+    /// Each title's copy on a signed-in server, by the title's TMDB ref. A title not here isn't owned.
+    @Published private(set) var copies: [MediaItemRef: MediaItem] = [:]
     @Published private(set) var heroItems: [TMDBListItem] = []
     @Published private(set) var loading = false
 
     private let discoverService = TMDBDiscoverService.shared
-    private let recommendationService = DiscoverRecommendationService.shared
+    private let recommendationService = DiscoverRecommendationService()
     private let libraryIndex = LibraryGUIDIndex.shared
-
-    /// Minimum watched items required before we try to personalize the "For You"
-    /// row. Fewer watches produce noisy recommendations that feel random.
-    private let forYouColdStartMinWatched = 5
+    private let ownership = DiscoverOwnership()
 
     /// Cap on hero carousel items. Matches the home page's cap.
     private let heroItemCap = 9
@@ -48,9 +46,6 @@ final class DiscoverViewModel: ObservableObject {
             }
         }
 
-        // Precompute the in-library TMDB id set for sync lookup from row closures.
-        await recomputeInLibrarySet()
-
         // Pick hero items from the same popular sources the home page uses.
         heroItems = computeHeroItems(cap: heroItemCap)
 
@@ -63,11 +58,9 @@ final class DiscoverViewModel: ObservableObject {
         // the user. Hides itself on cold-start (too few watched items to
         // produce a meaningful profile).
         let watchedItems = await collectWatchHistory()
-        if watchedItems.count >= forYouColdStartMinWatched {
-            let profile = await WatchProfileBuilder.build(from: watchedItems)
-            forYou = await recommendationService.forYouRow(profile: profile)
-        } else {
-            forYou = []
+        let candidates = await recommendationService.candidates(watched: watchedItems.map(WatchedTitle.init))
+        forYou = await DiscoverRecommendationService.row(candidates) { [libraryIndex] item in
+            await libraryIndex.lookup(tmdbId: item.id, type: item.mediaType) != nil
         }
     }
 
@@ -75,18 +68,24 @@ final class DiscoverViewModel: ObservableObject {
         sectionItems[section] ?? []
     }
 
-    func libraryMatch(for item: TMDBListItem) async -> PlexMetadata? {
-        guard let entry = await libraryIndex.lookup(tmdbId: item.id, type: item.mediaType),
-              let serverURL = PlexAuthManager.shared.selectedServerURL,
-              let token = PlexAuthManager.shared.selectedServerToken else { return nil }
-        return await LibraryGUIDIndex.items(for: [entry], serverURL: serverURL, authToken: token)[entry.ratingKey]
+    func copy(of item: TMDBListItem) -> MediaItem? {
+        copies[TMDBMediaMapper.item(item).ref]
     }
 
-    /// Re-derive the in-library TMDB id set (call when LibraryGUIDIndex
-    /// repopulates after this model loaded — the UIKit Discover page races
-    /// the sidebar's index build on cold launch).
-    func refreshLibraryMatches() async {
-        await recomputeInLibrarySet()
+    /// Asks every signed-in server which titles it has, as iOS and Mac do: the selected Plex
+    /// server, then the others, counting only libraries shown in the sidebar.
+    func checkOwnership() async {
+        let rows = TMDBDiscoverSection.allCases.map { items(for: $0) } + [forYou]
+        let registry = MediaProviderRegistry.shared
+        let providers = [registry.plexProvider].compactMap { $0 }
+            + ServerDataStore.shared.sources.compactMap { registry.provider(for: $0.providerID) }
+        let hidden = LibrarySettingsManager.shared.hiddenLibraryKeys
+        await ownership.check(rows.map { $0.map(TMDBMediaMapper.item) }, providers: providers) { item in
+            guard let library = item.libraryID else { return true }
+            // The selected server's libraries are keyed by section alone (`LibrarySettingsManager`).
+            return !hidden.contains(item.ref.isPlex ? library : "\(item.ref.providerID)/\(library)")
+        }
+        copies = ownership.copies
     }
 
     /// Warm the image cache for the full hero carousel so paging doesn't
@@ -133,19 +132,6 @@ final class DiscoverViewModel: ObservableObject {
         }
 
         return Array(ranked.prefix(cap))
-    }
-
-    /// Rebuild `inLibraryTMDBIds` by asking the library index for each fetched item.
-    /// This runs after section items load. Single pass, one actor hop per id — cheap.
-    private func recomputeInLibrarySet() async {
-        let allIds = sectionItems.values.flatMap { $0.map { ($0.id, $0.mediaType) } }
-        var newSet: Set<Int> = []
-        for (id, mediaType) in allIds {
-            if await libraryIndex.lookup(tmdbId: id, type: mediaType) != nil {
-                newSet.insert(id)
-            }
-        }
-        inLibraryTMDBIds = newSet
     }
 
     private func collectWatchHistory() async -> [PlexMetadata] {

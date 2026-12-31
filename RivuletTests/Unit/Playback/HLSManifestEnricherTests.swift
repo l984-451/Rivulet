@@ -26,10 +26,11 @@ final class HLSManifestEnricherTests: XCTestCase {
     private let originalURL = URL(string:
         "http://192.168.1.140:32400/video/:/transcode/universal/start.m3u8?protocol=hls&session=abc")!
 
-    private func makeEnricher(token: String? = "TESTTOKEN") -> HLSManifestEnricher {
+    private func makeEnricher(token: String? = "TESTTOKEN", hidesDolbyVision: Bool = false) -> HLSManifestEnricher {
         var headers = ["X-Plex-Client-Identifier": "tests"]
         if let token { headers["X-Plex-Token"] = token }
-        return HLSManifestEnricher(metadata: PlexMetadata(), headers: headers, originalURL: originalURL)
+        return HLSManifestEnricher(metadata: PlexMetadata(), headers: headers, originalURL: originalURL,
+                                   hidesDolbyVision: hidesDolbyVision)
     }
 
     // MARK: - Scheme swap
@@ -75,6 +76,34 @@ final class HLSManifestEnricherTests: XCTestCase {
         XCTAssertFalse(patched.contains("/video/transcode/"), "the ':' segment was dropped")
     }
 
+    // MARK: - HDR I-frame variant
+
+    private let hdrMaster = """
+    #EXTM3U
+    #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=20505000,RESOLUTION=3840x2160,FRAME-RATE=24.000000,VIDEO-RANGE=PQ,CODECS="hvc1.2.4.L153.b0,ec-3"
+    session/s/base/index.m3u8
+    #EXT-X-I-FRAME-STREAM-INF:RESOLUTION=320x180,BANDWIDTH=1000000,URI="session/s/keyframes/index.m3u8"
+    """
+
+    func test_hdrMasterDropsTheIFrameVariant() {
+        let patched = makeEnricher().patchMasterPlaylist(hdrMaster)
+        XCTAssertFalse(patched.contains("EXT-X-I-FRAME-STREAM-INF"), "an I-frame variant with no VIDEO-RANGE can be picked and plays black")
+        XCTAssertTrue(patched.contains("session/s/base/index.m3u8"))
+    }
+
+    func test_onlyADolbyVisionCodecIsHidden() {
+        let dolby = hdrMaster.replacingOccurrences(of: "hvc1.2.4.L153.b0", with: "dvh1.08.06")
+        XCTAssertTrue(makeEnricher().patchMasterPlaylist(dolby).contains("dvh1"))
+        let hidden = makeEnricher(hidesDolbyVision: true).patchMasterPlaylist(dolby)
+        XCTAssertFalse(hidden.contains("CODECS"))
+        XCTAssertTrue(hidden.contains("VIDEO-RANGE=PQ"))
+        XCTAssertTrue(makeEnricher(hidesDolbyVision: true).patchMasterPlaylist(hdrMaster).contains("hvc1"))
+    }
+
+    func test_sdrMasterKeepsTheIFrameVariant() {
+        XCTAssertTrue(makeEnricher().patchMasterPlaylist(realMaster).contains("EXT-X-I-FRAME-STREAM-INF"))
+    }
+
     // MARK: - Absolute lines and missing token
 
     func test_alreadyAbsoluteLinesAreLeftAlone() {
@@ -97,31 +126,5 @@ final class HLSManifestEnricherTests: XCTestCase {
             "http://192.168.1.140:32400/video/:/transcode/universal/session/f4b53cf9-6eb5-49f3-93e2-ff81cebd2050/base/index.m3u8"
         ))
         XCTAssertFalse(patched.contains("X-Plex-Token="))
-    }
-
-    // MARK: - CODECS (#677)
-
-    /// PMS 1.43.4 HEVC encodes of a 10-bit HDR source, measured: the init is hvc1 Main10 level 4.0.
-    func test_pmsHEVCEncodeLosesItsWrongCodecs() {
-        for codecs in ["hev1.1.1.L93,mp4a.40.2", "ec-3,hev1.1.1.L93"] {
-            let master = """
-            #EXTM3U
-            #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=7614000,RESOLUTION=1920x1080,FRAME-RATE=24.000000,VIDEO-RANGE=PQ,CODECS="\(codecs)"
-            session/s/base/index.m3u8
-            """
-            let patched = makeEnricher().patchMasterPlaylist(master)
-            XCTAssertFalse(patched.contains("CODECS"), codecs)
-            XCTAssertTrue(patched.contains("FRAME-RATE=24.000000,VIDEO-RANGE=PQ\n"), codecs)
-        }
-    }
-
-    /// A copied Dolby Vision stream's CODECS is what puts the TV in Dolby Vision; it stays.
-    func test_copiedStreamKeepsItsCodecs() {
-        let master = """
-        #EXTM3U
-        #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=11508000,RESOLUTION=3840x2160,FRAME-RATE=24.000000,VIDEO-RANGE=PQ,CODECS="dvh1.08.06,ec-3"
-        session/s/base/index.m3u8
-        """
-        XCTAssertTrue(makeEnricher().patchMasterPlaylist(master).contains(#"CODECS="dvh1.08.06,ec-3""#))
     }
 }

@@ -4,7 +4,7 @@
 import SwiftUI
 
 /// What a tile, hero, detail page or menu can do with an item. Provided by `macActionHost()`;
-/// the default does nothing. Playback goes through `MacPlaybackController`; there are no downloads on the Mac.
+/// the default does nothing. Playback goes through `MacPlaybackController`.
 struct MacActions {
     var play: (MediaItem) -> Void = { _ in }
     var playFromBeginning: (MediaItem) -> Void = { _ in }
@@ -25,6 +25,8 @@ struct MacActions {
     /// A trailer or extra from a title's page.
     var playExtra: (MediaItemDetail.Extra) -> Void = { _ in }
     var refreshMetadata: (MediaItem) -> Void = { _ in }
+    /// Downloads a movie or episode, or every episode of a season.
+    var download: (MediaItem) -> Void = { _ in }
     /// Asks, then deletes the item and its files from its server.
     var delete: (MediaItem) -> Void = { _ in }
     /// `MediaItemRef.actionKey` of the item being prepared, for a spinner.
@@ -44,7 +46,23 @@ extension View {
 
     /// Right-click menu shared by every poster, card and row.
     func macContextMenu(_ item: MediaItem, showsDetails: Bool = false) -> some View {
-        contextMenu { MacItemMenu(item: item, showsPlay: true, showsDetails: showsDetails) }
+        modifier(MacContextMenu(item: item, showsDetails: showsDetails))
+    }
+}
+
+private struct MacContextMenu: ViewModifier {
+    let item: MediaItem
+    let showsDetails: Bool
+    @EnvironmentObject private var browse: BrowseStore
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        // A TMDB title's only action is the watchlist: no menu when this profile has none. An album has none.
+        if item.isMusicItem || (item.isMetadataOnly && !browse.supportsWatchlist(item)) {
+            content
+        } else {
+            content.contextMenu { MacItemMenu(item: item, showsPlay: true, showsDetails: showsDetails) }
+        }
     }
 }
 
@@ -98,6 +116,7 @@ private struct MacActionHost: ViewModifier {
                 refreshMetadata: { item in
                     run(String(localized: "Couldn't Refresh Metadata")) { try await browse.refreshMetadata(item) }
                 },
+                download: { download($0) },
                 delete: { item in
                     Task { pendingDelete = (item, await browse.deleteConfirmation(for: item)) }
                 },
@@ -114,7 +133,7 @@ private struct MacActionHost: ViewModifier {
                 }
             }
             .alert(
-                pendingDelete.map { String(localized: "Delete \u{201C}\($0.item.title)\u{201D}?") } ?? "",
+                pendingDelete.map { $0.item.deletePromptTitle } ?? "",
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                 presenting: pendingDelete,
                 actions: { pending in
@@ -136,6 +155,18 @@ private struct MacActionHost: ViewModifier {
     private func play(_ item: MediaItem, fromBeginning: Bool = false) {
         guard IOSPlaybackGate.canPlay(item.ref) else { return }
         playback.play(item, fromBeginning: fromBeginning)
+    }
+
+    private func download(_ item: MediaItem) {
+        guard IOSDownloadGate.canDownload(item.ref) else {
+            failure = (String(localized: "Couldn't Download"), MediaProviderError.unreachable.localizedDescription)
+            return
+        }
+        if item.kind == .season {
+            run(String(localized: "Couldn't Download Season")) { try await DownloadCenter.shared.downloadSeason(item) }
+        } else {
+            DownloadCenter.shared.download(item)
+        }
     }
 
     private func playExtra(_ extra: MediaItemDetail.Extra) {
@@ -197,11 +228,22 @@ struct MacItemMenu: View {
     @Environment(\.macActions) private var actions
     @EnvironmentObject private var browse: BrowseStore
     @ObservedObject private var watchlist = PlexWatchlistService.shared
+    @ObservedObject private var downloads = DownloadCenter.shared
 
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }
     private var isTitle: Bool { item.kind.plexType != nil }
 
     var body: some View {
+        // A catalog title (TMDB) is on no server: the Plex watchlist is all it has.
+        if item.isMetadataOnly {
+            watchlistButton
+        } else {
+            serverItems
+        }
+    }
+
+    @ViewBuilder
+    private var serverItems: some View {
         if showsPlay, canPlay {
             Button(item.isInProgress ? "Resume" : "Play", systemImage: "play.fill") { actions.play(item) }
         }
@@ -223,14 +265,7 @@ struct MacItemMenu: View {
             if browse.canRemoveFromContinueWatching(item) {
                 Button("Remove from Continue Watching", systemImage: "xmark.circle") { actions.removeFromContinueWatching(item) }
             }
-            if showsWatchlist, WatchlistMembership.canAnswer(item), browse.supportsWatchlist(item) {
-                let onList = browse.isOnWatchlist(item)
-                let standsForShow = item.kind == .episode || item.kind == .season
-                Button(
-                    onList ? "Remove from Watchlist" : (standsForShow ? "Add Show to Watchlist" : "Add to Watchlist"),
-                    systemImage: onList ? "minus.circle" : "plus.circle"
-                ) { actions.setWatchlisted(item, !onList) }
-            }
+            watchlistButton
             if showsFavorite, FavoritesFeed.canFavorite(item) {
                 let isFavorite = browse.isFavorite(item)
                 Button(
@@ -261,6 +296,7 @@ struct MacItemMenu: View {
                 }
             }
         }
+        downloadItems
         if isTitle, browse.canRefreshMetadata(item) {
             Section {
                 Button("Refresh Metadata", systemImage: "arrow.clockwise") { actions.refreshMetadata(item) }
@@ -270,6 +306,42 @@ struct MacItemMenu: View {
             Section {
                 Button("Delete", systemImage: "trash", role: .destructive) { actions.delete(item) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var downloadItems: some View {
+        if browse.canDownload(item) {
+            Section {
+                if item.isPlayable {
+                    if let record = downloads.record(for: item.ref) {
+                        if case .failed = record.state {
+                            Button("Retry Download", systemImage: "arrow.clockwise") { downloads.retry(recordID: record.id) }
+                        }
+                        Button(record.state.isSettled ? "Remove Download" : "Cancel Download",
+                               systemImage: "trash", role: .destructive) {
+                            downloads.delete(recordID: record.id)
+                        }
+                    } else {
+                        Button("Download", systemImage: "arrow.down.circle") { actions.download(item) }
+                    }
+                } else if item.kind == .season {
+                    Button("Download Season", systemImage: "arrow.down.circle") { actions.download(item) }
+                }
+            }
+        }
+    }
+
+    /// An episode or season stands for its show, whose guid the Plex mapper carries.
+    @ViewBuilder
+    private var watchlistButton: some View {
+        if showsWatchlist, WatchlistMembership.canAnswer(item), browse.supportsWatchlist(item) {
+            let onList = browse.isOnWatchlist(item)
+            let standsForShow = item.kind == .episode || item.kind == .season
+            Button(
+                onList ? "Remove from Watchlist" : (standsForShow ? "Add Show to Watchlist" : "Add to Watchlist"),
+                systemImage: onList ? "minus.circle" : "plus.circle"
+            ) { actions.setWatchlisted(item, !onList) }
         }
     }
 }

@@ -69,6 +69,11 @@ final class MediaItemDetailPageViewController: UIViewController {
     private weak var watchlistButton: FocusableActionButton?
     private weak var actionRow: UIStackView?
     private weak var versionsButton: FocusableActionButton?
+    /// Other copies of the episode, from other libraries and servers.
+    private var otherCopies: [VersionPicker.Copy] = []
+    /// The episode again, once a server that holds its files back has listed them.
+    private var loadedVersions: MediaItemDetail?
+    private var copiesTask: Task<Void, Never>?
     private var onWatchlist = false
     /// The show above this episode, kept from `loadDetail` so Go to Show opens
     /// without a second fetch.
@@ -103,6 +108,7 @@ final class MediaItemDetailPageViewController: UIViewController {
         themeVideo.frame = backdrop.bounds
         themeVideo.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.addSubview(themeVideo)
+        themeVideo.backdrop.playsThemeMusic = true
         themeVideo.configure(item: item.ref, host: self)
 
         // Transparent scroll view (driven by Down/Up, not the focus engine).
@@ -264,6 +270,8 @@ final class MediaItemDetailPageViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         themeVideo.setActive(false)
+        // Closing: have Home's Continue Watching current by the time the page behind shows.
+        if isBeingDismissed { Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() } }
     }
 
     @objc private func dismissSelf() { dismiss(animated: true) }
@@ -489,15 +497,7 @@ final class MediaItemDetailPageViewController: UIViewController {
                     let service = PlexWatchlistService.shared
                     if service.contains(guid: guid) || service.contains(tmdbId: tmdbID) {
                         await service.remove(guid: guid)
-                    } else {
-                        let entry = PlexWatchlistItem(
-                            id: guid,
-                            title: item.title,
-                            year: item.year,
-                            type: item.kind == .movie ? .movie : .show,
-                            posterURL: item.artwork.poster,
-                            guids: [guid]
-                        )
+                    } else if let entry = PlexWatchlistItem(tmdb: item) {
                         await service.add(guid: guid, item: entry)
                     }
                     render()
@@ -608,18 +608,38 @@ final class MediaItemDetailPageViewController: UIViewController {
         infoTopConstraint.isActive = true
     }
 
-    /// Versions button after Watchlist, once the detail shows two or more files.
+    /// Versions button after Watchlist while there is a choice (`VersionPicker.isOffered`).
+    /// The first detail also asks the other libraries and servers for copies.
     private func addVersionsButton(_ detail: MediaItemDetail) {
-        let versions = VersionPicker.versions(in: detail)
-        guard !versions.isEmpty, versionsButton == nil, let row = actionRow, let watchlist = watchlistButton,
-              let index = row.arrangedSubviews.firstIndex(of: watchlist) else { return }
+        if copiesTask == nil {
+            let servers = TitleCopies.servers(for: item)
+            if !servers.isEmpty {
+                copiesTask = Task { [weak self] in
+                    let found = await TitleCopies.versions(of: detail, on: servers)
+                    guard let self, let detail = self.detail else { return }
+                    self.otherCopies = found.copies
+                    self.addVersionsButton(detail)
+                }
+            }
+        }
+        guard VersionPicker.isOffered(for: detail, copies: otherCopies), versionsButton == nil, let row = actionRow,
+              let watchlist = watchlistButton, let index = row.arrangedSubviews.firstIndex(of: watchlist) else { return }
         let button = FocusableActionButton.circle(systemImage: "square.stack")
         button.onPrimaryAction = { [weak self, weak button] in
-            guard let self, let button else { return }
-            VersionPicker.present(versions, from: self, sourceFrame: button.convert(button.bounds, to: nil)) {
-                [weak self] id in
+            guard let self, let button, let detail = self.loadedVersions ?? self.detail else { return }
+            VersionPicker.present(for: detail, copies: self.otherCopies, from: self,
+                                  sourceFrame: button.convert(button.bounds, to: nil),
+                                  onLoaded: { [weak self] in self?.loadedVersions = $0 }) { [weak self] option in
                 guard let self else { return }
-                self.onPlay(self.item, id)
+                switch VersionPicker.pick(option, playTarget: nil, shown: detail.item) {
+                case .version(let id):
+                    self.onPlay(self.item, id)
+                case .item(let copy, let id):
+                    // The copy carries this episode's resume point when that is further in.
+                    let offset = copy.userState.viewOffset
+                    ProviderPlayer.play(copy, fromBeginning: false, sourceID: id,
+                                        explicitStartOffset: offset > 0 ? offset : nil, from: self, onDismiss: nil)
+                }
             }
         }
         row.insertArrangedSubview(button, at: index + 1)

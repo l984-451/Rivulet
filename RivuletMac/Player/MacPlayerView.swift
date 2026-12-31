@@ -14,6 +14,7 @@ struct MacPlayerView: View {
     @ObservedObject var player: AetherPlayer
     @ObservedObject var controller: MacPlaybackController
 
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var captionStyle = CaptionAppearance.current()
     @State private var chromeVisible = true
     @State private var overControls = false
@@ -29,6 +30,7 @@ struct MacPlayerView: View {
     @State private var subtitleSearch: SubtitleSearchModel?
     @State private var showsPlaylist = false
     @State private var showsWatchTogether = false
+    @State private var showsDetails = false
     /// A passing note: Watch Together's, or the session's own.
     @State private var notice: PlaybackNotice?
     @ObservedObject private var room = WatchTogetherSession.shared
@@ -92,6 +94,12 @@ struct MacPlayerView: View {
         .onChange(of: failure) { _, failure in if failure != nil { chromeVisible = true } }
         .onChange(of: contextualAction?.title) { _, title in
             if title == nil { hiddenAction = nil }
+        }
+        .task(id: fadingAction) {
+            guard let fadingAction else { return }
+            try? await Task.sleep(for: MarkerSkipMode.buttonFadeDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { hiddenAction = fadingAction }
         }
         .onReceive(NotificationCenter.default.publisher(for: CaptionAppearance.changedNotification)) { _ in
             captionStyle = CaptionAppearance.current()
@@ -157,12 +165,21 @@ struct MacPlayerView: View {
         return MacPlayerFailure(message: failed, canRetry: player.canRetry)
     }
 
+    /// The Skip floating over the picture, which fades. VoiceOver keeps it.
+    private var fadingAction: String? {
+        guard let contextualAction, contextualAction.fades, !chromeVisible, !voiceOverEnabled,
+              hiddenAction != contextualAction.title else { return nil }
+        return contextualAction.title
+    }
+
     private var contextualAction: MacPlayerContextualAction? {
         let isEpisode = session.queue == nil
         let next = isEpisode ? String(localized: "Next Episode") : String(localized: "Next")
         if session.isPlayingCinemaExtra {
-            return MacPlayerContextualAction(title: String(localized: "Skip"), systemImage: "forward.end.fill",
-                                             action: session.advanceCinemaExtras)
+            return MacPlayerContextualAction(title: session.request.item.isCinemaTrailer
+                                                 ? String(localized: "Skip Trailer") : String(localized: "Skip Pre-Roll"),
+                                             systemImage: "forward.end.fill",
+                                             action: session.advanceCinemaExtras, fades: true)
         }
         if let countdown = session.upNextCountdown {
             return MacPlayerContextualAction(
@@ -176,7 +193,7 @@ struct MacPlayerView: View {
             return MacPlayerContextualAction(
                 title: String(localized: "Skip \(marker.displayName)"),
                 systemImage: marker.isCommunity ? "person.3.fill" : nil,
-                action: { session.skip(marker) })
+                action: { session.skip(marker) }, fades: true)
         }
         return nil
     }
@@ -335,6 +352,10 @@ struct MacPlayerView: View {
                         }
                     }
             }
+            iconButton("Details", systemImage: "info.circle") { showsDetails.toggle() }
+                .popover(isPresented: $showsDetails, arrowEdge: .top) {
+                    MacPlayerDetailsPane { PlaybackDetails.sections(for: session.request, host: player.detailsHost, stats: player.advancedStats()) }
+                }
             iconButton("Watch Together", systemImage: room.code == nil ? "person.2" : "person.2.fill") {
                 showsWatchTogether.toggle()
             }
@@ -508,7 +529,7 @@ struct MacPlayerView: View {
     /// the controls keep them up. The cursor goes with them until it moves.
     private func scheduleHide() {
         hideTask?.cancel()
-        guard chromeVisible, isPlaying, failure == nil, !overControls, !showsChapters, !showsPlaylist, subtitleSearch == nil else { return }
+        guard chromeVisible, isPlaying, failure == nil, !overControls, !showsChapters, !showsPlaylist, !showsDetails, subtitleSearch == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, scrubValue == nil else { return }
@@ -553,6 +574,8 @@ private struct MacPlayerContextualAction {
     let action: () -> Void
     /// Shows a cancel button beside the capsule (the Up Next countdown).
     var cancel: (() -> Void)?
+    /// A Skip leaves the picture after a while; the controls still offer it (#768).
+    var fades = false
 }
 
 struct MacPlayerFailure: Equatable {

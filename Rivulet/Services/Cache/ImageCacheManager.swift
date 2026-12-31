@@ -62,7 +62,6 @@ actor ImageCacheManager: NSObject {
 
     // MARK: - Configuration
 
-    private let cacheDirectoryName = "PlexImageCache"
     private let metadataFileName = "image_cache_metadata.json"
     private let maxMemoryCacheCount = 100
     private let maxKeyCacheCount = 2048
@@ -90,6 +89,9 @@ actor ImageCacheManager: NSObject {
             return existing
         }
         let config = URLSessionConfiguration.default
+        // This cache keeps its own copy on disk. The system URL cache only stored a second one and
+        // wrote image URLs, which can carry a server token, into Caches/Cache.db.
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 60
         let newSession = URLSession(configuration: config, delegate: self, delegateQueue: nil)
@@ -113,19 +115,28 @@ actor ImageCacheManager: NSObject {
 
     // MARK: - Cache Directory
 
-    private var cacheDirectory: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
-            .first?.appendingPathComponent(cacheDirectoryName)
-    }
+    /// Resolved once: it was looked up again on every load.
+    private let cacheDirectory: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("PlexImageCache")
 
     // MARK: - Initialization
 
     override private init() {
         super.init()
         memoryCache.countLimit = maxMemoryCacheCount
-        // By bytes too: 100 screen-sized bitmaps are several GB.
-        memoryCache.totalCostLimit = 400 * 1024 * 1024
+        // By bytes too: 100 screen-sized bitmaps are several GB. Scaled to RAM: 192 MB on a 3 GB Apple TV.
+        memoryCache.totalCostLimit = Int(min(400 << 20, max(96 << 20, ProcessInfo.processInfo.physicalMemory / 16)))
         keyCache.countLimit = maxKeyCacheCount
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [memoryCache] _ in
+            memoryCache.removeAllObjects()
+            MainActor.assumeIsolated {
+                ContinueWatchingCell.purgeMemory()
+                LiveCardCell.purgeMemory()
+            }
+            Task { await DepthLayerCache.shared.purgeMemory() }
+        }
         Task {
             await createCacheDirectoryIfNeeded()
             await loadMetadata()
@@ -163,7 +174,7 @@ actor ImageCacheManager: NSObject {
         "\(diskKey)#\(quality.keySuffix)" as NSString
     }
 
-    nonisolated private static func byteCost(_ image: UIImage) -> Int {
+    nonisolated static func byteCost(_ image: UIImage) -> Int {
         image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
     }
 

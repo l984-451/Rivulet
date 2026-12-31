@@ -461,6 +461,17 @@ final class EmbyProviderTests: XCTestCase {
         XCTAssertEqual(q["Limit"], "25")
     }
 
+    func test_favorites_inAMusicLibraryAreItsAlbums() async throws {
+        server.respond(items, body: EmbyMusicFixtures.albums)
+        let library = MediaLibrary(id: "7", providerID: "emby:srv", title: "Music", kind: .music)
+        let albums = try await provider().favorites(in: library, limit: 25)
+        let q = query(try XCTUnwrap(server.requests.first))
+        XCTAssertEqual(q["IncludeItemTypes"], "MusicAlbum")
+        XCTAssertEqual(q["Filters"], "IsFavorite")
+        XCTAssertEqual(albums.map(\.title), ["21", "Aladdin"])
+        XCTAssertTrue(albums.allSatisfy { $0.isMusic == true })
+    }
+
     // MARK: - Collections
 
     func test_collections_areTheLibrarysBoxSets() async throws {

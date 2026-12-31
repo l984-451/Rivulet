@@ -28,6 +28,19 @@ final class GuideFeedQuirksTests: XCTestCase {
         XCTAssertEqual(programs[0].stop, programs[1].start)
     }
 
+    func test_unspacedAttributeBreak_keepsEarlierProgrammes() async throws {
+        let xml = """
+        <tv>
+          <channel id="a"><display-name>A</display-name></channel>
+          <programme start="20260101100000 +0000" stop="20260101110000 +0000" channel="a"><title>One</title></programme>
+          <programme start="20260101110000 +0000"stop="20260101120000 +0000" channel="a"><title>Two</title></programme>
+          <programme start="20260101120000 +0000" stop="20260101130000 +0000" channel="a"><title>Three</title></programme>
+        </tv>
+        """
+        let result = try await XMLTVParser().parse(data: Data(xml.utf8))
+        XCTAssertEqual(result.programs["a"]?.map(\.title), ["One"])
+    }
+
     func test_filterKeepsOnlyPlaylistChannelsFromNotBefore() async throws {
         let xml = """
         <tv>

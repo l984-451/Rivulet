@@ -45,21 +45,24 @@ enum CrossfadeOption: String, CaseIterable, Hashable, CustomStringConvertible {
 // MARK: - Settings Page
 
 enum SettingsPage: Hashable, CaseIterable {
+    case seerr
     case root
     case appearance, playback, music, liveTV, photos, servers, about
     case plex, plexServerDetail, jellyfin, emby, iptv, libraries, cache
+    case jellyfinAddUser, jellyfinRemoveUser, embyAddUser, embyRemoveUser
     case homeRows
     case liveTVSourceDetail, liveTVFavorites
     case addLiveTVSource, addXtream, addDispatcharr, addTvheadend, addThreadfin, addPlaylistURL
     case appIconPicker, homeHeroPicker, detailRatingPicker, autoplayCountdownPicker, skipIntervalPicker, skipBackIntervalPicker
-    case heightSpeakersPicker, subtitleModePicker, autoplayLimitPicker, profilePickerPicker
-    case skipModePicker, creditsPicker, cinemaTrailersPicker
+    case heightSpeakersPicker, dolbyVisionPicker, subtitleModePicker, autoplayLimitPicker, profilePickerPicker
+    case skipModePicker, creditsPicker, beforeMovies, cinemaTrailersPicker
     case homeQualityPicker, awayQualityPicker
     case audioLanguagePicker, subtitleLanguagePicker
     case contentFilter, contentFilterStrength, contentFilterWords
 
     var title: String {
         switch self {
+        case .seerr: return "Seerr"
         case .root: return String(localized: "Settings")
         case .appearance: return String(localized: "Appearance")
         case .playback: return String(localized: "Playback")
@@ -72,6 +75,8 @@ enum SettingsPage: Hashable, CaseIterable {
         case .plexServerDetail: return String(localized: "Server")
         case .jellyfin: return String(localized: "Jellyfin Server")
         case .emby: return String(localized: "Emby Server")
+        case .jellyfinAddUser, .embyAddUser: return String(localized: "Add User")
+        case .jellyfinRemoveUser, .embyRemoveUser: return String(localized: "Remove User")
         case .iptv: return String(localized: "Live TV Sources")
         case .liveTVSourceDetail: return String(localized: "Source Details")
         case .liveTVFavorites: return String(localized: "Favorites")
@@ -91,10 +96,12 @@ enum SettingsPage: Hashable, CaseIterable {
         case .profilePickerPicker: return String(localized: "Profile Picker")
         case .skipModePicker: return SettingsContent.skipModeTarget.title
         case .creditsPicker: return String(localized: "Credits")
-        case .cinemaTrailersPicker: return String(localized: "Trailers Before Movies")
+        case .beforeMovies: return String(localized: "Before Movies")
+        case .cinemaTrailersPicker: return String(localized: "Trailers")
         case .skipIntervalPicker: return String(localized: "Skip Forward Length")
         case .skipBackIntervalPicker: return String(localized: "Skip Back Length")
         case .heightSpeakersPicker: return String(localized: "Height Speakers")
+        case .dolbyVisionPicker: return String(localized: "Dolby Vision")
         case .subtitleModePicker: return String(localized: "Subtitles")
         case .autoplayLimitPicker: return String(localized: "Autoplay Limit")
         case .homeQualityPicker: return String(localized: "Home Streaming")

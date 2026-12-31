@@ -142,6 +142,19 @@ final class EmbyLiveTVTests: XCTestCase {
         XCTAssertTrue(LiveTVDataStore.shared.hasSource(id: sourceID))
     }
 
+    func test_sync_aUserSwitch_dropsTheLastUsersSourceEvenWhenTheCheckFails() async {
+        server.respond("/LiveTv/Channels", replies: [
+            .init(body: channels_unverified), .init(status: 500, body: "boom", contentType: "text/plain")])
+        await EmbyLiveTVProvider.sync(embyProvider())?.value
+        XCTAssertTrue(LiveTVDataStore.shared.hasSource(id: sourceID))
+
+        let kid = EmbyProvider(serverID: "srv", displayName: "Den", userID: "u2", policy: EmbySession.Policy(),
+                               client: EmbyClient(baseURL: base, token: "kid", transport: server.transport))
+        await EmbyLiveTVProvider.sync(kid)?.value
+
+        XCTAssertFalse(LiveTVDataStore.shared.hasSource(id: sourceID), "u1's channels and token do not carry to u2")
+    }
+
     func test_sync_signedOut_removesTheSourceAndTheHiddenEntry() async {
         server.respond("/LiveTv/Channels", body: channels_unverified)
         await EmbyLiveTVProvider.sync(embyProvider())?.value

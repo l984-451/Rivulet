@@ -41,6 +41,7 @@ final class PlexSession: ObservableObject {
     /// The registry is being rebuilt by `authChanged()`, which refreshes itself.
     private var repopulating = false
     private var secondaryIDs: [String] = []
+    private var secondaryServers: [String] = []
 
     init() {
         // The auth manager owns identity and hands content off to the host's
@@ -50,8 +51,11 @@ final class PlexSession: ObservableObject {
             await self?.authChanged()
         }
         PlexAuthManager.onSignedOut = { [weak self] in
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
             PlexExtraServers.shared.clear()
             self?.clearContent()
+            self?.browse.forgetSavedHome()
             // The registry drops the Plex servers, and Home shows whatever else is signed in.
             Task { await self?.authChanged() }
         }
@@ -61,16 +65,30 @@ final class PlexSession: ObservableObject {
             Task { await PlexExtraServers.shared.refresh(plexToken: token) }
         }
         // Jellyfin and Emby sign in and out through the registry; follow it.
-        secondaryIDs = MediaProviderRegistry.shared.secondaryProviders.map(\.id)
+        secondaryIDs = MediaProviderRegistry.shared.secondaryProviders.map(\.sessionKey)
+        secondaryServers = MediaProviderRegistry.shared.secondaryProviders.map(\.id)
         MediaProviderRegistry.shared.onSecondaryProvidersChanged = { [weak self] providers in
             // The servers' Live TV follows every sign-in, sign-out and profile change (shared with tvOS).
             OtherServerKind.configureLiveTV(secondary: providers, restricted: PlexUserProfileManager.shared.isRestrictedProfile)
             guard let self else { return }
-            let ids = providers.map(\.id)
-            defer { secondaryIDs = ids }
+            let ids = providers.map(\.sessionKey)
+            let servers = providers.map(\.id)
+            defer { secondaryIDs = ids; secondaryServers = servers }
             guard !repopulating, ids != secondaryIDs else { return }
+            // The same servers under another user: open pages belong to the last one, as after a profile change.
+            if servers == secondaryServers { contentSessionChanged() }
             Task { await self.refresh() }
         }
+        // Music's registry follows the same accounts; the queue reads it.
+        MusicProviderRegistry.shared.populateFromCurrentAuth()
+        MusicQueue.shared.configure(registry: MusicProviderRegistry.shared)
+        // The queue reports progress and streams with whichever user is current.
+        let stopMusicForUserSwitch = {
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
+        }
+        JellyfinSession.onWillSwitchUser = stopMusicForUserSwitch
+        EmbySession.onWillSwitchUser = stopMusicForUserSwitch
         // The registry was filled before this ran, so the first pass is ours.
         OtherServerKind.configureLiveTV(restricted: PlexUserProfileManager.shared.isRestrictedProfile)
         // Progress logged while the server was unreachable goes out once it answers.
@@ -169,6 +187,7 @@ final class PlexSession: ObservableObject {
     func authChanged() async {
         repopulating = true
         MediaProviderRegistry.shared.populateFromCurrentAuth()
+        MusicProviderRegistry.shared.populateFromCurrentAuth()
         repopulating = false
         await refresh()
     }
@@ -311,7 +330,7 @@ final class PlexSession: ObservableObject {
            let probeURL = Self.directPlayURL(serverURL: serverURL, token: token, partKey: key) {
             // Detached: the probe's read loop must not run on the main actor.
             let kbps = await ThroughputProbe.measure(
-                url: probeURL, bytes: { try await PlexNetworkManager.shared.openEndedBytes(for: $0) })
+                url: probeURL, data: { try await PlexNetworkManager.shared.openEndedData(for: $0, delegate: $1) })
             measurement = (kbps, Date())
         }
         let cap = forced.map { $0.step?.kbps } ?? QualityDecision.capKbps(
@@ -329,13 +348,14 @@ final class PlexSession: ObservableObject {
         let url: URL
         let headers: [String: String]
         var sessionID: String?
+        let directPlaySession = UUID().uuidString
         switch plan {
         case .original:
             guard let key = chosen?.Part?.first?.key,
                   let direct = Self.directPlayURL(serverURL: serverURL, token: token, partKey: key) else {
                 throw PlexSessionError.noPlayableURL
             }
-            url = direct
+            url = PlexPlaySessionURL.tag(direct, session: directPlaySession)
             headers = PlexProvider.directPlayHeaders(token: token)
         case .transcode(let step):
             guard let ratingKey = full.ratingKey,
@@ -372,13 +392,13 @@ final class PlexSession: ObservableObject {
             measuredKbps: measurement?.kbps,
             measuredAt: measurement?.at,
             startTime: startTime,
-            directPlaySessionID: sessionID == nil ? UUID().uuidString : nil
+            directPlaySessionID: sessionID == nil ? directPlaySession : nil
         )
     }
 
-    /// Returns the server's reason when it has ended this play session (#403).
+    /// Returns what the server's reply asks of the player (#403, #572).
     @discardableResult
-    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String? {
+    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? {
         guard let key = request.item.ratingKey else { return nil }
         let at = Date()
         let offsetMs = Int(time * 1000)
@@ -387,7 +407,7 @@ final class PlexSession: ObservableObject {
         }
         guard !request.serverURL.isEmpty else { return nil }
         do {
-            let terminated = try await network.reportProgress(
+            let change = try await network.reportProgress(
                 serverURL: request.serverURL,
                 authToken: request.token,
                 ratingKey: key,
@@ -398,7 +418,7 @@ final class PlexSession: ObservableObject {
                 reportingTimeout: PlaybackReportTimeout.duration
             )
             if let owner = plexProviderID(of: request) { ClientHost.offline.progressReached(owner, itemID: key, at: at) }
-            return terminated
+            return change
         } catch {
             if let owner = plexProviderID(of: request) {
                 ClientHost.offline.recordProgress(providerID: owner, itemID: key, offsetMs: offsetMs,
@@ -416,10 +436,13 @@ final class PlexSession: ObservableObject {
     }
 
     static func directPlayURL(serverURL: String, token: String, partKey: String) -> URL? {
-        guard let base = URL(string: serverURL),
-              var components = URLComponents(url: base.appending(path: partKey), resolvingAgainstBaseURL: false) else {
+        // An online trailer's key carries its own query, which `appending(path:)` would encode into the path.
+        let key = partKey.split(separator: "?", maxSplits: 1)
+        guard let base = URL(string: serverURL), let path = key.first,
+              var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false) else {
             return nil
         }
+        if key.count == 2 { components.percentEncodedQuery = String(key[1]) }
         var query = components.queryItems ?? []
         query.append(URLQueryItem(name: "X-Plex-Token", value: token))
         query.append(URLQueryItem(name: "X-Plex-Client-Identifier", value: PlexAPI.clientIdentifier))

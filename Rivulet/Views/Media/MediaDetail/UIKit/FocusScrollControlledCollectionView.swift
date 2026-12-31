@@ -12,6 +12,7 @@ final class FocusScrollControlledCollectionView: UICollectionView {
     /// Fires on every focus change — the newly-focused index path, or nil when
     /// focus leaves the collection. Used to track which episode/season is current.
     var onFocusedIndexPath: ((IndexPath?) -> Void)?
+    var onFocusScrollRequest: ((CGFloat) -> Bool)?
 
     /// Focus is on the top section, the only one Up lifts to the pills from.
     private(set) var focusedCellIsTopSection = false {
@@ -21,6 +22,9 @@ final class FocusScrollControlledCollectionView: UICollectionView {
     /// The engine moves focus onto the episodes about 4 ms before pressesBegan sees the same
     /// Up, so this window keeps that press from also lifting to the pills.
     var topSectionJustTookFocus: Bool { CACurrentMediaTime() - lastTopFocusTime < 0.06 }
+
+    /// A section whose rows rest at the page top instead of centring (the person page's first shelf).
+    var unscrolledSectionIndex: Int?
 
     /// Set by the owner per snapshot. A section, not a cell class: trailers reuse `EpisodeCollectionCell`.
     var topSectionIndex: Int?
@@ -60,17 +64,40 @@ final class FocusScrollControlledCollectionView: UICollectionView {
         focusedEpisodeIndexPath = isTop ? cellIndexPath : nil
         // The one place the path is resolved for every row shape.
         if let cellIndexPath { lastFocusedIndexPath = cellIndexPath }
-        nativeScroll.focusChanged(to: nextView, target: restingOffset(for: nextView))
+        let target = restingOffset(for: nextView)
+        if let target, onFocusScrollRequest?(target.y) == true {
+            nativeScroll.cancel()
+            return
+        }
+        nativeScroll.focusChanged(to: nextView, target: target)
     }
 
-    private func restingOffset(for view: UIView) -> CGPoint? {
+    /// Rows were added or removed around the focused one: scrolls to where it rests now, and
+    /// re-reads whether it is still the top section.
+    func keepFocusedCellInPlace() {
+        layoutIfNeeded()
+        guard let view = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView,
+              view.isDescendant(of: self), let path = ownedCell(containing: view)?.indexPath else { return }
+        focusedCellIsTopSection = topSectionIndex != nil && path.section == topSectionIndex
+        focusedEpisodeIndexPath = focusedCellIsTopSection ? path : nil
+        lastFocusedIndexPath = path
+        guard let target = restingOffset(for: view), target.y != contentOffset.y else { return }
+        nativeScroll.cancel()
+        setContentOffset(target, animated: false)
+    }
+
+    func restingOffset(for view: UIView) -> CGPoint? {
         guard view.isDescendant(of: self), let cell = enclosingCell(of: view) else { return nil }
-        let frame = cell.convert(cell.bounds, to: self)
-        let path = indexPath(for: cell) ?? ownedCell(containing: view)?.indexPath
+        let owner = ownedCell(containing: view)
+        // A focus destination must outlive the outer row's temporary slide translation.
+        let rowTranslation = owner?.cell.transform.ty ?? 0
+        let frame = cell.convert(cell.bounds, to: self).offsetBy(dx: 0, dy: -rowTranslation)
+        let path = indexPath(for: cell) ?? owner?.indexPath
         let isTop = topSectionIndex != nil && path?.section == topSectionIndex
         let minY = -adjustedContentInset.top
         let maxY = max(minY, contentSize.height - bounds.height + adjustedContentInset.bottom)
-        let targetY = isTop ? frame.minY - topBand : frame.midY - bounds.height / 2
+        let targetY = isTop ? frame.minY - topBand
+            : path?.section == unscrolledSectionIndex ? minY : frame.midY - bounds.height / 2
         return CGPoint(x: 0, y: max(minY, min(targetY, maxY)))
     }
 

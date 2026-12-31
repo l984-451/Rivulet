@@ -17,7 +17,11 @@ import Sentry
 @main
 struct RivuletApp: App {
     init() {
+        AppleTVUsers.install()
         HostPlatform.installUIKit()
+        AudioRouteCache.start()
+        AetherPlayer.discardsKeptCacheInBackground()
+        MusicHost.installTV()
         PlexAPI.setPlayerTitle(UIDevice.current.name)
         StartupTimer.arm()
         StartupTimer.mark("RivuletApp.init")
@@ -40,6 +44,7 @@ struct RivuletApp: App {
         // before any read. An explicit user choice still wins.
         UserDefaults.standard.register(defaults: ["showHomeHero": true])
         SkipLengthKeys.migrateLegacyKeys()
+        CinemaExtras.migratePreRollPreference()
         OpenSourceLicenses.linksLibTrueHD = AetherPlayer.buildsHeightAudio
         // Every surface is dark artwork, so menus, popups and alerts stay dark in Light mode
         // too; Settings alone follows the system. On the window: SwiftUI's preferredColorScheme
@@ -68,6 +73,13 @@ struct RivuletApp: App {
         }
         JellyfinSession.onChanged = { ServerDataStore.shared.reload() }
         EmbySession.onChanged = { ServerDataStore.shared.reload() }
+        // The queue reports progress and streams with whichever user is current.
+        let stopMusicForUserSwitch = {
+            MusicQueue.shared.stop()
+            MusicQueue.shared.clear()
+        }
+        JellyfinSession.onWillSwitchUser = stopMusicForUserSwitch
+        EmbySession.onWillSwitchUser = stopMusicForUserSwitch
         OtherServerKind.installLiveSessionClosers()
         PlexUserProfileManager.onProfileChanged = {
             // The queue reports progress with whichever token is current.
@@ -138,9 +150,7 @@ struct RivuletApp: App {
         // first sync pass, or a playlist URL with its login could be uploaded as a channel id.
         _ = LiveTVDataStore.shared
         // Sources that arrive from iCloud finish the setup landing, so a new Apple TV opens on Home.
-        CloudSync.onAccountsChanged = {
-            if SetupLandingViewController.hasAnySource { UserDefaults.standard.set(true, forKey: "setupComplete") }
-        }
+        CloudSync.onAccountsChanged = { SetupSources.finishIfConnected() }
         CloudSync.shared.start()
         TipJar.start()
     }

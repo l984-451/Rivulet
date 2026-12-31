@@ -70,7 +70,7 @@ extension PlexNetworkManager {
         until: Date,
         accountID: Int?
     ) async throws -> [PlexHistoryEntry] {
-        let pageSize = 2000
+        let pageSize = 1000  // some servers answer 400 above this
         var entries: [PlexHistoryEntry] = []
         while true {
             // `viewedAt>=` and `viewedAt<=` are the name "viewedAt>" / "viewedAt<" plus "=".

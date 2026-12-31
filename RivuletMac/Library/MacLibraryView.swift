@@ -75,7 +75,7 @@ private struct MacLibraryRecommendedView: View {
                 MacHeroFeed(rows: rows, heroItems: heroItems, banners: [])
                     .safeAreaPadding(.top, heroItems.isEmpty ? 20 : 0)
             } else if let error {
-                MacErrorView(title: "Couldn't Load Recommended", message: error) { await reload() }
+                MacErrorView(title: "Couldn't Load Recommended", message: error, offersDownloads: true) { await reload() }
             } else if isLoading || loadedRevision == nil {
                 ProgressView()
             } else {
@@ -90,7 +90,7 @@ private struct MacLibraryRecommendedView: View {
         }
     }
 
-    private func reload() async {
+    private func reload(retriesCancellation: Bool = true) async {
         isLoading = true
         defer { isLoading = false }
         do {
@@ -98,7 +98,11 @@ private struct MacLibraryRecommendedView: View {
             rows = try await HomeFeed.libraryRows(provider, library)
             error = nil
             loadedRevision = browse.watchStateRevision
-        } catch let error where isCancellationError(error) {
+        } catch let error where isCancellationError(error) && Task.isCancelled {
+            // This task was cancelled: its replacement or reappearance loads again.
+        } catch let error where isCancellationError(error) && retriesCancellation {
+            // The request was cancelled under a live task (#701): ask once more.
+            await reload(retriesCancellation: false)
         } catch {
             self.error = error.localizedDescription
         }
@@ -153,7 +157,7 @@ private struct MacLibraryBrowseView: View {
     var body: some View {
         Group {
             if slots.slots.isEmpty, let error {
-                MacErrorView(title: "Couldn't Load Library", message: error) { await restart() }
+                MacErrorView(title: "Couldn't Load Library", message: error, offersDownloads: true) { await restart() }
             } else if slots.slots.isEmpty, !slots.claimedPages.isEmpty, !isFetchingFirstPage {
                 ContentUnavailableView(unwatchedOnly ? "Nothing Unwatched" : "No Items", systemImage: library.icon)
             } else if slots.slots.isEmpty {
@@ -222,8 +226,8 @@ private struct MacLibraryBrowseView: View {
             filterOptions = (try? await provider.filterOptions(in: library)) ?? LibraryFilterOptions()
         }
         .task(id: "\(queryKey)|\(browse.watchStateRevision)") {
-            // Nothing claimed and nothing shown: a first page that was cancelled when the view left.
-            if loadedQuery != queryKey || (slots.slots.isEmpty && slots.claimedPages.isEmpty) {
+            // Nothing shown: a first page cancelled when the view left, which may still hold its claim.
+            if loadedQuery != queryKey || slots.slots.isEmpty {
                 await restart()
             } else if loadedRevision != browse.watchStateRevision {
                 await refetchLoaded()

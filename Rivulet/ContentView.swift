@@ -44,9 +44,10 @@ struct ContentView: View {
                         .ignoresSafeArea()
                 }
             }
+        .onChange(of: splashGone, initial: true) { _, gone in if gone { ExtrasStage.playSeasonal() } }
         .onChange(of: authManager.hasCredentials) { _, hasCredentials in
             splashLog.info("hasCredentials changed to \(hasCredentials)")
-            if !hasCredentials {
+            if !hasCredentials && !ServerDataStore.shared.isSignedIn {
                 splashLog.info("No credentials — dismissing splash")
                 showSplash = false
             }
@@ -89,8 +90,10 @@ struct ContentView: View {
             PlexExtraServers.shared.refreshForAccount()
             StartupTimer.mark("registries bootstrapped")
 
-            splashLog.info("Splash task started — hasCredentials=\(self.authManager.hasCredentials)")
-            if !authManager.hasCredentials {
+            // A Jellyfin or Emby server counts too, as in TVSidebarView.
+            let signedIn = authManager.hasCredentials || ServerDataStore.shared.isSignedIn
+            splashLog.info("Splash task started — hasCredentials=\(self.authManager.hasCredentials) signedIn=\(signedIn)")
+            if !signedIn {
                 splashLog.info("No credentials on launch — dismissing splash immediately")
                 showSplash = false
                 return
@@ -296,7 +299,7 @@ private struct AutoPlayLauncherModifier: ViewModifier {
                                 viewModel.debugSetInsightsTrivia(trivia == "1" ? ScrubStatesProbe.fixtureTrivia
                                     : FileManager.default.contents(atPath: trivia).flatMap { try? JSONDecoder().decode(TitleTrivia.self, from: $0) })
                             }
-                            // RIVULET_AUTOPLAY_PANE=info|chapters|upNext|insights|details
+                            // RIVULET_AUTOPLAY_PANE=info|chapters|upNext|insights|details|playbackOptions
                             if let pane = env["RIVULET_AUTOPLAY_PANE"] {
                                 try? await Task.sleep(for: .seconds(1))
                                 PlayerContainerViewController.debugCurrent?.debugPresentPane(pane)

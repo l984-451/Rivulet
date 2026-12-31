@@ -214,6 +214,54 @@ final class AccountSyncCoordinatorTests: XCTestCase {
         secondDefaults.removePersistentDomain(forName: suite + ".b")
     }
 
+    func test_failedKeychainRemovalRetriesWithoutResurrectingTheAccount() async throws {
+        let local = export("seerr")
+        var attempts = 0
+        let kind = SyncedAccountKind(kind: "seerr", updatesInPlace: false,
+            export: { attempts < 2 ? [local] : [] },
+            adopt: { _ in .refused },
+            remove: { _ in
+                attempts += 1
+                if attempts == 1 { throw SeerrError.storage }
+            })
+        let c = AccountSyncCoordinator(vault: vault, kinds: [kind], defaults: defaults, now: { self.clock })
+        try await c.sync()
+        clock.addTimeInterval(60)
+        vault.stored.entries = [.init(id: "seerr", kind: "seerr", updatedAt: clock, deleted: true)]
+        try await c.sync()
+        clock.addTimeInterval(60)
+        try await c.sync()
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(vault.stored["seerr"]?.deleted, true)
+    }
+
+    /// Plex signed out on another device takes this device's Seerr sign-in with it; iCloud must not bring it back.
+    func test_signInRemovedWithAnotherAccountStaysGone() async throws {
+        let device = try XCTUnwrap(self.device), coordinatorBox = Box()
+        device.accounts = ["plex": export("plex"), "seerr": export("seerr")]
+        let plex = SyncedAccountKind(kind: "plex", updatesInPlace: false,
+            export: { device.accounts["plex"].map { [$0] } ?? [] },
+            adopt: { _ in .refused },
+            remove: { _ in
+                device.accounts = [:]
+                coordinatorBox.value?.signedOut(id: "seerr", identity: nil, everywhere: false)
+            })
+        let c = AccountSyncCoordinator(vault: vault, kinds: [plex, device.kind("seerr", inPlace: true)],
+                                       defaults: defaults, now: { self.clock })
+        coordinatorBox.value = c
+        try await c.sync()
+        clock.addTimeInterval(60)
+        // The other device also renewed the Seerr session, so this cycle has an update for it.
+        vault.stored.entries = [.init(id: "plex", kind: "plex", updatedAt: clock, deleted: true),
+                                .init(id: "seerr", kind: "seerr", updatedAt: clock, deleted: false, body: Data("new".utf8))]
+        try await c.sync()
+        try await c.sync()
+        XCTAssertEqual(device.adopted, [])
+        XCTAssertEqual(vault.stored["seerr"]?.deleted, false)
+    }
+
+    private final class Box { var value: AccountSyncCoordinator? }
+
     func test_removalOnThisDeviceOnlyLeavesTheCloudAndStaysGone() async throws {
         device.accounts["livetv:a"] = export("livetv:a")
         let c = coordinator()
@@ -274,7 +322,7 @@ final class AccountSyncCoordinatorTests: XCTestCase {
     func test_appleAccountSwitchDoesNotUploadWhatThisDeviceHad() async throws {
         device.accounts["plex"] = export("plex", identity: "42")
         let c = coordinator()
-        c.accountChanged()
+        await c.accountChanged()
         try await c.sync()
         XCTAssertNil(vault.stored["plex"])
         device.accounts["plex"] = export("plex", #"{"v":2}"#, identity: "42")
@@ -282,9 +330,84 @@ final class AccountSyncCoordinatorTests: XCTestCase {
         XCTAssertNotNil(vault.stored["plex"])
     }
 
+    func test_aSwitchOfAccountDuringTheFetchUploadsNothing() async throws {
+        device.accounts["plex"] = export("plex")
+        var current = true
+        vault.raceWrite = { current = false }
+        try await coordinator().sync(isCurrent: { current })
+        XCTAssertEqual(vault.saves, 0)
+        XCTAssertNil(vault.stored["plex"])
+    }
+
     func test_stateSurvivesARelaunch() async throws {
         let c = coordinator()
         c.signedOut(id: "livetv:a", identity: nil, everywhere: false)
         XCTAssertTrue(coordinator().isSuppressed("livetv:a"))
+    }
+
+    /// A user switch is device-local: the vault keeps the user the server was signed in with, and the
+    /// next cycle neither uploads the switched-to user nor takes the vault's user back.
+    func test_aUserSwitchHereIsNotSyncedAndNotUndoneByTheNextCycle() async throws {
+        let keys = [JellyfinSession.accountKey, JellyfinSession.savedUsersKey, JellyfinSession.vaultUserKey]
+        // A sign-in already on the simulator is set aside and put back.
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        let provider = "jellyfin:sync-switch"
+        let url = URL(string: "http://127.0.0.1:9")!
+        let adult = JellyfinSession.Account(serverURL: url, serverID: "sync-switch", serverName: "S", userID: "adult", userName: "Adult")
+        let kid = JellyfinSession.Account(serverURL: url, serverID: "sync-switch", serverName: "S", userID: "kid", userName: "Kid")
+        UserDefaults.standard.set(try JSONEncoder().encode(adult), forKey: JellyfinSession.accountKey)
+        UserDefaults.standard.set(try JSONEncoder().encode([kid]), forKey: JellyfinSession.savedUsersKey)
+        try await CredentialRegistry.shared.setToken("adult-token", for: .server(providerID: provider))
+        try await CredentialRegistry.shared.setToken("kid-token", for: .serverUser(providerID: provider, userID: "kid"))
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+            MediaProviderRegistry.shared.populateFromCurrentAuth()
+            Task {
+                await CredentialRegistry.shared.clearToken(for: .server(providerID: provider))
+                await CredentialRegistry.shared.clearToken(for: .serverUser(providerID: provider, userID: "kid"))
+                await CredentialRegistry.shared.clearToken(for: .serverUser(providerID: provider, userID: "adult"))
+            }
+        }
+        let c = AccountSyncCoordinator(vault: vault, kinds: [.jellyfin], defaults: defaults, now: { [unowned self] in self.clock })
+        try await c.sync()
+        let uploaded = try XCTUnwrap(vault.stored[provider])
+        let savesBefore = vault.saves
+
+        let fake = FakeJellyfinServer()
+        fake.respond("/Users/Me", body: #"{"Id":"kid","Name":"Kid"}"#)
+        let result = await JellyfinSession.switchUser(to: "kid", transport: fake.transport)
+        XCTAssertEqual(result, .switched)
+        clock = clock.addingTimeInterval(60)
+        let changed = try await c.sync()
+
+        XCTAssertFalse(changed)
+        XCTAssertEqual(JellyfinSession.account?.userID, "kid", "the vault's user does not replace the switched-to one")
+        XCTAssertEqual(vault.saves, savesBefore, "nothing new to upload")
+        XCTAssertEqual(vault.stored[provider], uploaded)
+        let body = try XCTUnwrap(SyncBodies.decode(MediaServerSyncBody<JellyfinSession.Account>.self, uploaded.body))
+        XCTAssertEqual(body.account.userID, "adult")
+        XCTAssertEqual(body.token, "adult-token")
+    }
+
+    /// Adopting what the vault holds never replaces a user who is signed in here, switched or not.
+    func test_adoptionRefusesWhileTheServerIsSignedInHere() async throws {
+        let saved = UserDefaults.standard.data(forKey: JellyfinSession.accountKey)
+        let url = URL(string: "http://127.0.0.1:9")!
+        let kid = JellyfinSession.Account(serverURL: url, serverID: "adopt-test", serverName: "S", userID: "kid", userName: "Kid")
+        let adult = JellyfinSession.Account(serverURL: url, serverID: "adopt-test", serverName: "S", userID: "adult", userName: "Adult")
+        UserDefaults.standard.set(try JSONEncoder().encode(kid), forKey: JellyfinSession.accountKey)
+        defer {
+            if let saved { UserDefaults.standard.set(saved, forKey: JellyfinSession.accountKey) } else { UserDefaults.standard.removeObject(forKey: JellyfinSession.accountKey) }
+        }
+        let fake = FakeJellyfinServer()
+        fake.respond("/Users/Me", body: #"{"Id":"adult","Name":"Adult"}"#)
+
+        let outcome = await JellyfinSession.adopt(account: adult, token: "adult-token", transport: fake.transport)
+
+        XCTAssertEqual(outcome, .refused)
+        XCTAssertEqual(JellyfinSession.account?.userID, "kid")
     }
 }

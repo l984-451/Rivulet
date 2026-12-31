@@ -20,7 +20,7 @@ extension View {
     func iosSessionObjects(_ plex: PlexSession) -> some View {
         environmentObject(plex)
             .environmentObject(plex.browse)
-            .environmentObject(IOSDownloadCenter.shared)
+            .environmentObject(DownloadCenter.shared)
     }
 }
 
@@ -29,9 +29,11 @@ struct IOSPlexDetailRoute: Hashable {
     let item: MediaItem
     let sourceID: String
 
-    init(item: MediaItem, scope: String) {
+    /// `source` is the tile tapped when it shows a different item from the one the page opens (Discover's
+    /// TMDB tile for your own copy), so the zoom still starts from it.
+    init(item: MediaItem, scope: String, source: MediaItem? = nil) {
         self.item = item
-        sourceID = Self.sourceID(item, scope: scope)
+        sourceID = Self.sourceID(source ?? item, scope: scope)
     }
 
     static func sourceID(_ item: MediaItem, scope: String) -> String {
@@ -50,7 +52,7 @@ struct IOSAccountButton: View {
 
     var body: some View {
         Button(action: openAccount) {
-            IOSPlexAccountAvatar(url: profiles.selectedUser?.avatarURL ?? plex.profileImageURL, size: 34)
+            IOSPlexAccountAvatar(url: profiles.selectedUser?.avatarURL ?? plex.profileImageURL, size: 30)
         }
         .accessibilityLabel("Account")
         .accessibilityValue(accountName)
@@ -64,13 +66,11 @@ struct IOSAccountButton: View {
     }
 }
 
-/// The avatar as its own trailing toolbar item. The shared glass is hidden so the
-/// circle stands alone, and the spacer keeps it out of any neighbouring button group.
+/// The avatar as the last trailing toolbar button, in the bar's glass with the others,
+/// so it morphs with them on a push.
 struct IOSAccountToolbarItem: ToolbarContent {
     var body: some ToolbarContent {
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) { IOSAccountButton() }
-            .sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -94,11 +94,14 @@ private struct IOSPlexDestinations: ViewModifier {
             .navigationDestination(for: MediaLibrary.self) { IOSLibraryPage(library: $0).iosPlexActionHost() }
             .navigationDestination(for: IOSPlexHubRoute.self) { IOSPlexHubGridView(route: $0).iosPlexActionHost() }
             .navigationDestination(for: IOSPlexPlaylistRoute.self) { IOSPlexPlaylistView(route: $0).iosPlexActionHost() }
+            .iosMusicDestinations()
     }
 
     @ViewBuilder
     private func detail(_ item: MediaItem, sourceID: String) -> some View {
-        if let namespace {
+        if let album = item.musicAlbum {
+            IOSAlbumPage(album: album)
+        } else if let namespace {
             IOSPlexDetailView(item: item)
                 .iosPlexActionHost()
                 .navigationTransition(.zoom(sourceID: sourceID, in: namespace))

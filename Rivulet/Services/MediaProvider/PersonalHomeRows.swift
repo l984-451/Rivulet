@@ -44,6 +44,25 @@ final class PersonalHomeRows: ObservableObject {
     /// Whether any signed-in server has favorites, so Settings offers the rows and the Favorites page.
     static var offersFavorites: Bool { PersonalRows.offersFavorites(providers) }
 
+    /// Whether a signed-in server has a music library to take favorite albums from, so Settings offers the row.
+    static var offersAlbumFavorites: Bool { !PersonalRows.requests(libraries: candidates(), kinds: [.music]).isEmpty }
+
+    /// The libraries Home shows. The selected Plex server's key on the section, the others' on `settingsKey`.
+    private static func candidates() -> [(provider: any MediaProvider, library: MediaLibrary, key: String)] {
+        let registry = MediaProviderRegistry.shared
+        var found: [(provider: any MediaProvider, library: MediaLibrary, key: String)] = []
+        if let plex = registry.plexProvider {
+            found += PlexDataStore.shared.librariesPinnedToHome.map { section in
+                (plex, PlexMediaMapper.library(section, providerID: plex.id), section.key)
+            }
+        }
+        for library in ServerDataStore.shared.visibleLibraries where library.isPinnedToHome {
+            guard let provider = registry.provider(for: library.providerID) else { continue }
+            found.append((provider, library, library.settingsKey))
+        }
+        return found
+    }
+
     private static func cached(_ row: PersonalRow) -> CachedHomeHub {
         var hub = CachedHomeHub(id: row.id, title: row.title, isContinueWatching: false, hubKey: nil,
                                 hubIdentifier: row.identifier, totalSize: nil, items: row.items)
@@ -77,22 +96,11 @@ final class PersonalHomeRows: ObservableObject {
         // The servers Home shows: a restricted profile has no Jellyfin source.
         let shown = Set([plex?.id].compactMap { $0 } + ServerDataStore.shared.sources.map(\.providerID))
 
-        // The selected Plex server's libraries key on the section, the others' on `settingsKey`.
-        var candidates: [(provider: any MediaProvider, library: MediaLibrary, key: String)] = []
-        if let plex {
-            candidates += PlexDataStore.shared.librariesPinnedToHome.map { section in
-                (plex, PlexMediaMapper.library(section, providerID: plex.id), section.key)
-            }
-        }
-        for library in ServerDataStore.shared.visibleLibraries where library.isPinnedToHome {
-            guard let provider = registry.provider(for: library.providerID) else { continue }
-            candidates.append((provider, library, library.settingsKey))
-        }
         let kinds = PersonalRows.wantedKinds
-        let favorites = PersonalRows.requests(libraries: candidates, kinds: kinds)
+        let favorites = PersonalRows.requests(libraries: Self.candidates(), kinds: kinds)
         let pins = PersonalRows.wantedPins.filter { shown.contains($0.providerID) }
 
-        let kept = PersonalRows.keeping(rows, kinds: kinds, pins: pins)
+        let kept = PersonalRows.keeping(rows, kinds: kinds, pins: pins, accountFor: { registry.provider(for: $0)?.accountID })
         if kept.count != rows.count { rows = kept }
         guard !favorites.isEmpty || !pins.isEmpty else { return }
 

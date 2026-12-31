@@ -33,6 +33,17 @@ struct StackedParts<File> {
         duration = end
     }
 
+    /// The same timeline over other file values.
+    func mapFiles<T>(_ transform: (File) -> T) -> StackedParts<T> {
+        StackedParts<T>(files: files.map(transform), starts: starts, duration: duration)
+    }
+
+    private init(files: [File], starts: [TimeInterval], duration: TimeInterval) {
+        self.files = files
+        self.starts = starts
+        self.duration = duration
+    }
+
     /// The file holding title time `time`, and the time within that file.
     /// Before the title is the first file; past its end, the last.
     func locate(_ time: TimeInterval) -> (index: Int, offset: TimeInterval) {

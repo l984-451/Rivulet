@@ -14,7 +14,7 @@ final class TileMenuPlacementTests: XCTestCase {
         let p = TileMenuPlacement.place(panel: panel, beside: tile, in: screen)
         XCTAssertEqual(p.frame.minY, tile.minY)
         XCTAssertEqual(p.anchor.y, 0, "grows from its top corner, beside the tile's top")
-        XCTAssertEqual(p.frame.minX, tile.maxX + 16)
+        XCTAssertEqual(p.frame.minX, tile.maxX + 19.5)
         XCTAssertEqual(p.anchor.x, 0)
     }
 
@@ -36,7 +36,7 @@ final class TileMenuPlacementTests: XCTestCase {
     func test_rightEdgeTile_opensToTheLeft() {
         let tile = CGRect(x: 1580, y: 200, width: 260, height: 390)
         let p = TileMenuPlacement.place(panel: panel, beside: tile, in: screen)
-        XCTAssertEqual(p.frame.maxX, tile.minX - 16)
+        XCTAssertEqual(p.frame.maxX, tile.minX - 19.5)
         XCTAssertEqual(p.anchor.x, 1)
     }
 
@@ -66,6 +66,20 @@ final class TileMenuPlacementTests: XCTestCase {
         XCTAssertEqual(glass.layer.anchorPoint, CGPoint(x: 0.5, y: 0.5))
         XCTAssertEqual(glass.frame, holder.bounds)
         XCTAssertTrue(glass.transform.isIdentity)
-        XCTAssertEqual(holder.layer.position, CGPoint(x: 434, y: 430), "grows from the corner beside the tile")
+        XCTAssertEqual(holder.layer.position, CGPoint(x: 437.5, y: 430), "grows from the corner beside the tile")
+    }
+
+    @MainActor
+    func test_detailRows_areTallerAndTheirPanelWider() throws {
+        func panel(details: [String]) throws -> CGRect {
+            var action = TileMenuAction(verbatim: String(repeating: "Heat.1995.", count: 12), systemImage: "play.fill", handler: {})
+            action.details = details
+            let popup = TileMenuPopupViewController(sections: [[action, action]])
+            popup.loadViewIfNeeded()
+            return try XCTUnwrap(popup.view.subviews.first).bounds
+        }
+        let plain = try panel(details: []), detailed = try panel(details: ["4K · DV"])
+        XCTAssertEqual(plain.size, CGSize(width: 680, height: 66 * 2 + 42))
+        XCTAssertEqual(detailed.size, CGSize(width: 900, height: 92 * 2 + 42))
     }
 }

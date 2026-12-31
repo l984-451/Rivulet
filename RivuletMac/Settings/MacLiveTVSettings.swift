@@ -81,6 +81,7 @@ private struct MacLiveSourceDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingRemove = false
     @State private var isRefreshing = false
+    @State private var isRefreshingGuide = false
 
     private var source: LiveTVDataStore.LiveTVSourceInfo? { MacLiveSourceList.all(store).first { $0.id == sourceId } }
 
@@ -128,6 +129,9 @@ private struct MacLiveSourceDetailSheet: View {
                         if let profile = source.channelProfile, !profile.isEmpty {
                             LabeledContent("Channel Profile", value: profile)
                         }
+                        if let lastSync = source.lastSync {
+                            LabeledContent("Last Synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
+                        }
                     }
                     if source.sourceType.followsServer {
                         Section {
@@ -139,7 +143,7 @@ private struct MacLiveSourceDetailSheet: View {
                             isRefreshing = true
                             Task {
                                 await store.refreshChannels()
-                                await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours)
+                                await store.loadEPG(startDate: Date(), hours: LiveTVDataStore.refreshWindowHours, force: true)
                                 isRefreshing = false
                             }
                         } label: {
@@ -148,7 +152,20 @@ private struct MacLiveSourceDetailSheet: View {
                                 if isRefreshing { ProgressView().controlSize(.small) }
                             }
                         }
-                        .disabled(isRefreshing)
+                        .disabled(isRefreshing || isRefreshingGuide)
+                        Button {
+                            isRefreshingGuide = true
+                            Task {
+                                await store.refreshGuide(sourceID: sourceId)
+                                isRefreshingGuide = false
+                            }
+                        } label: {
+                            HStack {
+                                Text("Refresh Guide")
+                                if isRefreshingGuide { ProgressView().controlSize(.small) }
+                            }
+                        }
+                        .disabled(isRefreshing || isRefreshingGuide)
                     }
                     // A server's own Live TV leaves with its sign-in.
                     if !source.sourceType.followsServer {

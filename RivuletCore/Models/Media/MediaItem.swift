@@ -24,7 +24,7 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     let year: Int?
     let releaseDate: String?
     let contentRating: String?
-    let runtime: TimeInterval?           // seconds; nil for shows
+    var runtime: TimeInterval?         // seconds; nil for shows
 
     /// Music (artist/album/track). `MediaKind` collapses these to `.unknown`,
     /// so this carries the one bit the UI needs: music tiles render 1:1 square
@@ -60,8 +60,8 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     let genres: [String]?
     /// External ids keyed lowercase ("tmdb", "imdb", "tvdb", Plex's own as "plex"); nil when the list had none.
     let externalIDs: [String: String]?
-    /// The library the item sits in, when the list said (Plex `librarySectionID`).
-    let libraryID: String?
+    /// The library the item sits in, when the list said (Plex `librarySectionID`, Jellyfin and Emby title matches).
+    var libraryID: String?
 
     init(
         ref: MediaItemRef,
@@ -160,7 +160,7 @@ extension MediaItem {
     }
 
     /// An episode's or season's show as `ContinueWatchingRow` keys it, "<providerID>|<show id>".
-    var showKey: String? {
+    nonisolated var showKey: String? {
         let show: MediaItemRef? = switch kind {
         case .episode: grandparentRef
         case .season: parentRef

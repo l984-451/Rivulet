@@ -51,6 +51,16 @@ final class MusicProviderRegistry {
             }
     }
 
+    /// Every signed-in server's music libraries, in `signedInProviders` order. A server that does
+    /// not answer is skipped; ask again after `generation` changes.
+    func allMusicLibraries() async -> [MediaLibrary] {
+        var libraries: [MediaLibrary] = []
+        for provider in signedInProviders {
+            libraries += (try? await provider.musicLibraries()) ?? []
+        }
+        return libraries
+    }
+
     func register(_ provider: any MusicProvider) {
         providers[provider.id] = provider
         if provider.kind == .plex { currentPlexID = provider.id }

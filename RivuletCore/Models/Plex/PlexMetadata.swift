@@ -73,6 +73,16 @@ nonisolated struct PlexTag: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+extension PlexTag {
+    /// A server's tag id is a number; Plex Discover's is an opaque string ("5d7768…"), which is
+    /// no collection or genre id here.
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        _id = c.lenientInt(forKey: ._id)
+        tag = try c.decodeIfPresent(String.self, forKey: .tag)
+    }
+}
+
 /// External ID reference (e.g. "tmdb://12345", "tvdb://67890", "imdb://tt1234567")
 nonisolated struct PlexGuid: Codable, Sendable {
     var id: String?
@@ -314,6 +324,8 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
     var key: String?
     var guid: String?
     var type: String?             // "movie", "show", "season", "episode"
+    var subtype: String? = nil
+    var extraType: Int? = nil
     /// A playlist row's own id, unique per row even when a title repeats.
     var playlistItemID: Int? = nil
 
@@ -373,12 +385,16 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
     var grandparentThumb: String?
     var grandparentArt: String?
     var grandparentTheme: String?
+    /// A show's theme song; a season carries it as `parentTheme` (measured on PMS 1.43.6).
+    var theme: String?
+    var parentTheme: String?
 
     // MARK: - Episode/Season Specific
     var index: Int?               // Episode number in season
     var leafCount: Int?           // Total episodes (for shows/seasons)
     var viewedLeafCount: Int?     // Watched episodes
-    var childCount: Int?          // Number of seasons (for shows)
+    /// A show's seasons or a collection's items. Older servers send a collection's as a string.
+    @PlexLenientInt var childCount: Int?
 
     // MARK: - Watch Status
     var viewCount: Int?
@@ -557,8 +573,11 @@ nonisolated struct PlexMetadata: Codable, Identifiable, Hashable, Sendable {
 // MARK: - Computed Properties
 
 extension PlexMetadata {
+    /// PMS tags cinema trailers in a play queue. Server pre-rolls are untagged clips.
+    var isCinemaTrailer: Bool { type == "trailer" || subtype == "trailer" || extraType == 1 }
+
     /// Best-effort extraction of TMDB ID from the guid or Guid array
-    var tmdbId: Int? {
+    nonisolated var tmdbId: Int? {
         // Try primary guid first
         if let guid, let id = PlexMetadata.extractTmdbId(from: guid) {
             return id
@@ -677,7 +696,7 @@ extension PlexMetadata {
     }
 
     /// Normalized TMDB media type for the item
-    var tmdbMediaType: TMDBMediaType {
+    nonisolated var tmdbMediaType: TMDBMediaType {
         if type == "show" || type == "episode" {
             return .tv
         }
@@ -685,17 +704,17 @@ extension PlexMetadata {
     }
 
     /// Lowercased genre tags from Plex metadata
-    var genreTags: [String] {
+    nonisolated var genreTags: [String] {
         Genre?.compactMap { $0.tag?.lowercased() } ?? []
     }
 
     /// Lowercased cast names
-    var castNames: [String] {
+    nonisolated var castNames: [String] {
         Role?.compactMap { $0.tag?.lowercased() } ?? []
     }
 
     /// Lowercased directors
-    var directorNames: [String] {
+    nonisolated var directorNames: [String] {
         Director?.compactMap { $0.tag?.lowercased() } ?? []
     }
 
@@ -894,7 +913,8 @@ extension PlexMetadata {
                                 streamProfile.contains("atmos")
 
         // Check for DTS:X indicators
-        let hasDTSXIndicator = streamTitle.contains("dts:x") ||
+        let hasDTSXIndicator = streamProfile.contains("dts:x") ||
+                               streamTitle.contains("dts:x") ||
                                streamTitle.contains("dts-x") ||
                                streamDisplayTitle.contains("dts:x") ||
                                streamDisplayTitle.contains("dts-x")

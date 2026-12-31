@@ -68,16 +68,61 @@ final class JellyfinSeamTests: XCTestCase {
         XCTAssertFalse(key.contains("startIndex"), "the key is the row's definition, not a page")
     }
 
-    /// Measured on 12.1: a TV library's `Items/Latest` row holds episodes, so its See All pages episodes.
-    func test_recentlyAddedHub_tvLibraryPagesEpisodesNewestFirst() async throws {
+    /// Measured on 12.1: `Items/Latest` groups a TV library's episodes by show, newest episode first.
+    func test_recentlyAddedHub_tvLibraryPagesShowsByNewestEpisode() async throws {
         server.respond("/Items/Latest", body: #"[{"Id":"s1","Name":"X","Type":"Series"}]"#)
         let added = try await provider().recentlyAddedHub(in: shows)
         let hub = try XCTUnwrap(added)
         server.respond("/Items", body: #"{"Items":[],"TotalRecordCount":0}"#)
         _ = try await provider().hubPage(hub, page: Page(offset: 0, limit: 24))
-        XCTAssertEqual(dict(1)["includeItemTypes"], "Episode")
-        XCTAssertEqual(dict(1)["sortBy"], "DateCreated,SortName")
+        XCTAssertEqual(dict(1)["includeItemTypes"], "Series")
+        XCTAssertEqual(dict(1)["sortBy"], "DateLastContentAdded,SortName")
         XCTAssertEqual(dict(1)["sortOrder"], "Descending")
+        XCTAssertNil(dict(1)["filters"], "See All lists watched titles too")
+    }
+
+    /// The query of the row's own page, for a user whose settings answer `configuration`.
+    private func rowPageQuery(configuration: String) async throws -> [String: String] {
+        server.reset()
+        server.respond("/Items/Latest", body: #"[{"Id":"s1","Name":"X","Type":"Series"}]"#)
+        let added = try await provider().recentlyAddedHub(in: shows)
+        server.respond("/Users/Me", body: #"{"Id":"user-1","Configuration":\#(configuration)}"#)
+        server.respond("/Items", body: #"{"Items":[{"Id":"s2","Name":"Y","Type":"Series"}],"TotalRecordCount":1}"#)
+        let page = try await provider().rowPage(try XCTUnwrap(added), page: Page(offset: 0, limit: 48))
+        XCTAssertEqual(page.items.map(\.ref.itemID), ["s2"])
+        return dict(2)
+    }
+
+    func test_rowPage_leavesOutWatchedTitlesAsLatestDoes() async throws {
+        let hidden = try await rowPageQuery(configuration: #"{"HidePlayedInLatest":true}"#)
+        XCTAssertEqual(hidden["filters"], "IsUnplayed")
+        XCTAssertEqual(hidden["includeItemTypes"], "Series")
+        let shown = try await rowPageQuery(configuration: #"{"HidePlayedInLatest":false}"#)
+        XCTAssertNil(shown["filters"])
+    }
+
+    /// Measured on 12.1: `Latest` keeps played albums.
+    func test_rowPage_keepsPlayedAlbums() async throws {
+        let music = MediaLibrary(id: "lib-mu", providerID: "jellyfin:srv", title: "Music", kind: .music)
+        server.respond("/Items/Latest", body: #"[{"Id":"a1","Name":"X","Type":"MusicAlbum"}]"#)
+        let added = try await provider().recentlyAddedHub(in: music)
+        server.respond("/Items", body: #"{"Items":[],"TotalRecordCount":0}"#)
+        _ = try await provider().rowPage(try XCTUnwrap(added), page: Page(offset: 0, limit: 48))
+        XCTAssertEqual(server.requests.count, 2, "the user's setting is not asked for")
+        XCTAssertEqual(dict(1)["includeItemTypes"], "MusicAlbum")
+        XCTAssertNil(dict(1)["filters"])
+    }
+
+    /// Without the user's setting the page could put back what the row hides, so it fails and is asked again.
+    func test_rowPage_failsWhenTheUsersSettingCannotBeRead() async throws {
+        server.respond("/Items/Latest", body: #"[{"Id":"s1","Name":"X","Type":"Series"}]"#)
+        let added = try await provider().recentlyAddedHub(in: shows)
+        let hub = try XCTUnwrap(added)
+        server.respond("/Users/Me", status: 500)
+        do {
+            _ = try await provider().rowPage(hub, page: Page(offset: 0, limit: 48))
+            XCTFail("expected an error")
+        } catch {}
     }
 
     func test_hubsInLibrary_continueWatchingDoesNotPage_recentlyAddedDoes() async throws {
@@ -115,11 +160,20 @@ final class JellyfinSeamTests: XCTestCase {
 
     // MARK: - Owned by id
 
-    func test_ownedItems_listsProviderIdsThenFetchesTheMatchesInTitleOrder() async throws {
-        server.respond("/Items", query: ["fields": "ProviderIds"], body: """
+    /// Each video library is listed on its own, so a match names the library it is in (the hero's
+    /// library filter reads it). The music library is not listed.
+    func test_ownedItems_listsEachLibrarysProviderIdsThenFetchesTheMatchesInTitleOrder() async throws {
+        server.respond("/UserViews", body: """
+            {"Items":[{"Id":"lib-m","Name":"Movies","CollectionType":"movies"},
+                      {"Id":"lib-tv","Name":"TV","CollectionType":"tvshows"},
+                      {"Id":"lib-music","Name":"Music","CollectionType":"music"}],"TotalRecordCount":3}
+            """)
+        server.respond("/Items", query: ["fields": "ProviderIds", "parentId": "lib-m"], body: """
             {"Items":[{"Id":"up","Type":"Movie","ProviderIds":{"Tmdb":"14160"}},
-                      {"Id":"abbott","Type":"Series","ProviderIds":{"Tvdb":"9","Imdb":"tt1"}},
-                      {"Id":"none","Type":"Movie","ProviderIds":{}}],"TotalRecordCount":3}
+                      {"Id":"none","Type":"Movie","ProviderIds":{}}],"TotalRecordCount":2}
+            """)
+        server.respond("/Items", query: ["fields": "ProviderIds", "parentId": "lib-tv"], body: """
+            {"Items":[{"Id":"abbott","Type":"Series","ProviderIds":{"Tvdb":"9","Imdb":"tt1"}}],"TotalRecordCount":1}
             """)
         server.respond("/Items", query: ["ids": "abbott,up"], body: """
             {"Items":[{"Id":"up","Name":"Up","Type":"Movie"},{"Id":"abbott","Name":"Abbott","Type":"Series"}]}
@@ -130,20 +184,31 @@ final class JellyfinSeamTests: XCTestCase {
                       TitleMatch(kind: .show, externalIDs: ["tmdb": "14160"], plexGUID: nil)]
         let items = try await provider().ownedItems(matching: titles, limit: 10)
         XCTAssertEqual(items.map(\.ref.itemID), ["abbott", "up"])
-        XCTAssertEqual(dict(0)["recursive"], "true")
-        XCTAssertEqual(dict(0)["includeItemTypes"], "Movie,Series")
-        XCTAssertNil(dict(0)["parentId"], "server-wide")
+        XCTAssertEqual(items.map(\.libraryID), ["lib-tv", "lib-m"])
+        let listings = server.requests.compactMap { request -> [String: String]? in
+            let q = queryDict(request.url!)
+            return q["fields"] == "ProviderIds" ? q : nil
+        }
+        XCTAssertEqual(listings.map { $0["parentId"] }, ["lib-m", "lib-tv"])
+        XCTAssertEqual(listings.first?["recursive"], "true")
+        XCTAssertEqual(listings.first?["includeItemTypes"], "Movie,Series")
     }
 
     private let ownedIndex = """
         {"Items":[{"Id":"up","Type":"Movie","ProviderIds":{"Tmdb":"14160"}}],"TotalRecordCount":1}
         """
 
+    /// One movie library, for the tests about the listing's lifetime.
+    private func respondWithOneLibrary() {
+        server.respond("/UserViews", body: #"{"Items":[{"Id":"lib-m","Name":"Movies","CollectionType":"movies"}]}"#)
+    }
+
     private func idIndexRequests() -> Int {
         server.requests.filter { $0.url?.query?.contains("fields=ProviderIds") == true }.count
     }
 
     func test_ownedItems_theIdIndexIsKeptForTenMinutes() async throws {
+        respondWithOneLibrary()
         server.respond("/Items", query: ["fields": "ProviderIds"], body: ownedIndex)
         server.respond("/Items", query: ["ids": "up"], body: #"{"Items":[{"Id":"up","Name":"Up","Type":"Movie"}]}"#)
         let clock = Clock()
@@ -167,6 +232,7 @@ final class JellyfinSeamTests: XCTestCase {
         let p = provider()
         let titles = [TitleMatch(kind: .movie, externalIDs: ["tmdb": "14160"], plexGUID: nil)]
         do { _ = try await p.ownedItems(matching: titles, limit: 10); XCTFail("expected a throw") } catch {}
+        respondWithOneLibrary()
         server.respond("/Items", query: ["fields": "ProviderIds"], body: ownedIndex)
         server.respond("/Items", query: ["ids": "up"], body: #"{"Items":[{"Id":"up","Name":"Up","Type":"Movie"}]}"#)
         let items = try await p.ownedItems(matching: titles, limit: 10)
@@ -174,6 +240,7 @@ final class JellyfinSeamTests: XCTestCase {
     }
 
     func test_ownedItems_concurrentCallsShareOneListing() async throws {
+        respondWithOneLibrary()
         server.respond("/Items", query: ["fields": "ProviderIds"], body: ownedIndex)
         server.respond("/Items", query: ["ids": "up"], body: #"{"Items":[{"Id":"up","Name":"Up","Type":"Movie"}]}"#)
         let p = provider()
@@ -185,11 +252,12 @@ final class JellyfinSeamTests: XCTestCase {
     }
 
     func test_ownedItems_nothingMatchedSkipsTheSecondRequest() async throws {
+        respondWithOneLibrary()
         server.respond("/Items", body: #"{"Items":[{"Id":"up","Type":"Movie","ProviderIds":{"Tmdb":"1"}}]}"#)
         let items = try await provider().ownedItems(
             matching: [TitleMatch(kind: .movie, externalIDs: ["tmdb": "2"], plexGUID: nil)], limit: 10)
         XCTAssertTrue(items.isEmpty)
-        XCTAssertEqual(server.requests.count, 1)
+        XCTAssertFalse(server.requests.contains { queryDict($0.url!)["ids"] != nil }, "no lookup of the matches")
     }
 
     // MARK: - Image sizing

@@ -13,6 +13,7 @@
 import Combine
 import Foundation
 import OpenWatchParty
+import Synchronization
 
 /// The file this device plays for the room's title.
 nonisolated struct WatchTogetherItem: Hashable, Sendable {
@@ -260,7 +261,8 @@ final class WatchTogetherSession: ObservableObject {
         case let joined as ParticipantJoinedEvent:
             notices.send(String(localized: "\(joined.participant.name) joined"))
         case let left as ParticipantLeftEvent:
-            notices.send(String(localized: "\(left.participant.name) left"))
+            // Its own key: "%@ left" already means time remaining ("45 min left").
+            notices.send(String(localized: "watchTogether.left", defaultValue: "\(left.participant.name) left"))
         case let action as ActionEvent where !action.byMe:
             guard let name = action.by?.name else { break }
             switch action.kind {
@@ -351,38 +353,62 @@ extension WatchTogetherSession {
     }
 
     /// What `work` finds before `limit`, or nil. The SDK gives a resolver 30 s in
-    /// total, and a server that is off must not use all of it.
+    /// total, and a server that is off must not use all of it. Returns at `limit`
+    /// even when `work` ignores cancellation: a task group would wait for it (a
+    /// provider awaiting a shared request's `Task.value` does), so `work` runs on
+    /// its own task, is cancelled at the limit, and finishes unwatched.
     nonisolated static func within<T: Sendable>(_ limit: Duration,
                                                 _ work: @escaping @Sendable () async -> T?) async -> T? {
-        await withTaskGroup(of: T?.self) { group in
-            group.addTask { await work() }
-            group.addTask {
-                try? await Task.sleep(for: limit)
+        let answer = FirstAnswer<T>()
+        let worker = Task { answer.give(await work()) }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            worker.cancel()
+            answer.give(nil)
+        }
+        let first = await withTaskCancellationHandler {
+            await withCheckedContinuation { answer.wait(with: $0) }
+        } onCancel: {
+            worker.cancel()
+            answer.give(nil)
+        }
+        timer.cancel()
+        return first
+    }
+}
+
+/// The first of several answers, handed to one waiter, whichever arrives first.
+private nonisolated final class FirstAnswer<Value: Sendable>: Sendable {
+    private struct State {
+        var waiter: CheckedContinuation<Value?, Never>?
+        var answered = false
+        var early: Value?
+    }
+
+    private let state = Mutex(State())
+
+    func wait(with continuation: CheckedContinuation<Value?, Never>) {
+        let ready: (Value?)? = state.withLock { state in
+            guard state.answered else {
+                state.waiter = continuation
                 return nil
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+            return .some(state.early)
         }
+        if let ready { continuation.resume(returning: ready) }
     }
 
-    /// Lower case, with runs of anything but letters and digits as one space.
-    nonisolated static func foldedTitle(_ title: String) -> String {
-        title.lowercased()
-            .split { !$0.isLetter && !$0.isNumber }
-            .joined(separator: " ")
-    }
-
-    /// Some catalogue both sides are in names a different title.
-    nonisolated static func idsConflict(_ a: [String: String], _ b: [String: String]) -> Bool {
-        a.contains { key, value in b[key].map { $0 != value } ?? false }
-    }
-
-    /// A title match: same words, years at most one apart, no id saying otherwise.
-    nonisolated static func sameTitle(_ title: String, year: Int?, ids: [String: String],
-                                      as otherTitle: String, year otherYear: Int?, ids otherIDs: [String: String]) -> Bool {
-        guard foldedTitle(title) == foldedTitle(otherTitle), !idsConflict(ids, otherIDs) else { return false }
-        guard let year, let otherYear else { return true }
-        return abs(year - otherYear) <= 1
+    func give(_ value: Value?) {
+        let waiter: CheckedContinuation<Value?, Never>? = state.withLock { state in
+            guard !state.answered else { return nil }
+            state.answered = true
+            guard let waiter = state.waiter else {
+                state.early = value
+                return nil
+            }
+            state.waiter = nil
+            return waiter
+        }
+        waiter?.resume(returning: value)
     }
 }

@@ -13,13 +13,14 @@ struct PreparedPlayback {
 
 /// The routing every app's `play(item)` shares. A show or season plays the episode Play means;
 /// `sourceID` picks a version; `startOffset` overrides a title's resume point (a show or season ignores it).
+/// `startIsTitleTime` says the offset is a player position, not a server resume point (Watch Together).
 /// Plex, the selected server's or another's, keeps the Plex session; any other provider goes through
 /// `ProviderBackend`. A downloaded title plays its file.
 @MainActor
 enum PlaybackStart {
     static func prepare(_ item: MediaItem, fromBeginning: Bool, sourceID: String?,
                         queue: PlayQueue<PlaylistEntry>?, plex: PlexSession?,
-                        startOffset: TimeInterval? = nil) async throws -> PreparedPlayback {
+                        startOffset: TimeInterval? = nil, startIsTitleTime: Bool = false) async throws -> PreparedPlayback {
         guard let provider = MediaProviderRegistry.shared.provider(for: item.ref.providerID) else {
             throw MediaProviderError.notFound
         }
@@ -58,7 +59,7 @@ enum PlaybackStart {
             request = local
         } else {
             request = try await backend.firstPlayback(of: target, fromBeginning: fromBeginning, sourceID: sourceID,
-                                                      startOffset: startOffset)
+                                                      startOffset: startOffset, startIsTitleTime: startIsTitleTime)
         }
         let shimQueue = entries.flatMap {
             PlayQueue(entries: $0.items.map(ProviderPlaybackMetadata.listing(item:)), startingAt: $0.queue.index)

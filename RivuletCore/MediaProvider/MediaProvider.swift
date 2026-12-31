@@ -47,6 +47,8 @@ protocol MediaProvider: Sendable, Identifiable {
     func searchHits(_ query: String, inLibraries libraryIDs: [String]?) async throws -> SearchHits
 
     // MARK: - People
+    /// Cast and crew whose name matches. Default: the ones `searchHits` finds.
+    func people(named name: String) async throws -> [MediaPerson]
     /// The person's movies and shows on this server. A person from another server (or TMDB) is
     /// found by name. Default: none.
     func filmography(of person: MediaPerson) async throws -> [FilmographyEntry]
@@ -73,6 +75,10 @@ protocol MediaProvider: Sendable, Identifiable {
     /// server has none or it cannot direct play on AVPlayer; never a transcode. Default: nil (Plex).
     func themeVideoURL(for itemRef: MediaItemRef) async throws -> URL?
 
+    /// The title's theme song (a season or episode takes its show's), fetched through the
+    /// provider's own session so a server AVPlayer can't trust still plays. Default: nil.
+    func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong?
+
     // MARK: - Home rails
     func continueWatching(limit: Int) async throws -> [MediaItem]
     func recentlyAdded(limit: Int) async throws -> [MediaItem]
@@ -96,7 +102,7 @@ protocol MediaProvider: Sendable, Identifiable {
     /// Whether the server has favorites (Jellyfin's flag; Plex: rated above
     /// three stars). Settings offers the favorites rows only then.
     var supportsFavorites: Bool { get }
-    /// The library's favorites, by name, at most `limit`.
+    /// The library's favorites, by name, at most `limit`. A music library's are its albums.
     /// Home asks for them per movie or TV library while that kind's favorites
     /// row is on in Settings > Home > Rows. Default: none.
     func favorites(in library: MediaLibrary, limit: Int) async throws -> [MediaItem]
@@ -108,8 +114,13 @@ protocol MediaProvider: Sendable, Identifiable {
     /// One page of a row's See All grid, through `hub.pagingKey`. Default (and a row with no key):
     /// the row's own items as the only page.
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem>
-    /// The server's items for these titles, in title order, each once, at most `limit`.
-    /// Home's watchlist hero. Default: none.
+    /// The same page for the row itself, without what the server keeps out of the row (Jellyfin and Emby
+    /// can hide watched titles from Recently Added). Default: `hubPage`.
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem>
+    /// The rows `rowPage` continues group episodes, so an episode's card stands for its show. Default: false.
+    var rowsGroupByShow: Bool { get }
+    /// The server's items for these titles, in title order, each once, at most `limit`, each carrying the
+    /// matched ids in `externalIDs`. Home's heroes and Discover. Default: none.
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem]
     /// `url` (one of this provider's artwork URLs) resized to fit a `width` x `height` box in pixels,
     /// by the server. Any other URL comes back unchanged. Default: unchanged.
@@ -237,12 +248,21 @@ protocol MediaProvider: Sendable, Identifiable {
     /// Best effort: a backend without the data returns an empty value.
     func playbackExtras(for itemRef: MediaItemRef, sourceID: String?) async -> PlaybackExtras
 
+    /// The later files of `source` when the title is split into parts (Jellyfin and Emby pt1/pt2), as items
+    /// of their own. Empty for one file, on Plex (its stacks come in the item's Parts) and on failure.
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef]
+
     /// Server-made scrub stills for the version (Jellyfin trickplay), or nil. Default: nil.
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)?
+
+    /// The signed-in user's Year in Review on this server, or nil. Default: nil (Plex has its own path).
+    func yearInReview(_ year: Int) async -> YearInReview?
 }
 
 extension MediaProvider {
     func themeVideoURL(for itemRef: MediaItemRef) async throws -> URL? { nil }
+    func themeSong(for itemRef: MediaItemRef) async throws -> ThemeSong? { nil }
+    func additionalParts(of detail: MediaItemDetail, source: MediaSource) async -> [MediaItemRef] { [] }
 
     func resolveStream(for itemRef: MediaItemRef, sourceID: String?, maxBitrate: Int?,
                        startTime: TimeInterval) async throws -> StreamInfo {
@@ -268,6 +288,7 @@ extension MediaProvider {
     }
     func playbackExtras(for itemRef: MediaItemRef, sourceID: String?) async -> PlaybackExtras { PlaybackExtras() }
     func scrubPreviews(for itemRef: MediaItemRef, sourceID: String?) async -> (any ScrubPreviewSource)? { nil }
+    func yearInReview(_ year: Int) async -> YearInReview? { nil }
     func showIdentityKeys(for showIDs: [String]) async -> [String: [String]] { [:] }
     func contentAdvisory(for ref: MediaItemRef) async throws -> ContentAdvisory? { nil }
     func search(_ query: String, inLibraries libraryIDs: [String]) async throws -> [MediaItem] {
@@ -278,6 +299,7 @@ extension MediaProvider {
         if let libraryIDs { titles = try await search(query, inLibraries: libraryIDs) } else { titles = try await search(query) }
         return SearchHits(titles: SearchRank.ranked(titles, query: query))
     }
+    func people(named name: String) async throws -> [MediaPerson] { try await searchHits(name, inLibraries: nil).people }
     func filmography(of person: MediaPerson) async throws -> [FilmographyEntry] { [] }
     func biography(of person: MediaPerson) async -> String? { nil }
     func collections(in library: MediaLibrary) async throws -> [MediaItem] { [] }
@@ -316,6 +338,8 @@ extension MediaProvider {
     func hubPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> {
         PagedResult(items: page.offset == 0 ? hub.items : [], total: hub.items.count, nextPage: nil)
     }
+    func rowPage(_ hub: MediaHub, page: Page) async throws -> PagedResult<MediaItem> { try await hubPage(hub, page: page) }
+    var rowsGroupByShow: Bool { false }
     func ownedItems(matching titles: [TitleMatch], limit: Int) async throws -> [MediaItem] { [] }
     func imageURL(_ url: URL, width: Int, height: Int) -> URL { url }
     func logoURL(for item: MediaItem) async -> URL? {
@@ -407,4 +431,10 @@ nonisolated struct CollectionRow: Sendable {
     let title: String
     let members: [MediaItem]
     let collection: MediaItem?
+}
+
+extension MediaProvider {
+    /// What a Home or browse pass is for: the server, and for Jellyfin and Emby its signed-in user,
+    /// so a user switch (same provider id) reads as a new session. Plex keys on its own token elsewhere.
+    var sessionKey: String { kind == .plex ? id : "\(id)|\(accountID ?? "")" }
 }

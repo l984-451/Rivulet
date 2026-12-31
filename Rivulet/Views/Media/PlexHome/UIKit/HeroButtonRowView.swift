@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2025-2026 Bain Gurley
 
-// The hero's four buttons: Play, Watchlist, Info, Next.
+// The hero's buttons: Play, Watchlist, Info, Versions (a title with several files), Next.
 // Unfocused: dark glass, faint stroke. Focused: solid white, 10 pt growth.
 // Pressed: -5% scale. Springs: focus (0.25, 0.8), press (0.15, 0.9).
 
@@ -19,6 +19,7 @@ final class HeroButtonRowView: UIView {
     let playButton = HeroPillButton()
     let watchlistButton = HeroCircleButton()
     let infoButton = HeroCircleButton()
+    let versionsButton = HeroCircleButton()
     /// A bare chevron at rest, as the TV app draws it; the platter shows on focus only.
     let nextButton = HeroCircleButton(restingPlatter: false)
 
@@ -49,6 +50,14 @@ final class HeroButtonRowView: UIView {
 
     var canRetreat = false
     private var previousPageGesture: Int?
+
+    var offersVersions = false {
+        didSet {
+            versionsButton.isHidden = !offersVersions
+            // Auto-advance can hide the button under focus.
+            if !offersVersions, versionsButton.isFocused { setNeedsFocusUpdate() }
+        }
+    }
 
     var isOnWatchlist: Bool = false {
         didSet {
@@ -93,6 +102,8 @@ final class HeroButtonRowView: UIView {
     var onPlay: (() -> Void)?
     var onWatchlist: (() -> Void)?
     var onInfo: (() -> Void)?
+    /// The button's window frame, which the version list opens from.
+    var onVersions: ((CGRect) -> Void)?
     var onNext: (() -> Void)?
     var onPrevious: (() -> Void)?
 
@@ -107,16 +118,19 @@ final class HeroButtonRowView: UIView {
         watchlistButton.setImage(UIImage(systemName: "plus"), for: .normal)
         // Measured from the TV app: Info bold, the chevron 15 x 26 at rest.
         infoButton.setImage(UIImage(systemName: "info.circle"), for: .normal, pointSize: 30, weight: .bold)
-        nextButton.setImage(UIImage(systemName: "chevron.right"), for: .normal, pointSize: 28)
+        versionsButton.setImage(UIImage(systemName: "square.stack"), for: .normal)
+        nextButton.setImage(UIImage(systemName: "chevron.right"), for: .normal, pointSize: 35.5)
 
         playButton.accessibilityLabel = String(localized: "Play")
         watchlistButton.accessibilityLabel = String(localized: "Toggle Watchlist")
         infoButton.accessibilityLabel = String(localized: "More info")
+        versionsButton.accessibilityLabel = String(localized: "Play Version")
         nextButton.accessibilityLabel = String(localized: "Next featured item")
 
         playButton.addTarget(self, action: #selector(playTapped), for: .primaryActionTriggered)
         watchlistButton.addTarget(self, action: #selector(watchlistTapped), for: .primaryActionTriggered)
         infoButton.addTarget(self, action: #selector(infoTapped), for: .primaryActionTriggered)
+        versionsButton.addTarget(self, action: #selector(versionsTapped), for: .primaryActionTriggered)
         nextButton.addTarget(self, action: #selector(nextTapped), for: .primaryActionTriggered)
 
         stack.axis = .horizontal
@@ -126,7 +140,9 @@ final class HeroButtonRowView: UIView {
         stack.addArrangedSubview(playButton)
         stack.addArrangedSubview(watchlistButton)
         stack.addArrangedSubview(infoButton)
+        stack.addArrangedSubview(versionsButton)
         stack.addArrangedSubview(nextButton)
+        versionsButton.isHidden = true
         nextButton.isHidden = true
         // Gated until focus actually enters the hero, so a directional entry
         // from the rows can only land on Play.
@@ -186,6 +202,7 @@ final class HeroButtonRowView: UIView {
     func setSecondaryButtonsFocusable(_ on: Bool) {
         watchlistButton.isFocusEnabled = on
         infoButton.isFocusEnabled = on
+        versionsButton.isFocusEnabled = on
         nextButton.isFocusEnabled = on
     }
 
@@ -215,7 +232,7 @@ final class HeroButtonRowView: UIView {
         super.didUpdateFocus(in: context, with: coordinator)
         if let next = context.nextFocusedItem, next === playButton || next === nextButton,
            next !== context.previouslyFocusedItem {
-            let row: [UIControl] = [playButton, watchlistButton, infoButton, nextButton]
+            let row: [UIControl] = [playButton, watchlistButton, infoButton, versionsButton, nextButton]
             let fromRow = row.contains { $0 === context.previouslyFocusedItem }
             noteArrival(gesture: MenuPressInterceptor.remoteGestures.count, fromRow: fromRow)
         }
@@ -305,6 +322,7 @@ final class HeroButtonRowView: UIView {
     }
     @objc private func watchlistTapped() { onWatchlist?() }
     @objc private func infoTapped() { onInfo?() }
+    @objc private func versionsTapped() { onVersions?(versionsButton.convert(versionsButton.bounds, to: nil)) }
     @objc private func nextTapped() { onNext?() }
 }
 
@@ -343,6 +361,8 @@ final class HeroPillButton: UIControl {
     /// The glass is faded to show less blur; a plain dark fill under it keeps the buttons dark.
     static let restingGlassAlpha: CGFloat = 0.5
     static let restingFill = UIColor.black.withAlphaComponent(0.3)
+    /// The focused Play fill reads 229 on Apple's, not pure white.
+    static let focusedFill = UIColor(white: 0.9, alpha: 1)
 
     var title: String = "" {
         didSet { titleLabel.text = title }
@@ -468,7 +488,7 @@ final class HeroPillButton: UIControl {
                        initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.transform = focused
                 ? CGAffineTransform(scaleX: HeroPillButton.focusScale, y: HeroPillButton.focusScale) : .identity
-            self.background.backgroundColor = focused ? .white : HeroPillButton.restingFill
+            self.background.backgroundColor = focused ? HeroPillButton.focusedFill : HeroPillButton.restingFill
             self.materialBackground.alpha = focused ? 0 : HeroPillButton.restingGlassAlpha
             self.strokeLayer.opacity = focused ? 0 : 1
             self.titleLabel.textColor = focused ? .black : .white
@@ -522,6 +542,10 @@ final class HeroCircleButton: UIControl {
     private let cornerRadius: CGFloat = 33
     /// False draws only the symbol at rest (the hero's Next chevron).
     private let restingPlatter: Bool
+    /// Apple's bare chevron rests 12.5 pt left of the platter's centre; focus recentres it.
+    private var restingIconTransform: CGAffineTransform {
+        restingPlatter ? .identity : CGAffineTransform(translationX: -12.5, y: 0)
+    }
 
     init(restingPlatter: Bool = true) {
         self.restingPlatter = restingPlatter
@@ -554,6 +578,7 @@ final class HeroCircleButton: UIControl {
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.isUserInteractionEnabled = false
+        iconView.transform = restingIconTransform
         addSubview(iconView)
 
         NSLayoutConstraint.activate([
@@ -617,6 +642,7 @@ final class HeroCircleButton: UIControl {
             self.materialBackground.alpha = focused || !self.restingPlatter ? 0 : HeroPillButton.restingGlassAlpha
             self.strokeLayer.opacity = focused || !self.restingPlatter ? 0 : 1
             self.iconView.tintColor = focused ? .black : .white
+            self.iconView.transform = focused ? .identity : self.restingIconTransform
         }
     }
 

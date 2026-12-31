@@ -11,7 +11,7 @@ import UIKit
 final class AboutCollectionCell: UICollectionViewCell {
     static let reuseID = "AboutCollectionCell"
 
-    private let header = sectionHeaderLabel(String(localized: "About"))
+    private let header = UILabel()
     // Both cards are focusable controls: select the synopsis → description popup;
     // select the advisory → content-rating popup.
     private let leftCard = AboutCardControl()
@@ -41,9 +41,19 @@ final class AboutCollectionCell: UICollectionViewCell {
     private let ratingsCard = AboutCardControl()
     private let ratingsGrid = RatingsGridView()
 
+    // Set in layoutSubviews: the cards share the row's width (see `cardWidths`).
+    private lazy var leftWidth = leftCard.widthAnchor.constraint(equalToConstant: Self.wideCard)
+    private lazy var rightWidth = rightCard.widthAnchor.constraint(equalToConstant: Self.narrowCard)
+    private lazy var ratingsWidth = ratingsCard.widthAnchor.constraint(equalToConstant: Self.wideCard)
+    private var synopsisText = ""
+    private var synopsisWidth: CGFloat = 0
+
     override init(frame: CGRect) {
         super.init(frame: frame)
 
+        header.text = String(localized: "About")
+        header.font = MediaRowMetrics.headerFont
+        header.textColor = MediaRowMetrics.pageHeaderColor
         header.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(header)
 
@@ -51,7 +61,6 @@ final class AboutCollectionCell: UICollectionViewCell {
             card.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(card)
         }
-        for card in [leftCard, rightCard, ratingsCard] { card.focusScale = 1.02 }
         leftCard.onSelect = { [weak self] in
             guard let self, let d = self.currentDetail, !(d.item.overview ?? "").isEmpty else { return }
             self.onSelectSynopsis?(d)
@@ -62,21 +71,19 @@ final class AboutCollectionCell: UICollectionViewCell {
         }
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = .systemFont(ofSize: 36, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 31, weight: .bold)
         titleLabel.textColor = .white
         titleLabel.numberOfLines = 1
         leftCard.addSubview(titleLabel)
 
         genresLabel.translatesAutoresizingMaskIntoConstraints = false
         genresLabel.font = .systemFont(ofSize: 23, weight: .medium)
-        genresLabel.textColor = UIColor.white.withAlphaComponent(0.6)
+        genresLabel.textColor = UIColor.white.withAlphaComponent(0.55)
         genresLabel.numberOfLines = 1
         leftCard.addSubview(genresLabel)
 
         synopsisLabel.translatesAutoresizingMaskIntoConstraints = false
-        synopsisLabel.font = .systemFont(ofSize: 25, weight: .semibold)
-        synopsisLabel.textColor = UIColor.white.withAlphaComponent(0.85)
-        synopsisLabel.numberOfLines = 6
+        synopsisLabel.numberOfLines = Self.synopsisLines
         leftCard.addSubview(synopsisLabel)
 
         // Advisory vertical stack.
@@ -94,6 +101,9 @@ final class AboutCollectionCell: UICollectionViewCell {
 
         ageLabel.font = .systemFont(ofSize: 58, weight: .bold)
         ageLabel.textColor = .white
+        // "Unknown" and long ratings ("Not Rated") shrink to the card instead of clipping.
+        ageLabel.adjustsFontSizeToFitWidth = true
+        ageLabel.minimumScaleFactor = 0.5
 
         sealIcon.image = UIImage(systemName: "checkmark.circle.fill")
         sealIcon.tintColor = .systemGreen
@@ -133,40 +143,42 @@ final class AboutCollectionCell: UICollectionViewCell {
             header.topAnchor.constraint(equalTo: contentView.topAnchor),
             header.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
 
-            leftCard.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 14),
+            leftCard.topAnchor.constraint(equalTo: header.bottomAnchor,
+                                          constant: MediaRowMetrics.headerBaselineToArt + MediaRowMetrics.headerFont.descender),
             leftCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            leftCard.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            leftCard.widthAnchor.constraint(equalToConstant: Self.wideCard),
+            leftCard.heightAnchor.constraint(equalToConstant: Self.cardHeight),
+            leftWidth,
 
             rightCard.topAnchor.constraint(equalTo: leftCard.topAnchor),
             rightCard.leadingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: MediaRowMetrics.tileGap),
             rightCard.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor),
-            rightCard.widthAnchor.constraint(equalToConstant: Self.narrowCard),
+            rightWidth,
 
             ratingsCard.topAnchor.constraint(equalTo: leftCard.topAnchor),
             ratingsCard.leadingAnchor.constraint(equalTo: rightCard.trailingAnchor, constant: MediaRowMetrics.tileGap),
             ratingsCard.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor),
-            ratingsCard.widthAnchor.constraint(equalToConstant: Self.wideCard),
+            ratingsWidth,
             ratingsGrid.topAnchor.constraint(equalTo: ratingsCard.topAnchor, constant: 22),
-            ratingsGrid.leadingAnchor.constraint(equalTo: ratingsCard.leadingAnchor, constant: 24),
-            ratingsGrid.trailingAnchor.constraint(equalTo: ratingsCard.trailingAnchor, constant: -24),
+            ratingsGrid.leadingAnchor.constraint(equalTo: ratingsCard.leadingAnchor, constant: Self.cardPad),
+            ratingsGrid.trailingAnchor.constraint(equalTo: ratingsCard.trailingAnchor, constant: -Self.cardPad),
             ratingsGrid.bottomAnchor.constraint(equalTo: ratingsCard.bottomAnchor, constant: -22),
 
-            titleLabel.topAnchor.constraint(equalTo: leftCard.topAnchor, constant: 22),
-            titleLabel.leadingAnchor.constraint(equalTo: leftCard.leadingAnchor, constant: 24),
-            titleLabel.trailingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: -24),
+            // Apple's baselines: title 48 below the card top, genres 28 under it, synopsis 60 under that.
+            titleLabel.firstBaselineAnchor.constraint(equalTo: leftCard.topAnchor, constant: 48),
+            titleLabel.leadingAnchor.constraint(equalTo: leftCard.leadingAnchor, constant: Self.cardPad),
+            titleLabel.trailingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: -Self.cardPad),
 
-            genresLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+            genresLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.lastBaselineAnchor, constant: 28),
             genresLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             genresLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
-            synopsisLabel.topAnchor.constraint(equalTo: genresLabel.bottomAnchor, constant: 14),
+            synopsisLabel.firstBaselineAnchor.constraint(equalTo: genresLabel.lastBaselineAnchor, constant: 60),
             synopsisLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             synopsisLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
             advisoryStack.topAnchor.constraint(equalTo: rightCard.topAnchor, constant: 22),
-            advisoryStack.leadingAnchor.constraint(equalTo: rightCard.leadingAnchor, constant: 24),
-            advisoryStack.trailingAnchor.constraint(equalTo: rightCard.trailingAnchor, constant: -24),
+            advisoryStack.leadingAnchor.constraint(equalTo: rightCard.leadingAnchor, constant: Self.cardPad),
+            advisoryStack.trailingAnchor.constraint(equalTo: rightCard.trailingAnchor, constant: -Self.cardPad),
             advisoryStack.bottomAnchor.constraint(lessThanOrEqualTo: rightCard.bottomAnchor, constant: -22),
 
             sealRow.widthAnchor.constraint(equalTo: advisoryStack.widthAnchor),
@@ -181,31 +193,89 @@ final class AboutCollectionCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    // Synopsis, advisory and ratings split the full row 2:1:2, so Common Sense
-    // sits centred (Apple's cards are 2 and 1 grid columns, left-aligned).
-    private static let cardsWidth = 1920 - 2 * MediaRowMetrics.rowLeading - 2 * MediaRowMetrics.tileGap
-    private static let wideCard = (cardsWidth * 2 / 5).rounded(.down)
-    private static let narrowCard = (cardsWidth / 5).rounded(.down)
+    // The cards fill the row 2 : 1 : 2 (About, Common Sense, Ratings), or 2 : 1 without ratings.
+    // These are the starting widths until the row has its size.
+    private static let narrowCard = MediaRowMetrics.gridWidth(columns: 6)
+
+    /// Widths of the About, Common Sense and Ratings cards across `rowWidth`.
+    static func cardWidths(rowWidth: CGFloat, showsRatings: Bool) -> (about: CGFloat, advisory: CGFloat, ratings: CGFloat) {
+        let gaps = MediaRowMetrics.tileGap * (showsRatings ? 2 : 1)
+        let unit = ((rowWidth - gaps) / (showsRatings ? 5 : 3)).rounded(.down)
+        return (2 * unit, unit, showsRatings ? 2 * unit : 0)
+    }
+
+    /// The age card's text. A missing rating (or "N/A") reads "Unknown", never a made-up "NR";
+    /// a server's real "NR" shows as sent.
+    static func ageText(_ rating: String?) -> String {
+        guard let rating = rating?.trimmingCharacters(in: .whitespaces), !rating.isEmpty,
+              rating.caseInsensitiveCompare("N/A") != .orderedSame else { return String(localized: "Unknown") }
+        return rating
+    }
+    private static let wideCard = 2 * narrowCard + MediaRowMetrics.tileGap
+    private static let cardHeight: CGFloat = 300
+    private static let cardPad: CGFloat = 22
+    private static let synopsisLines = 5
+    private static let synopsisFont = UIFont.systemFont(ofSize: 25, weight: .medium)
+
+    /// Header, its gap to the cards, and the cards.
+    static var height: CGFloat {
+        MediaRowMetrics.headerFont.lineHeight.rounded(.up)
+            + MediaRowMetrics.headerBaselineToArt + MediaRowMetrics.headerFont.descender + cardHeight
+    }
+
+    /// The overview in Apple's 25 pt on a 32 pt pitch. Past five lines it is cut at a word and
+    /// ends in a grey "MORE" (a label has no custom truncation token).
+    private static func synopsis(_ text: String, cardWidth: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 32 - synopsisFont.lineHeight
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: synopsisFont, .foregroundColor: UIColor.white, .paragraphStyle: paragraph]
+        let width = cardWidth - 2 * cardPad
+        let limit = CGFloat(synopsisLines) * 32
+        func fits(_ s: NSAttributedString) -> Bool {
+            s.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                           options: .usesLineFragmentOrigin, context: nil).height <= limit
+        }
+        let full = NSAttributedString(string: text, attributes: attributes)
+        guard !fits(full) else { return full }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let more = String(localized: "More").uppercased()
+        func cut(_ count: Int) -> NSAttributedString {
+            let s = NSMutableAttributedString(string: words[..<count].joined(separator: " ") + "... ", attributes: attributes)
+            var grey = attributes
+            grey[.foregroundColor] = UIColor.white.withAlphaComponent(0.4)
+            s.append(NSAttributedString(string: more, attributes: grey))
+            return s
+        }
+        var low = 0, high = words.count
+        while high - low > 1 {
+            let mid = (low + high) / 2
+            if fits(cut(mid)) { low = mid } else { high = mid }
+        }
+        return cut(low)
+    }
 
     func configure(detail: MediaItemDetail) {
         currentDetail = detail
         titleLabel.text = detail.item.title
         genresLabel.text = detail.genres.prefix(3).joined(separator: ", ")
         genresLabel.isHidden = detail.genres.isEmpty
-        synopsisLabel.text = detail.item.overview
+        synopsisText = detail.item.overview ?? ""
+        synopsisWidth = 0
+        setNeedsLayout()
 
         let advisory = detail.contentAdvisory
         if let a = advisory, a.hasAny {
             // Inline = compact: age + seal + one-line description. The topic dots
             // and full text live in the click-to-open popup (ATV+ pattern).
-            ageLabel.text = a.ageRating ?? detail.contentRating ?? "NR"
+            ageLabel.text = Self.ageText(a.ageRating ?? detail.contentRating)
             sealRow.isHidden = false
             oneLinerLabel.text = a.oneLiner
             oneLinerLabel.isHidden = (a.oneLiner ?? "").isEmpty
             fallbackCaption.isHidden = true
         } else {
             // Fallback: content rating only (no CSM available).
-            ageLabel.text = detail.contentRating ?? "NR"
+            ageLabel.text = Self.ageText(detail.contentRating)
             sealRow.isHidden = true
             oneLinerLabel.isHidden = true
             fallbackCaption.text = String(localized: "Rated")
@@ -223,6 +293,21 @@ final class AboutCollectionCell: UICollectionViewCell {
         ratingsGrid.configure(detail.ratings)
         ratingsCard.isHidden = detail.ratings.isEmpty
         ratingsCard.selectable = !detail.ratings.isEmpty
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard contentView.bounds.width > 0 else { return }
+        let widths = Self.cardWidths(rowWidth: contentView.bounds.width, showsRatings: !ratingsCard.isHidden)
+        leftWidth.constant = widths.about
+        rightWidth.constant = widths.advisory
+        ratingsWidth.constant = widths.ratings
+        // The "MORE" cut is measured at the card's real width.
+        if widths.about != synopsisWidth {
+            synopsisWidth = widths.about
+            synopsisLabel.attributedText = Self.synopsis(synopsisText, cardWidth: widths.about)
+        }
+        super.layoutSubviews()
     }
 
     private func presentRatings() {
@@ -365,12 +450,21 @@ final class InfoColumnsView: UIView {
         if !detail.studios.isEmpty { info.append((String(localized: "Studio"), detail.studios.prefix(2).joined(separator: ", "))) }
         if let ratio = detail.primarySource?.aspectRatioLabel { info.append((String(localized: "Aspect Ratio"), ratio)) }
         information.configure(title: String(localized: "Information"), rows: info, style: style)
+        // A title not in the library has no file, so no tracks to describe.
+        // Keep the sibling columns in the .fillEqually stack (invisible & non-focusable) so
+        // Information stays 1/3 width instead of stretching across the entire screen.
+        let hideTracks = detail.item.isMetadataOnly
+        languages.alpha = hideTracks ? 0 : 1
+        languages.isUserInteractionEnabled = !hideTracks
+        accessibility.alpha = hideTracks ? 0 : 1
+        accessibility.isUserInteractionEnabled = !hideTracks
+        if hideTracks { return }
 
         // Languages — from the first media source's tracks.
         let source = detail.primarySource
         var langs: [(String, String)] = []
         if let audio = source?.audioTracks, !audio.isEmpty {
-            let names = uniqueOrdered(audio.compactMap { Self.languageName($0.language) })
+            let names = AudioLanguageSummary.entries(audio, name: { Self.languageName($0) })
             if !names.isEmpty { langs.append((String(localized: "Audio"), names.joined(separator: ", "))) }
         }
         if let subs = source?.subtitleTracks, !subs.isEmpty {
@@ -521,6 +615,7 @@ final class InfoColumnView: UIView {
             card.restAlpha = 0
             card.layer.cornerRadius = 24
             card.focusScale = 1.054
+            card.focusAlpha = 0.28
             card.onSelect = { [weak self] in self?.onSelect?() }
             rowStack.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(rowStack)
@@ -580,16 +675,6 @@ final class InfoColumnView: UIView {
         ])
         return box
     }
-}
-
-// MARK: - Shared
-
-private func sectionHeaderLabel(_ text: String) -> UILabel {
-    let l = UILabel()
-    l.font = .systemFont(ofSize: 30, weight: .semibold)
-    l.textColor = .white
-    l.text = text
-    return l
 }
 
 // MARK: - Ratings grid
@@ -694,9 +779,11 @@ final class AboutCardControl: UIControl {
         return 1.134 - t * (1.134 - 1.073)
     }
     /// Fill alpha when not focused. 0 = no card at rest (the footer columns).
-    var restAlpha: CGFloat = 0.06 {
+    var restAlpha: CGFloat = 0.09 {
         didSet { backgroundColor = UIColor(white: 1, alpha: restAlpha) }
     }
+    /// Fill alpha while focused (Apple's About cards about 0.25, the footer columns about 0.28).
+    var focusAlpha: CGFloat = 0.25
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -729,7 +816,7 @@ final class AboutCardControl: UIControl {
         let focused = (context.nextFocusedView === self)
         coordinator.addCoordinatedAnimations { [weak self] in
             guard let self else { return }
-            self.backgroundColor = UIColor(white: 1, alpha: focused ? 0.14 : self.restAlpha)
+            self.backgroundColor = UIColor(white: 1, alpha: focused ? self.focusAlpha : self.restAlpha)
             let s = self.scale(forWidth: self.bounds.width)
             self.transform = focused ? CGAffineTransform(scaleX: s, y: s) : .identity
         }

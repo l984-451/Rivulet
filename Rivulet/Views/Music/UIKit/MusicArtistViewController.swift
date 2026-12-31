@@ -104,7 +104,7 @@ final class MusicArtistViewController: UIViewController, UICollectionViewDelegat
                 guard let detail else { failureView.isHidden = false; return }
                 show(detail)
             }
-            await MusicMenus.loadPlaylists()
+            await MusicActions.loadPlaylists()
         }
     }
 
@@ -137,7 +137,7 @@ final class MusicArtistViewController: UIViewController, UICollectionViewDelegat
         super.viewDidDisappear(animated)
         guard isBeingDismissed else { return }
         loadTask?.cancel()
-        MusicMenus.cancelPendingPlay()
+        MusicActions.cancelPendingPlay()
     }
 
     override var preferredFocusEnvironments: [UIFocusEnvironment] { [collectionView] }
@@ -254,7 +254,7 @@ final class MusicArtistViewController: UIViewController, UICollectionViewDelegat
     // MARK: - Actions
 
     private func playAll(shuffled: Bool) {
-        MusicMenus.play({ [provider, artist] in try await provider?.allTracks(for: artist.ref) ?? [] }, shuffled: shuffled)
+        MusicActions.play({ [provider, artist] in try await provider?.allTracks(for: artist.ref) ?? [] }, shuffled: shuffled)
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {

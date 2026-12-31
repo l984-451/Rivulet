@@ -41,6 +41,10 @@ nonisolated extension SignOutScope {
         }
     }
 
+    /// A token this device opened itself (a saved user's, or the active user's after a switch)
+    /// ends with its sign-out in every scope; only one iCloud shared is spared, except by "everywhere".
+    func revokesOwnToken(sharedViaICloud: Bool) -> Bool { self == .everywhere || !sharedViaICloud }
+
     func tombstones(synced: Bool) -> Bool { self == .everywhere && synced }
 }
 
@@ -49,12 +53,13 @@ struct SyncedAccountKind {
     let kind: String
     /// Whether a newer remote entry replaces an existing local one. Sign-ins do not: the first wins.
     let updatesInPlace: Bool
-    /// What this device has now, secrets included.
-    let export: @MainActor () -> [AccountExport]
+    /// What this device has now, secrets included. Async so a kind may read its secrets
+    /// (the Keychain, on the Mac a securityd round trip) without blocking the main thread.
+    let export: @MainActor () async -> [AccountExport]
     /// Signs in with a synced entry. False leaves it in iCloud for a later try.
     let adopt: @MainActor (SyncedAccounts.Entry) async -> AdoptOutcome
     /// A tombstone arrived: sign out here without revoking anything.
-    let remove: @MainActor (SyncedAccounts.Entry) async -> Void
+    let remove: @MainActor (SyncedAccounts.Entry) async throws -> Void
 }
 
 nonisolated struct AccountExport: Equatable {
@@ -204,14 +209,23 @@ final class AccountSyncCoordinator {
             .flatMap { try? JSONDecoder().decode(AccountSyncState.self, from: $0) } ?? AccountSyncState()
     }
 
+    /// Every kind's current export, collected without blocking the main thread.
+    private func collectExports() async -> [AccountExport] {
+        var exports: [AccountExport] = []
+        for kind in kinds { exports += await kind.export() }
+        return exports
+    }
+
     /// True when it signed anything in or out here.
     @discardableResult
-    func sync() async throws -> Bool {
+    func sync(isCurrent: () -> Bool = { true }) async throws -> Bool {
         var changed = false
         for _ in 0..<3 {
             let snapshot = try await vault.fetch()
+            // The Apple account may have changed while this was out: its vault is not this one's.
+            guard isCurrent() else { return changed }
             let plan = AccountSyncPlanner.plan(
-                exports: kinds.flatMap { $0.export() },
+                exports: await collectExports(),
                 handled: Set(kinds.map(\.kind)), updatesInPlace: Set(kinds.filter(\.updatesInPlace).map(\.kind)),
                 remote: snapshot.accounts, state: state, now: now())
             state = plan.state
@@ -220,12 +234,20 @@ final class AccountSyncCoordinator {
 
             for entry in plan.remove {
                 guard let kind = kinds.first(where: { $0.kind == entry.kind }) else { continue }
-                await kind.remove(entry)
+                do {
+                    try await kind.remove(entry)
+                } catch {
+                    // Keep the ledger stamp so a failed deletion retries instead of re-uploading the credential.
+                    DiagLog.error(.sync, "Could not remove synced account: \(entry.kind)")
+                    continue
+                }
                 state.ledger[entry.id] = nil
                 changed = true
             }
             for entry in plan.apply {
-                guard let kind = kinds.first(where: { $0.kind == entry.kind }) else { continue }
+                // A removal just above may have signed this out here too.
+                guard !state.suppressed.contains(entry.id),
+                      let kind = kinds.first(where: { $0.kind == entry.kind }) else { continue }
                 let record = "\(entry.updatedAt.timeIntervalSince1970)|\(entry.bodyPrint ?? "")"
                 if refused[entry.id] == record { continue }
                 switch await kind.adopt(entry) {
@@ -243,9 +265,10 @@ final class AccountSyncCoordinator {
             }
             save()
 
-            guard plan.needsUpload else { markShared(in: plan.merged); return changed }
+            guard plan.needsUpload else { await markShared(in: plan.merged); return changed }
+            guard isCurrent() else { return changed }
             if try await vault.save(plan.merged, over: snapshot) == .saved {
-                markShared(in: plan.merged)
+                await markShared(in: plan.merged)
                 return changed
             }
         }
@@ -256,8 +279,8 @@ final class AccountSyncCoordinator {
     func wasShared(_ id: String) -> Bool { state.shared.contains(id) }
 
     /// What the cloud now holds, unchanged, of what this device has is shared.
-    private func markShared(in merged: SyncedAccounts) {
-        for export in kinds.flatMap({ $0.export() }) {
+    private func markShared(in merged: SyncedAccounts) async {
+        for export in await collectExports() {
             if let entry = merged[export.id], !entry.deleted, entry.bodyPrint == SyncedAccounts.bodyPrint(export.body) {
                 state.shared.insert(export.id)
             }
@@ -281,9 +304,9 @@ final class AccountSyncCoordinator {
     }
 
     /// The Apple account changed: forget the old cloud's history, and keep what is here out of the new one.
-    func accountChanged() {
+    func accountChanged() async {
         var held: [String: String] = [:]
-        for export in kinds.flatMap({ $0.export() }) { held[export.id] = SyncedAccounts.bodyPrint(export.body) ?? "" }
+        for export in await collectExports() { held[export.id] = SyncedAccounts.bodyPrint(export.body) ?? "" }
         state = AccountSyncState(held: held)
         save()
     }

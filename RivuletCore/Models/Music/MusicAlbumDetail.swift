@@ -15,4 +15,6 @@ struct MusicAlbumDetail: Sendable {
     let tracks: [MusicTrack]
     let genres: [String]
     let contributors: [MediaPerson]
+    var releaseDate: Date? = nil
+    var studio: String? = nil
 }

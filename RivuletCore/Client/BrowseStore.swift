@@ -29,6 +29,8 @@ final class BrowseStore: ObservableObject {
     @Published var personalRows: [PersonalRow] = []
     /// Bumped when a Home or hero setting changes, so Home redraws from `UserDefaults`.
     @Published var homeSettingsRevision = 0
+    /// Bumps after each content refresh; the hero's lists are fetched again on it.
+    @Published private(set) var heroRefreshes = 0
     @Published private(set) var isLoadingContent = false
     /// A refresh has run to its end at least once, whatever it found.
     @Published private(set) var hasRefreshed = false
@@ -48,6 +50,8 @@ final class BrowseStore: ObservableObject {
             reloadPersonalRows()
         }
     }
+    /// How the profile ordered its libraries under each server (`SidebarLibraryOrder`).
+    @Published var libraryOrder: [String] = SidebarLibraryOrder.stored()
     /// Bumped on a server or profile switch; the tab stacks rebuild on it.
     @Published private(set) var sessionGeneration = 0
     /// Providers where the account may delete media; asked once per session.
@@ -67,11 +71,19 @@ final class BrowseStore: ObservableObject {
     let registry = MediaProviderRegistry.shared
     private let loader = HomeFeedLoader()
     private let heroSources = HomeHeroSources()
+    private let homeCache = HomeFeedCache()
+    private var savedRows: [String: HomeFeed.ServerRows] = [:]
+    private var saveTask: Task<Void, Never>?
     private var cwRows: [[MediaItem]] = []
     /// A merged card's copies on other servers, by the card's ref.
     private var cwCopies: [MediaItemRef: [MediaItem]] = [:]
     private var refreshGeneration = 0
     private var lastContentRefresh: Date?
+    private var lastContinueWatchingRefresh: Date?
+    /// Cards hidden ahead of the server's answer (see `setWatched`, `removeFromContinueWatching`).
+    private var hiddenContinueWatching: Set<MediaItemRef> = []
+    private var isVideoPlaying = false
+    private var continueWatchingPoll: Task<Void, Never>?
     private var signature = ""
     private var checkedPermissions: Set<String> = []
     private var refreshBlocked: Set<String> = []
@@ -85,6 +97,7 @@ final class BrowseStore: ObservableObject {
         loader.onSecondaryFinished = { [weak self] in
             self?.isLoadingOtherServers = false
             self?.reloadPersonalRows()
+            self?.saveHome()
         }
         observeHomeSettings()
         ContinueWatchingRow.shared.fetchShowKeys = { providerID, showIDs in
@@ -93,6 +106,7 @@ final class BrowseStore: ObservableObject {
         ContinueWatchingRow.shared.$version.dropFirst()
             .sink { [weak self] _ in self?.mergeContinueWatching() }
             .store(in: &cancellables)
+        observeContinueWatchingTriggers()
     }
 
     // MARK: - Providers
@@ -128,14 +142,13 @@ final class BrowseStore: ObservableObject {
         let providers = (selected.map { [$0] } ?? []) + secondary
         labels = ServerLabels(providers: providers)
         hasServers = !providers.isEmpty
-        guard !providers.isEmpty else { return clearContent() }
+        guard !providers.isEmpty else {
+            // Signed out of everything, not a locked profile.
+            if PlexAuthManager.shared.authToken == nil { forgetSavedHome() }
+            return clearContent()
+        }
         refreshGeneration += 1
         let generation = refreshGeneration
-        let current = Self.signature(selected: selected, secondary: secondary)
-        if current != signature {
-            signature = current
-            resetForNewSession()
-        }
         isLoadingContent = true
         defer {
             if generation == refreshGeneration {
@@ -143,17 +156,30 @@ final class BrowseStore: ObservableObject {
                 hasRefreshed = true
             }
         }
+        let current = Self.signature(selected: selected, secondary: secondary)
+        var saved: [String: HomeFeed.ServerRows] = [:]
+        if current != signature {
+            let servers = cacheServers(providers)
+            saved = await Task.detached { [homeCache] in homeCache.load(servers) }.value
+            guard generation == refreshGeneration else { return }
+            signature = current
+            resetForNewSession()
+        }
         isLoadingOtherServers = !secondary.isEmpty
         do {
             // The selected server's failure is the page's; another server's only drops its rows.
             async let lists = playlistsOf(selected.map { [$0] } ?? [])
-            try await loader.load(selected: selected, secondary: secondary)
+            try await loader.load(selected: selected, secondary: secondary, saved: saved)
+            saveHome()
             let selectedLists = await lists
             guard generation == refreshGeneration else { return }
             applyPlaylists(selectedLists)
             reloadPersonalRows()
             contentError = nil
             lastContentRefresh = .now
+            // Trending and watchlist matches are asked again, so a deleted or watched title leaves the hero.
+            heroSources.reset()
+            heroRefreshes += 1
         } catch let error where isCancellationError(error) {
             return
         } catch {
@@ -183,17 +209,121 @@ final class BrowseStore: ObservableObject {
     func contentSessionChanged() {
         favoriteOverrides = [:]
         hiddenSidebarLibraries = SidebarLibraryVisibility.stored()
+        libraryOrder = SidebarLibraryOrder.stored()
         sessionGeneration += 1
     }
 
     /// Called after playback or a watched toggle: repaint open pages, then Home.
     func watchStateDidChange() async {
         PlexNetworkManager.shared.forgetRecentReads()
+        TitleCopies.Cache.shared.removeAll()
         watchStateRevision += 1
+        // Continue Watching answers alone, ahead of the full refresh beside it. Not awaited:
+        // a server that is down must not hold the refresh.
+        Task { await refreshContinueWatching() }
         await refresh()
     }
 
+    // MARK: - Continue Watching alone
+
+    /// Refetches each loaded server's Continue Watching and nothing else. The loader orders
+    /// its answer against a full refresh in flight.
+    func refreshContinueWatching() async {
+        lastContinueWatchingRefresh = .now
+        await loader.refreshContinueWatching(allProviders)
+        saveHome()
+    }
+
+    // MARK: - Saved Home
+
+    /// Names each server and its user the same way on every launch, which the selected Plex
+    /// server's provider id does not.
+    private func cacheServers(_ providers: [any MediaProvider]) -> [HomeFeedCache.Server] {
+        let auth = PlexAuthManager.shared, selectedID = registry.plexProvider?.id
+        return providers.map { provider in
+            guard let plex = provider as? PlexProvider else { return .init(id: provider.id, key: provider.sessionKey) }
+            let machine = plex.id == selectedID ? auth.selectedServerMachineID.map { "plex:\($0)" } ?? plex.id : plex.id
+            return .init(id: plex.id, key: "\(machine)|\(auth.contentOwnerID)", address: plex.serverURL, token: plex.authToken)
+        }
+    }
+
+    /// Writes the rows on screen when they changed since the last write.
+    private func saveHome() {
+        let rows = loader.servers, (selected, secondary) = providersInPlay
+        // Mid-switch the rows still belong to the last server or profile.
+        guard !rows.isEmpty, rows != savedRows, Self.signature(selected: selected, secondary: secondary) == signature else { return }
+        savedRows = rows
+        let servers = cacheServers(allProviders), last = saveTask
+        saveTask = Task.detached(priority: .utility) { [homeCache] in
+            await last?.value
+            homeCache.save(rows, servers: servers)
+        }
+    }
+
+    /// Every Plex account keys its own profile the same way, so a sign-out drops the file.
+    func forgetSavedHome() {
+        let last = saveTask
+        savedRows = [:]
+        saveTask = Task.detached { [homeCache] in
+            await last?.value
+            homeCache.clear()
+        }
+    }
+
+    /// Lifts a card's hide once the servers holding it have answered for their rows, so the
+    /// row it returns to was asked for after the change.
+    private func showAfterRefetch(_ item: MediaItem, copies: [MediaItem]) async {
+        var asked = Set<String>()
+        let servers = ([item] + copies).compactMap { registry.provider(for: $0.ref.providerID) }
+            .filter { asked.insert($0.id).inserted }
+        await loader.refreshContinueWatching(servers)
+        setHiddenFromContinueWatching(false, item.ref)
+    }
+
+    /// For Home appearing and the app coming forward: skips a fetch made in the last `interval`.
+    func refreshContinueWatchingIfStale(olderThan interval: TimeInterval = 10) async {
+        if let last = lastContinueWatchingRefresh, Date.now.timeIntervalSince(last) < interval { return }
+        await refreshContinueWatching()
+    }
+
+    /// The row follows the server every 30 s while the app is in front and no video plays,
+    /// when the player closes (the server has its position already), and on the way forward.
+    private func observeContinueWatchingTriggers() {
+        let center = NotificationCenter.default
+        center.publisher(for: .plexPlaybackStarted)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.isVideoPlaying = true }
+            .store(in: &cancellables)
+        center.publisher(for: .plexPlaybackStopped)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.isVideoPlaying = false
+                Task { await self?.refreshContinueWatching() }
+            }
+            .store(in: &cancellables)
+        center.publisher(for: HostPlatform.willEnterForeground)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in Task { await self?.refreshContinueWatchingIfStale() } }
+            .store(in: &cancellables)
+        continueWatchingPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self else { return }
+                if HostPlatform.isForeground(), !self.isVideoPlaying { await self.refreshContinueWatchingIfStale() }
+            }
+        }
+    }
+
+    /// Hides or returns a card; a ref with no card changes nothing.
+    private func setHiddenFromContinueWatching(_ hidden: Bool, _ ref: MediaItemRef) {
+        let changed = hidden ? hiddenContinueWatching.insert(ref).inserted : hiddenContinueWatching.remove(ref) != nil
+        if changed { mergeContinueWatching() }
+    }
+
     func clearContent() {
+        // A refresh still reading the saved Home must not bring it back.
+        refreshGeneration += 1
+        isLoadingContent = false
         resetForNewSession()
         signature = ""
         libraries = []
@@ -235,7 +365,7 @@ final class BrowseStore: ObservableObject {
     /// The servers and the Plex token: a change of either means different rows, not a refresh.
     private static func signature(selected: (any MediaProvider)?, secondary: [any MediaProvider]) -> String {
         let plex = (selected as? PlexProvider).map { "\($0.id)|\($0.serverURL)|\($0.authToken)" } ?? ""
-        return ([plex] + secondary.map { ($0 as? PlexProvider).map { "\($0.id)|\($0.authToken)" } ?? $0.id }).joined(separator: ",")
+        return ([plex] + secondary.map { ($0 as? PlexProvider).map { "\($0.id)|\($0.authToken)" } ?? $0.sessionKey }).joined(separator: ",")
     }
 
     private func apply(_ assembled: HomeFeed.Assembled) {
@@ -252,7 +382,7 @@ final class BrowseStore: ObservableObject {
     private func mergeContinueWatching() {
         let cards = HomeFeed.continueWatchingCards(cwRows)
         cwCopies = Dictionary(cards.filter { !$0.others.isEmpty }.map { ($0.item.ref, $0.others) }, uniquingKeysWith: { first, _ in first })
-        continueWatching = cards.map(\.item)
+        continueWatching = cards.filter { card in !card.copies.contains { hiddenContinueWatching.contains($0.ref) } }.map(\.item)
     }
 
     struct FailedServer: Identifiable {
@@ -343,17 +473,28 @@ final class BrowseStore: ObservableObject {
         item.kind.plexType != nil && !refreshBlocked.contains(item.ref.providerID)
     }
 
+    /// A TMDB title (Discover) has no server, but goes on the account's Plex watchlist all the same.
     func supportsWatchlist(_ item: MediaItem) -> Bool {
-        registry.provider(for: item.ref.providerID)?.supportsWatchlist == true
+        (item.tmdbID != nil || registry.provider(for: item.ref.providerID)?.supportsWatchlist == true)
             && PlexAuthManager.shared.accountContentToken != nil && item.kind.plexType != nil
     }
 
     // MARK: - Actions on items
 
     /// Marks a show or season as a whole, like any client; a merged card reaches its other copies too.
+    /// A card with nothing to follow it leaves at once; it returns if the server refuses.
     func setWatched(_ watched: Bool, for item: MediaItem) async throws {
-        try await WatchStateRouting.setPlayed(watched, item: item, copies: cwCopies[item.ref] ?? [],
-                                              provider: { MediaProviderRegistry.shared.provider(for: $0) })
+        let copies = cwCopies[item.ref] ?? []
+        let hides = watched && WatchStateRouting.leavesNoSuccessor(item) && continueWatching.contains { $0.ref == item.ref }
+        if hides { setHiddenFromContinueWatching(true, item.ref) }
+        do {
+            try await WatchStateRouting.setPlayed(watched, item: item, copies: copies,
+                                                  provider: { MediaProviderRegistry.shared.provider(for: $0) })
+        } catch {
+            if hides { setHiddenFromContinueWatching(false, item.ref) }
+            throw error
+        }
+        if hides { await showAfterRefetch(item, copies: copies) }
         await watchStateDidChange()
     }
 
@@ -362,10 +503,19 @@ final class BrowseStore: ObservableObject {
         continueWatching.contains { $0.ref == item.ref } && registry.provider(for: item.ref.providerID)?.canRemoveFromContinueWatching(item) == true
     }
 
-    /// Drops the card; a merged card's other copies go with it, or the row brings it back.
+    /// The card leaves at once and returns if the server refuses. A merged card's other copies
+    /// go with it, or the row brings it back.
     func removeFromContinueWatching(_ item: MediaItem) async throws {
-        try await provider(for: item.ref).removeFromContinueWatching(item)
-        for copy in cwCopies[item.ref] ?? [] { try? await registry.provider(for: copy.ref.providerID)?.removeFromContinueWatching(copy) }
+        let copies = cwCopies[item.ref] ?? []
+        setHiddenFromContinueWatching(true, item.ref)
+        do {
+            try await provider(for: item.ref).removeFromContinueWatching(item)
+        } catch {
+            setHiddenFromContinueWatching(false, item.ref)
+            throw error
+        }
+        for copy in copies { try? await registry.provider(for: copy.ref.providerID)?.removeFromContinueWatching(copy) }
+        await showAfterRefetch(item, copies: copies)
         await watchStateDidChange()
     }
 
@@ -387,6 +537,7 @@ final class BrowseStore: ObservableObject {
     /// Without a request, from the ids a list carries: Plex's list of movies and shows.
     func isOnWatchlist(_ item: MediaItem) -> Bool {
         let service = PlexWatchlistService.shared
+        if item.isMetadataOnly { return service.isListed(tmdb: item) }
         return WatchlistMembership.isListed(item, plexGUIDs: Set(service.watchlistItems.compactMap(\.plexGUID)),
                                             contains: { service.contains(guid: $0) })
     }
@@ -402,7 +553,16 @@ final class BrowseStore: ObservableObject {
         await watchStateDidChange()
     }
 
+    /// The title page's answer: a TMDB title from the list held here, a server's title from its
+    /// server (an episode or season stands for its show). Nil when the item can't be listed.
+    func watchlistState(_ item: MediaItem) async -> Bool? {
+        guard supportsWatchlist(item) else { return nil }
+        if item.isMetadataOnly { return isOnWatchlist(item) }
+        return await registry.provider(for: item.ref.providerID)?.isOnWatchlist(item.ref)
+    }
+
     func setWatchlisted(_ on: Bool, item: MediaItem) async throws {
+        if item.isMetadataOnly { return try await PlexWatchlistService.shared.setListed(on, tmdb: item) }
         let provider = try provider(for: item.ref)
         if on { try await provider.addToWatchlist(item.ref) } else { try await provider.removeFromWatchlist(item.ref) }
     }
@@ -451,16 +611,24 @@ final class BrowseStore: ObservableObject {
         return imageURL(url, providerID: item.ref.providerID, width: width, height: height)
     }
 
-    /// `url` resized by its server at the given pixel size. A server no longer signed in leaves it as is.
+    /// `url` resized by its server at the given pixel size, or by TMDB for a TMDB title.
+    /// A server no longer signed in leaves it as is.
     func imageURL(_ url: URL?, providerID: String, width: Int, height: Int) -> URL? {
         guard let url else { return nil }
+        if providerID == TMDBMediaMapper.providerID { return TMDBMediaMapper.sizedPoster(url, width: width) }
         return registry.provider(for: providerID)?.imageURL(url, width: width, height: height) ?? url
     }
 
     /// Episodes and seasons take their show's logo, which list responses omit; the provider finds
     /// and remembers it. Kept here too so a view can draw it on its first frame.
     func logoURL(for item: MediaItem) async -> URL? {
-        guard let provider = registry.provider(for: item.ref.providerID) else { return item.artwork.logo }
+        guard let provider = registry.provider(for: item.ref.providerID) else {
+            // A TMDB title (Discover) takes TMDB's own logo, as on tvOS.
+            guard item.isMetadataOnly, let tmdb = item.heroTMDB else { return item.artwork.logo }
+            let url = await TMDBLogoCache.shared.logoURL(tmdbId: tmdb.id, type: tmdb.type)
+            if let url { logos[item.logoOwner] = url }
+            return url
+        }
         let url = await provider.logoURL(for: item)
         if let url { logos[item.logoOwner] = url }
         return url

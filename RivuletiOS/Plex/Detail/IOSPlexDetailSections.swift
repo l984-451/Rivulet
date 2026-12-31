@@ -95,6 +95,146 @@ struct IOSPlexEpisodeCell: View {
     }
 }
 
+/// What the episode rail lists: a season's episodes, then what's upcoming behind its divider.
+enum IOSPlexEpisodeEntry: Identifiable {
+    case episode(MediaItem), divider, upcoming(UpcomingEpisode)
+
+    var id: AnyHashable {
+        switch self {
+        case .episode(let item): item.id
+        case .divider: "divider"
+        case .upcoming(let episode): episode.id
+        }
+    }
+}
+
+/// Where the episodes that have not aired begin: a line down the rail, or across the list.
+struct IOSPlexUpcomingDivider: View {
+    let layout: IOSPlexEpisodeCell.Layout
+
+    var body: some View {
+        switch layout {
+        case .row:
+            HStack(spacing: 12) {
+                line.frame(height: 1)
+                Label("Coming Up", systemImage: "calendar").font(.subheadline.bold()).fixedSize()
+                line.frame(height: 1)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        case .card(let width):
+            VStack(spacing: 8) {
+                line.frame(width: 1)
+                Image(systemName: "calendar").font(.headline)
+                line.frame(width: 1)
+            }
+            .frame(height: width * 9 / 16)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Coming Up")
+        }
+    }
+
+    private var line: some View { Rectangle().fill(.secondary.opacity(0.4)) }
+}
+
+/// An episode that has not aired, with its date on the picture. Tapping it shows the full description.
+struct IOSPlexUpcomingCell: View {
+    let show: MediaItem
+    let episode: UpcomingEpisode
+    let layout: IOSPlexEpisodeCell.Layout
+    @EnvironmentObject private var browse: BrowseStore
+    @Environment(\.displayScale) private var displayScale
+    @ScaledMetric(relativeTo: .body) private var rowStillWidth: CGFloat = 150
+    @State private var showsDetails = false
+
+    /// The episode's still, or the show's own art while TMDB has none.
+    private func imageURL(width: CGFloat) -> URL? {
+        let art = show.artwork
+        return browse.imageURL(episode.stillURL ?? art.backdrop ?? art.thumbnail ?? art.poster,
+                               providerID: episode.stillURL == nil ? show.ref.providerID : TMDBMediaMapper.providerID,
+                               width: Int(width * displayScale), height: Int(width * displayScale * 9 / 16))
+    }
+
+    var body: some View {
+        Button { showsDetails = true } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                switch layout {
+                case .row:
+                    HStack(alignment: .center, spacing: 12) {
+                        still(width: min(rowStillWidth, 220))
+                        heading
+                        Spacer(minLength: 0)
+                    }
+                case .card(let width):
+                    still(width: width)
+                    heading
+                }
+                if let overview = episode.overview {
+                    Text(verbatim: overview).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+            .frame(width: cardWidth, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .sheet(isPresented: $showsDetails) { IOSPlexUpcomingSheet(episode: episode) }
+    }
+
+    private var cardWidth: CGFloat? { if case .card(let width) = layout { width } else { nil } }
+
+    private func still(width: CGFloat) -> some View {
+        IOSPlexImage(url: imageURL(width: width))
+            .frame(width: width, height: width * 9 / 16)
+            .overlay(alignment: .bottomLeading) {
+                Label(episode.airDay(), systemImage: "calendar")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .padding(6)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .tileHover(cornerRadius: 10)
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: episode.cardLabel).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: episode.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+        }
+    }
+}
+
+private struct IOSPlexUpcomingSheet: View {
+    let episode: UpcomingEpisode
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: episode.title).font(.title2.bold())
+                    Text(verbatim: episode.airLabel).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: episode.overview ?? String(localized: "No description yet.")).font(.body).padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationSizing(.form)
+    }
+}
+
 /// Cast & Crew: actors, then directors.
 struct IOSPlexCastRow: View {
     let item: MediaItem
@@ -119,10 +259,11 @@ struct IOSPlexCastRow: View {
         }
     }
 
-    /// The person on this title's server, so their page reads the right one.
+    /// The person on this title's server, so their page reads the right one. A catalog title's
+    /// cast stays serverless, so the selected server finds them by name.
     private func owned(_ person: MediaPerson) -> MediaPerson {
         var person = person
-        person.providerID = person.providerID ?? item.ref.providerID
+        if !item.isMetadataOnly { person.providerID = person.providerID ?? item.ref.providerID }
         return person
     }
 
@@ -272,7 +413,7 @@ struct IOSPlexInformationSection: View {
             (String(localized: "Released"), item.releaseDate.flatMap(Self.formattedDate)),
             (String(localized: "Runtime"), item.runtimeText),
             (String(localized: "Aspect Ratio"), source?.aspectRatioLabel),
-            (String(localized: "Audio"), languages(source?.audioTracks.map(\.language) ?? [])),
+            (String(localized: "Audio"), AudioLanguageSummary.text(source?.audioTracks ?? [], name: { LanguageLabel.display($0) })),
             (String(localized: "Subtitles"), languages(source?.subtitleTracks.map(\.language) ?? []))
         ].compactMap { label, value in
             guard let value, !value.isEmpty else { return nil }

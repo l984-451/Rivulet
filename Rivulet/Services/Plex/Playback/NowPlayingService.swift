@@ -45,6 +45,8 @@ final class NowPlayingService: ObservableObject {
     private var publishedSubtitleTracks: [MediaTrack] = []
     /// Applies a remote's track pick; a nil id turns subtitles off.
     private var selectTrack: ((MPNowPlayingInfoLanguageOptionType, Int?) -> Void)?
+    /// The video's next-track target, present only while a view model is attached.
+    private var nextTrackTarget: Any?
 
     // MARK: - Initialization
 
@@ -67,21 +69,24 @@ final class NowPlayingService: ObservableObject {
         )
     }
 
+    /// Our last write to the center. Reading the getter back is a synchronous
+    /// media-services hop that blocked the main thread for seconds (RIVULET-7M).
+    private var lastWrittenNowPlayingInfo: [String: Any]?
+
     private func setNowPlayingInfoOnAllCenters(_ nowPlayingInfo: [String: Any]?) {
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo?.merging(languageOptionInfo) { _, new in new }
+        let info = nowPlayingInfo?.merging(languageOptionInfo) { _, new in new }
+        lastWrittenNowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private func withNowPlayingInfoOnAllCenters(_ update: (inout [String: Any]) -> Void) {
-        var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        var nowPlayingInfo = lastWrittenNowPlayingInfo ?? [:]
         update(&nowPlayingInfo)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
+        setNowPlayingInfoOnAllCenters(nowPlayingInfo)
     }
 
     private func firstAvailableNowPlayingInfo() -> [String: Any]? {
-        guard let info = MPNowPlayingInfoCenter.default().nowPlayingInfo, !info.isEmpty else {
-            return nil
-        }
-        return info
+        lastWrittenNowPlayingInfo
     }
 
     // MARK: - Audio Session Interruption Handling
@@ -260,6 +265,23 @@ final class NowPlayingService: ObservableObject {
                                    subtitleId: viewModel.chosenSubtitleTrackId)
             }
             .store(in: &cancellables)
+        // Siri's "next episode": what Up Next would play. Added per attach so it never answers beside
+        // Music's target; on a movie or a known last episode the command is off.
+        nextTrackTarget = MPRemoteCommandCenter.shared().nextTrackCommand.addTarget { [weak viewModel] _ in
+            guard let viewModel, viewModel.hasNextItem else { return .noSuchContent }
+            Task { await viewModel.skipToNextItem() }
+            return .success
+        }
+        // Next track follows whether anything may come after this item; a swap or a lookup can change that.
+        // Delivered a run-loop pass later, so `hasNextItem` reads the values after `@Published`'s willSet.
+        viewModel.$nextEpisode.map { _ in () }
+            .merge(with: viewModel.$itemGeneration.map { _ in () },
+                   viewModel.$nextEpisodeMissing.map { _ in () })
+            .receive(on: RunLoop.main)
+            .sink { [weak viewModel] in
+                MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = viewModel?.hasNextItem ?? false
+            }
+            .store(in: &cancellables)
         selectTrack = { [weak viewModel] type, id in
             if type == .audible {
                 if let id { viewModel?.selectAudioTrack(id: id) }
@@ -276,6 +298,9 @@ final class NowPlayingService: ObservableObject {
     /// Per WWDC17 guidance, the session should remain active while the app could receive remote commands.
     func detach() {
         cancellables.removeAll()
+        if let nextTrackTarget { MPRemoteCommandCenter.shared().nextTrackCommand.removeTarget(nextTrackTarget) }
+        nextTrackTarget = nil
+        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = false
         viewModel = nil
         inputCoordinator = nil
         artworkTask?.cancel()
@@ -310,8 +335,16 @@ final class NowPlayingService: ObservableObject {
 
     private func handleLanguageOption(_ event: MPRemoteCommandEvent, enable: Bool) -> MPRemoteCommandHandlerStatus {
         guard let selectTrack else { return .noActionableNowPlayingItem }
-        guard let option = (event as? MPChangeLanguageOptionCommandEvent)?.languageOption else { return .commandFailed }
-        let type = option.languageOptionType
+        guard let option = Self.languageOption(of: event) else {
+            DiagLog.error(.playback, "[tracks] language-option command without an option")
+            return .commandFailed
+        }
+        // A remote may send only an identifier: the published tracks say which kind it is.
+        let id = option.identifier.flatMap(Int.init)
+        let inAudio = id.map { id in publishedAudioTracks.contains { $0.id == id } } ?? false
+        let inSubtitles = id.map { id in publishedSubtitleTracks.contains { $0.id == id } } ?? false
+        let type: MPNowPlayingInfoLanguageOptionType =
+            inAudio != inSubtitles ? (inAudio ? .audible : .legible) : option.languageOptionType
         guard enable else {
             // Only subtitles can be turned off.
             guard type == .legible else { return .commandFailed }
@@ -322,6 +355,19 @@ final class NowPlayingService: ObservableObject {
         guard let id = NowPlayingLanguageOptions.trackId(for: option, in: tracks) else { return .commandFailed }
         selectTrack(type, id)
         return .success
+    }
+
+    /// The option the command carries. From another device (TV Remote app, Home Assistant,
+    /// Unfolded Circle) tvOS leaves `languageOption` nil and passes protobuf bytes in the
+    /// event's MediaRemote options instead (#458).
+    private static func languageOption(of event: MPRemoteCommandEvent) -> MPNowPlayingInfoLanguageOption? {
+        if let option = (event as? MPChangeLanguageOptionCommandEvent)?.languageOption { return option }
+        let key = "mediaRemoteOptions"
+        guard event.responds(to: NSSelectorFromString(key)),
+              let options = event.value(forKey: key) as? [String: Any],
+              let data = options[NowPlayingLanguageOptions.mediaRemoteOptionDataKey] as? Data
+        else { return nil }
+        return NowPlayingLanguageOptions.option(protobuf: data)
     }
 
     // MARK: - Live TV
@@ -479,7 +525,8 @@ final class NowPlayingService: ObservableObject {
     }
 
     /// The video's half of the one shared command center: skip and seek on,
-    /// Music's next/previous, shuffle and repeat off. Asserted on every attach
+    /// Music's next/previous, shuffle and repeat off (next comes back on while an
+    /// item follows, for Siri's "next episode"). Asserted on every attach
     /// because `MusicNowPlayingBridge.claimRemoteCommands` flips them back
     /// whenever a song starts; set only once at init, a song played between
     /// two films left the second film with no skip buttons.

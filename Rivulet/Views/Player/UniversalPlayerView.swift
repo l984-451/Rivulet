@@ -176,6 +176,7 @@ final class RemoteInputHandler: ObservableObject {
 
     private func setupMicroGamepad(_ micro: GCMicroGamepad) {
         micro.reportsAbsoluteDpadValues = true
+        let tapsAsArrows = Self.tapsAsArrows(micro.controller?.productCategory)
 
         // Track the touch position, and run the ring jog on it.
         micro.dpad.valueChangedHandler = { [weak self] (dpad, xValue, yValue) in
@@ -189,6 +190,7 @@ final class RemoteInputHandler: ObservableObject {
                 // Position is tracked in every state, so the edge a click reads
                 // is never left over from before post-video appeared.
                 self.lastTouch = (xValue, yValue)
+                if tapsAsArrows, xValue != 0 || yValue != 0 { Self.lastTouchAt = time }
                 let dir = InputConfig.clickpadHorizontalDirection(x: xValue, y: yValue)
 
                 // Track left/right direction for tap/hold detection
@@ -326,6 +328,31 @@ final class RemoteInputHandler: ObservableObject {
         GCController.controllers().contains { $0.microGamepad?.buttonA.isPressed == true }
     }
 
+    /// When a finger last rested on a 1st-gen remote's clickpad (a lifted finger reads 0, 0).
+    static var lastTouchAt: CFTimeInterval = 0
+
+    /// Only the 1st-gen Siri Remote turns an edge tap into an arrow; later remotes' ring
+    /// clicks are arrows too, so their touches never count.
+    nonisolated static func tapsAsArrows(_ productCategory: String?) -> Bool {
+        productCategory == GCProductCategorySiriRemote1stGen
+    }
+
+    /// A 1st-generation Siri Remote turns a bare tap on its touch surface's left or right edge into
+    /// an arrow press, while its clicks all arrive as `.select`. The Apple TV app skips only on a
+    /// click, so such a tap must not skip: an arrow press with the clickpad up, just after a touch.
+    /// Later remotes click their ring (clickpad down); IR, CEC and keyboards report no touch.
+    static func isTouchSurfaceTap(_ type: UIPress.PressType) -> Bool {
+        touchSurfaceTap(type, clickpadDown: isClickpadDown, touchedAt: lastTouchAt, now: CACurrentMediaTime())
+    }
+
+    nonisolated static func touchSurfaceTap(_ type: UIPress.PressType, clickpadDown: Bool,
+                                            touchedAt: CFTimeInterval, now: CFTimeInterval) -> Bool {
+        (type == .leftArrow || type == .rightArrow) && !clickpadDown && now - touchedAt < touchTapWindow
+    }
+
+    /// How long after the last touch an arrow press still counts as that touch's tap.
+    nonisolated static let touchTapWindow: CFTimeInterval = 0.5
+
     /// The current clickpad touch has been classified as a ring jog, which then
     /// owns it; the swipe-to-scrub pan stands down.
     static var isRingJogging: Bool {
@@ -438,10 +465,10 @@ private final class UniversalPlaybackInputTarget: PlaybackInputTarget {
                 )
                 Task { await vm.commitScrub() }
                 onResetRemoteInput?()
+                vm.showControlsTemporarily()
             } else {
                 vm.resume()
             }
-            vm.showControlsTemporarily()
 
         case .pause:
             if vm.isScrubbing {
@@ -472,10 +499,10 @@ private final class UniversalPlaybackInputTarget: PlaybackInputTarget {
                 )
                 Task { await vm.commitScrub() }
                 onResetRemoteInput?()
+                vm.showControlsTemporarily()
             } else {
                 vm.togglePlayPause()
             }
-            vm.showControlsTemporarily()
 
         case .seekRelative(let seconds):
             guard vm.postVideoState == .hidden else { return }
@@ -558,7 +585,11 @@ private final class UniversalPlaybackInputTarget: PlaybackInputTarget {
                 speedBefore: speedBefore,
                 speedAfter: 0
             )
-            Task { await vm.commitScrub() }
+            // Select on a scrub lands there and plays, as AVKit's does: scrubbing needs a pause.
+            Task {
+                await vm.commitScrub()
+                if !vm.isPlaying { vm.resume() }
+            }
             onResetRemoteInput?()
             vm.showControlsTemporarily()
 
@@ -624,7 +655,6 @@ private final class UniversalPlaybackInputTarget: PlaybackInputTarget {
 
 struct UniversalPlayerView: View {
     @StateObject private var viewModel: UniversalPlayerViewModel
-    @StateObject private var remoteInput = RemoteInputHandler()
     @State private var inputTarget: UniversalPlaybackInputTarget?
     private let inputCoordinator: PlaybackInputCoordinator
     @Environment(\.dismiss) private var dismiss
@@ -717,41 +747,10 @@ struct UniversalPlayerView: View {
             AppHangContext.setScreen("player")
             // Wire up remote input callbacks
             let target = UniversalPlaybackInputTarget(viewModel: viewModel)
-            target.onResetRemoteInput = { [remoteInput] in
-                remoteInput.reset()
-            }
+            // The ring jog and clickpad state belong to `PlayerRemoteInput`, which the container starts.
+            target.onResetRemoteInput = { RemoteInputHandler.active?.reset() }
             inputTarget = target
             inputCoordinator.target = target
-
-            remoteInput.isPostVideoCheck = { [weak viewModel] in
-                viewModel?.postVideoState != .hidden
-            }
-            remoteInput.isPausedCheck = { [weak viewModel] in
-                viewModel?.playbackState == .paused
-            }
-            remoteInput.isControlsFocusCheck = { [weak viewModel] in
-                guard let viewModel else { return false }
-                // A presented rail panel (Info, Up Next, Insights) owns Left/Right
-                // for its own content, and focus inside it is NOT inside the rail,
-                // so `controlsFocusActive` is false there. Without this term the
-                // GameController path kept seeking behind an open popup — the
-                // container's own press handling already stands down for a live
-                // panel (`contentOwnsPresses`), and this is its twin.
-                return viewModel.controlsFocusActive || viewModel.isRailPanelOpen
-            }
-            remoteInput.isScrubberFocusCheck = { [weak viewModel] in
-                viewModel?.scrubberOwnsFocus ?? false
-            }
-            remoteInput.durationCheck = { [weak viewModel] in
-                viewModel?.duration ?? 0
-            }
-            remoteInput.isSkipPillFocusCheck = { [weak viewModel] in
-                viewModel?.skipPillOwnsFocus ?? false
-            }
-            remoteInput.onAction = { [inputCoordinator] action, source in
-                inputCoordinator.handle(action: action, source: source)
-            }
-            remoteInput.startMonitoring()
         }
         .task {
             guard !hasStartedPlayback else { return }
@@ -777,8 +776,6 @@ struct UniversalPlayerView: View {
             viewModel.stopPlayback()
             NowPlayingService.shared.detach()
             Task { await viewModel.reportFinalProgress() }
-            remoteInput.stopMonitoring()
-            remoteInput.reset()
             inputCoordinator.invalidate()
             inputTarget = nil
         }
@@ -832,9 +829,11 @@ struct UniversalPlayerView: View {
             // Aether route: host the engine's own render surface. It
             // covers both backends (AVPlayerLayer / sample-buffer layer)
             // and survives internal AVPlayer swaps without rebinding.
-            AetherVideoSurfaceView(player: aether, fillsScreen: viewModel.fillsScreen)
+            AetherVideoSurfaceView(player: aether, fillsScreen: viewModel.fillsScreen,
+                                   mover: viewModel.videoSurfaceMover)
         } else if let player = viewModel.player, viewModel.streamURL != nil {
-            AVPlayerLayerView(player: player, fillsScreen: viewModel.fillsScreen)
+            AVPlayerLayerView(player: player, fillsScreen: viewModel.fillsScreen,
+                              mover: viewModel.videoSurfaceMover)
         }
     }
 
@@ -886,7 +885,7 @@ struct UniversalPlayerView: View {
 
     private func errorIcon(for error: PlayerError) -> String {
         switch error {
-        case .networkError, .loadFailed:
+        case .networkError, .loadFailed, .serverUnreachable:
             return "wifi.exclamationmark"
         case .codecUnsupported:
             return "film.fill"
@@ -896,7 +895,7 @@ struct UniversalPlayerView: View {
             return "exclamationmark.triangle.fill"
         case .serverTerminated:
             return "stop.circle.fill"
-        case .serverRefused:
+        case .serverRefused, .serverCouldNotPrepare:
             return "exclamationmark.icloud.fill"
         case .engineFailure(let kind, _):
             // Reuse the one engine-kind taxonomy instead of opening a third
@@ -912,7 +911,7 @@ struct UniversalPlayerView: View {
 
     private func errorIconColor(for error: PlayerError) -> Color {
         switch error {
-        case .networkError, .loadFailed:
+        case .networkError, .loadFailed, .serverUnreachable:
             return .orange
         case .codecUnsupported:
             return .red
@@ -923,9 +922,9 @@ struct UniversalPlayerView: View {
 
     private func errorTitle(for error: PlayerError) -> String {
         switch error {
-        case .networkError:
+        case .networkError, .serverUnreachable:
             return String(localized: "Connection Problem")
-        case .loadFailed:
+        case .loadFailed, .serverCouldNotPrepare:
             return String(localized: "Couldn't Load Video")
         case .codecUnsupported:
             return String(localized: "Format Not Supported")

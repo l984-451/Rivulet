@@ -88,9 +88,10 @@ nonisolated enum LibrarySortOption: String, CaseIterable, Codable, CustomStringC
         }
     }
 
-    /// The API parameter value for sorting
+    /// The API parameter value for sorting. `rawValue` is the persisted key, so Highest Rated
+    /// differs: IMDb-agent libraries have no `rating`, only `audienceRating`, and null sorts last.
     var apiParameter: String {
-        rawValue
+        self == .ratingDesc ? "audienceRating:desc,titleSort" : rawValue
     }
 
     /// Get available sort options based on library type

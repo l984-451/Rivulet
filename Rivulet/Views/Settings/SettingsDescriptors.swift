@@ -34,6 +34,8 @@ enum SettingsDescriptorStore {
         // so they cannot have their own entry. Fall back on the row KIND, which
         // is what the panel wants to explain anyway.
         if id.hasPrefix("homeRow_") { return descriptors["homeRowItem"] }
+        if id.hasPrefix("embyUser_") || id.hasPrefix("jellyfinUser_") { return descriptors["serverUserRow"] }
+        if id.hasPrefix("embyRemove_") || id.hasPrefix("jellyfinRemove_") { return descriptors["serverUserRemoveRow"] }
         if id.hasPrefix("pinnedCollection_") { return descriptors["pinnedCollection"] }
         if id.hasPrefix("homePlaylist_") { return descriptors["homePlaylist"] }
         if id.hasPrefix("fav_") { return descriptors["liveTVFavoriteRow"] }
@@ -42,6 +44,8 @@ enum SettingsDescriptorStore {
         if id.hasPrefix("al_") { return descriptors["audioLanguage"] }
         if id.hasPrefix("sl_") { return descriptors["subtitleLanguage"] }
         if id.hasPrefix("hs_") { return descriptors["heightSpeakers"] }
+        if id == "dv7_dualLayer" { return descriptors["dolbyVisionDualLayer"] }
+        if id.hasPrefix("dv7_") { return descriptors["dolbyVision"] }
         if id.hasPrefix("sm_") { return descriptors["subtitleMode"] }
         if id.hasPrefix("ai_") { return descriptors["appIcon"] }
         if id.hasPrefix("hh_") { return descriptors["homeHero"] }
@@ -155,6 +159,10 @@ enum SettingsDescriptorStore {
             icon: "star",
             description: "Select to show or hide your favorite TV shows on Home. Once they are shown, hold Select to move them up or down."
         ),
+        "homeFavoriteAlbums": SettingDescriptor(
+            icon: "star",
+            description: "Select to show or hide your favorite albums on Home. Once they are shown, hold Select to move them up or down."
+        ),
         "homeFavoriteChannels": SettingDescriptor(
             icon: "star",
             description: "Select to show or hide your favorite Live TV channels on Home. Once they are shown, hold Select to move them up or down."
@@ -182,6 +190,14 @@ enum SettingsDescriptorStore {
         "detailRating": SettingDescriptor(
             icon: "star.leadinghalf.filled",
             description: "Choose the one rating shown at the top of a movie or show's details. If a title doesn't have the rating you choose, Rotten Tomatoes is shown instead."
+        ),
+        "upcomingEpisodes": SettingDescriptor(
+            icon: "calendar",
+            description: "Lists a TV show's next episodes, with their air dates, after the ones you have."
+        ),
+        "themeMusic": SettingDescriptor(
+            icon: "music.note",
+            description: "Plays a show's theme song quietly on its details."
         ),
         "libraryHero": SettingDescriptor(
             icon: "rectangle.stack",
@@ -214,11 +230,15 @@ enum SettingsDescriptorStore {
         ),
         "useIntroDB": SettingDescriptor(
             icon: "magnifyingglass",
-            description: "Fills in missing intro, recap and credits markers from introdb.app."
+            description: "Fills in missing intro, recap and credits markers from introdb.app and TheIntroDB."
         ),
         "promptResumeOrRestart": SettingDescriptor(
             icon: "questionmark.circle",
             description: "Before playing something you have started, asks whether to resume or start from the beginning, like the Apple TV app."
+        ),
+        "pauseScreen": SettingDescriptor(
+            icon: "pause.rectangle",
+            description: "While paused, dims the picture and shows the title's details, then its artwork."
         ),
         "instantResume": SettingDescriptor(
             icon: "play.rectangle.on.rectangle",
@@ -260,6 +280,46 @@ enum SettingsDescriptorStore {
             icon: "hifispeaker.2",
             description: "Keeps the height channels of object-based soundtracks, lossless over HDMI. Some soundtracks need 7.1.4 or 9.1.6."
         ),
+        "seerrServer": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Request movies and shows you don't have through your Seerr server, from Search and from their pages."
+        ),
+        "seerrAddress": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Seerr's address, such as 192.168.1.10:5055 or https://seerr.example.com."
+        ),
+        "seerrSignInPlex": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with the Plex account in use. Requests follow that user's rights in Seerr."
+        ),
+        "seerrSignInQuickConnect": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Shows a code to enter in Jellyfin > Settings > Quick Connect on a device that's already signed in. No password to type."
+        ),
+        "seerrSignInJellyfin": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in to Seerr with a Jellyfin or Emby user name and password."
+        ),
+        "seerrSignedIn": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "The Seerr user requests are made as. They follow that user's rights and may wait for approval."
+        ),
+        "seerrSignOut": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the Seerr session on this Apple TV."
+        ),
+        "seerrAPIKey": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Signs in as Seerr's admin with the key from Settings > General in Seerr. Requests are approved automatically."
+        ),
+        "seerrCheck": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Checks the address and the sign-in."
+        ),
+        "seerrRemove": SettingDescriptor(
+            icon: "tray.and.arrow.down",
+            description: "Forgets the address, the session and the API key on this Apple TV."
+        ),
         "upscaleLowResolution": SettingDescriptor(
             icon: "sparkles.tv",
             description: "Sharpens SD and 720p video with Apple's machine learning upscaler. Uses more power, and stops if the Apple TV can't keep up. HDR, Dolby Vision and Live TV are not changed."
@@ -268,7 +328,11 @@ enum SettingsDescriptorStore {
             icon: "hifispeaker.2",
             description: "Plays surround soundtracks as stereo with the subwoofer channel mixed into left and right, for 2.1 speakers on a stereo connection."
         ),
-        "dolbyVisionFEL": SettingDescriptor(
+        "dolbyVision": SettingDescriptor(
+            icon: "4k.tv",
+            description: "FEL Curves adds the enhancement layer's brightness to Profile 7, Standard plays it as Profile 8.1, and HDR10 plays its HDR10 base layer."
+        ),
+        "dolbyVisionDualLayer": SettingDescriptor(
             icon: "4k.tv",
             description: "Composes both layers of Dolby Vision Profile 7 FEL on a Dolby Vision TV. Plays without AirPlay or Picture in Picture, and E-AC3 Atmos loses its objects."
         ),
@@ -280,6 +344,10 @@ enum SettingsDescriptorStore {
             icon: "moon.zzz",
             description: "How many more episodes play on their own after the one you picked."
         ),
+        UniversalPlayerViewModel.hidePlaybackControlsOnStartKey: SettingDescriptor(
+            icon: "play.rectangle",
+            description: "Choose whether the playback controls appear when a video starts or resumes."
+        ),
         "skipLength": SettingDescriptor(
             icon: "forward.fill",
             description: "How far a single Right press skips ahead during playback."
@@ -288,9 +356,17 @@ enum SettingsDescriptorStore {
             icon: "backward.fill",
             description: "How far a single Left press skips back during playback."
         ),
+        "beforeMovies": SettingDescriptor(
+            icon: "film.stack",
+            description: "Choose whether trailers and custom pre-rolls play before Plex movies."
+        ),
         "cinemaTrailers": SettingDescriptor(
             icon: "film.stack",
-            description: "On Plex, plays trailers and your server's pre-roll video before a movie you start from the beginning. Your server's Cinema Trailers settings choose what plays."
+            description: "Plays cinema trailers chosen by your Plex Media Server before starting a movie."
+        ),
+        "playMoviePreRolls": SettingDescriptor(
+            icon: "film",
+            description: "Play custom movie pre-roll videos configured on your Plex Media Server before starting a movie."
         ),
         "atTheCredits": SettingDescriptor(
             icon: "rectangle.stack",
@@ -298,6 +374,14 @@ enum SettingsDescriptorStore {
         ),
 
         // MARK: Live TV
+        "liveTVSearchEpisodeTitles": SettingDescriptor(
+            icon: "text.magnifyingglass",
+            description: "Search also finds programs by their episode title, not only by the program's name."
+        ),
+        "liveTVSearchDescriptions": SettingDescriptor(
+            icon: "text.alignleft",
+            description: "Search also looks in each program's description. Finds more, including programs that only mention what you typed."
+        ),
         "combineSources": SettingDescriptor(
             icon: "square.stack.3d.down.right",
             description: "Shows all Live TV sources together under one sidebar entry."
@@ -446,6 +530,30 @@ enum SettingsDescriptorStore {
             icon: "arrow.clockwise",
             description: "Reload this server's libraries and Home rows now."
         ),
+        "serverUserRow": SettingDescriptor(
+            icon: "person.crop.circle",
+            description: "Switch to this user. Each user has their own Continue Watching, watched state and favorites."
+        ),
+        "serverUserRemoveRow": SettingDescriptor(
+            icon: "person.crop.circle.badge.minus",
+            description: "Remove this user from Rivulet. The user stays on the server."
+        ),
+        "embyAddUser": SettingDescriptor(
+            icon: "person.badge.plus",
+            description: "Sign in another user of this server, for example a child's, and switch between users from the profile in the sidebar."
+        ),
+        "embyRemoveUser": SettingDescriptor(
+            icon: "person.crop.circle.badge.minus",
+            description: "Remove a user you added from Rivulet."
+        ),
+        "jellyfinAddUser": SettingDescriptor(
+            icon: "person.badge.plus",
+            description: "Sign in another user of this server, for example a child's, and switch between users from the profile in the sidebar."
+        ),
+        "jellyfinRemoveUser": SettingDescriptor(
+            icon: "person.crop.circle.badge.minus",
+            description: "Remove a user you added from Rivulet."
+        ),
         "embySignOut": SettingDescriptor(
             icon: "rectangle.portrait.and.arrow.right",
             description: "Sign out of this \(embyName) server and remove its saved credentials."
@@ -457,6 +565,10 @@ enum SettingsDescriptorStore {
         "profilePickerOnLaunch": SettingDescriptor(
             icon: "person.2.circle",
             description: "Asks who is watching when you open Rivulet after being away: on the Home Screen, in another app or on the screensaver. Instant asks every time."
+        ),
+        HouseholdDefaults.matchKey: SettingDescriptor(
+            icon: "person.2.badge.gearshape",
+            description: "Opens the Plex profile each Apple TV user used last."
         ),
         "liveTVSources": SettingDescriptor(
             icon: "tv.and.mediabox",
@@ -481,6 +593,10 @@ enum SettingsDescriptorStore {
         "refreshChannels": SettingDescriptor(
             icon: "arrow.clockwise",
             description: "Reloads this source's channels and guide."
+        ),
+        "refreshGuide": SettingDescriptor(
+            icon: "calendar.badge.clock",
+            description: "Reloads the guide only, for when it stays empty or out of date."
         ),
         "removeSource": SettingDescriptor(
             icon: "trash",
@@ -571,6 +687,10 @@ enum SettingsDescriptorStore {
         "changelog": SettingDescriptor(
             icon: "list.bullet.rectangle",
             description: "Release notes for every version of Rivulet."
+        ),
+        "yearInReview": SettingDescriptor(
+            icon: "sparkles",
+            description: "Your year on Rivulet: what you watched most, your biggest day and when you watch."
         ),
         "licensesLegal": SettingDescriptor(
             icon: "doc.text.fill",
@@ -675,6 +795,7 @@ enum SettingsDescriptorStore {
     /// call `UIColor(_:)`. These are the same system colors either way.
     static func pageInfo(for page: SettingsPage) -> (icon: String, color: UIColor) {
         switch page {
+        case .seerr: return ("tray.and.arrow.down.fill", .systemIndigo)
         case .root: return ("gearshape.fill", .systemGray)
         case .appearance: return ("paintbrush.fill", .systemPurple)
         case .playback: return ("play.fill", .systemBlue)
@@ -687,6 +808,8 @@ enum SettingsDescriptorStore {
         case .plexServerDetail: return ("server.rack", .systemOrange)
         case .jellyfin: return ("server.rack", .systemPurple)
         case .emby: return ("server.rack", .systemGreen)
+        case .jellyfinAddUser, .jellyfinRemoveUser: return ("person.2.fill", .systemPurple)
+        case .embyAddUser, .embyRemoveUser: return ("person.2.fill", .systemGreen)
         case .iptv: return ("tv.and.mediabox", .systemBlue)
         case .libraries: return ("sidebar.squares.left", .systemPurple)
         case .homeRows: return ("rectangle.grid.1x2", .systemTeal)
@@ -698,10 +821,11 @@ enum SettingsDescriptorStore {
         case .profilePickerPicker: return ("person.2.circle", .systemBlue)
         case .skipModePicker: return ("forward.end", .systemBlue)
         case .creditsPicker: return ("list.and.film", .systemPurple)
-        case .cinemaTrailersPicker: return ("film.stack", .systemPurple)
+        case .beforeMovies, .cinemaTrailersPicker: return ("film.stack", .systemPurple)
         case .skipIntervalPicker: return ("forward.fill", .systemBlue)
         case .skipBackIntervalPicker: return ("backward.fill", .systemBlue)
         case .heightSpeakersPicker: return ("hifispeaker.2", .systemCyan)
+        case .dolbyVisionPicker: return ("4k.tv", .systemIndigo)
         case .subtitleModePicker: return ("captions.bubble", .systemYellow)
         case .autoplayLimitPicker: return ("moon.zzz", .systemPurple)
         case .homeQualityPicker: return ("house.fill", .systemBlue)

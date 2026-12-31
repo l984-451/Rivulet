@@ -42,6 +42,7 @@ enum TopShelfFeed {
         }
         let serverStore = ServerDataStore.shared
         let sources = serverStore.sources
+        let users = MediaProviderRegistry.shared.secondaryProviders.map(\.sessionKey)
         let otherRows = serverStore.visibleHomeRows.filter(\.isContinueWatching).map(\.items)
         var others = otherRows.flatMap { TopShelfMapper.items(from: $0, limit: limit * 2) }
         // The same title on two servers or in two libraries is one card, as in Home's row.
@@ -71,8 +72,9 @@ enum TopShelfFeed {
         let cwKeys = Set(row.map(\.ratingKey))
         recent.removeAll { cwKeys.contains($0.ratingKey) }
         let items = await TopShelfComposer.composite(items: row, serverURL: serverURL, token: token)
-        // A profile changed, locked or signed out during the composite.
-        guard auth.selectedServerToken == token, serverStore.sources == sources else {
+        // A profile or server user changed, locked or signed out during the composite.
+        guard auth.selectedServerToken == token, serverStore.sources == sources,
+              MediaProviderRegistry.shared.secondaryProviders.map(\.sessionKey) == users else {
             DiagLog.notice(.topShelf, "Dropped: profile or sources changed while composing")
             return
         }

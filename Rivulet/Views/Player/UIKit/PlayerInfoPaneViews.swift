@@ -423,6 +423,96 @@ private final class FocusableTextScrollView: UIScrollView {
     override var canBecomeFocused: Bool { isFocusable }
 }
 
+// MARK: - PlaybackOptionsPaneView
+
+/// Playback Options: one glass card per setting, each a scrolling list, as wide and as far
+/// apart as the Chapters cards. A pick applies in place, so nothing closes, the chrome stays
+/// put and focus keeps its row.
+final class PlaybackOptionsPaneView: UIView {
+
+    /// The Details pane's 250pt box.
+    private static let height: CGFloat = 250
+    private static let gap: CGFloat = 40
+    private let stack = UIStackView()
+    private(set) var lists: [CardTrackListView] = []
+    private let rebuild: (Int) -> CardTrackListView?
+    /// The card Down from the pill lands in.
+    private var current: Int
+    private weak var pendingFocus: UIView?
+
+    init(lists: [CardTrackListView], current: Int, rebuild: @escaping (Int) -> CardTrackListView?) {
+        self.rebuild = rebuild
+        self.current = current
+        super.init(frame: .zero)
+        stack.axis = .horizontal
+        stack.spacing = Self.gap
+        addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+        ])
+        for list in lists {
+            let card = UIVisualEffectView(effect: TransportControlButton.glassEffect())
+            card.clipsToBounds = true
+            card.layer.cornerRadius = 48
+            card.layer.cornerCurve = .continuous
+            stack.addArrangedSubview(card)
+            card.widthAnchor.constraint(equalToConstant: PlayerCardRowView.cardSize.width).isActive = true
+            install(list, in: card)
+        }
+        self.lists = lists
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func install(_ list: CardTrackListView, in card: UIVisualEffectView) {
+        card.contentView.addSubview(list)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: card.contentView.topAnchor),
+            list.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor),
+            list.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
+        ])
+    }
+
+    /// Rebuilds a card's list after a pick; focus moves to its checked row when it was in the card.
+    func reload(_ column: Int) {
+        guard lists.indices.contains(column), let card = stack.arrangedSubviews[column] as? UIVisualEffectView,
+              let list = rebuild(column) else { return }
+        let old = lists[column]
+        let focused = UIFocusSystem.focusSystem(for: self)?.focusedItem as? UIView
+        install(list, in: card)
+        lists[column] = list
+        current = column
+        card.contentView.layoutIfNeeded()
+        if focused?.isDescendant(of: old) == true {
+            pendingFocus = list
+            setNeedsFocusUpdate()
+            updateFocusIfNeeded()
+        }
+        old.removeFromSuperview()
+    }
+
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        if let pendingFocus {
+            self.pendingFocus = nil
+            return [pendingFocus]
+        }
+        return lists.indices.contains(current) ? [lists[current]] : lists
+    }
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if let next = context.nextFocusedView, let column = lists.firstIndex(where: { next.isDescendant(of: $0) }) {
+            current = column
+        }
+    }
+}
+
 // MARK: - PlayerCardRowView
 
 /// AVKit's thumbnail row (Chapters): 320 x 228 cards 40pt apart, scrolling
@@ -436,6 +526,7 @@ final class PlayerCardRowView: UIView {
         /// "Watching", "Episode 4"... above the title.
         var eyebrow: String?
         var title: String
+        /// The card focus lands on when the row is entered.
         var isCurrent: Bool
         var onSelect: () -> Void
     }
@@ -445,8 +536,8 @@ final class PlayerCardRowView: UIView {
 
     private let scrollView = UIScrollView()
     private var cells: [PlayerThumbnailCardView] = []
-    /// The tail of the serial still queue.
-    private var stillTask: Task<Void, Never>?
+    /// The serial still queue, in order; cancelled when the row leaves the screen.
+    private var stillTasks: [Task<Void, Never>] = []
 
     init(cards: [Card]) {
         super.init(frame: .zero)
@@ -474,17 +565,20 @@ final class PlayerCardRowView: UIView {
         ])
         // A card with no image, or whose image fails (Plex lists chapter images it never
         // generated), takes its fallback still. One at a time: the engine decodes serially.
-        for (cell, card) in zip(cells, cards) {
+        // From the card before the current one, where the row opens, then the earlier ones.
+        let first = max(0, (cards.firstIndex(where: \.isCurrent) ?? 0) - 1)
+        for index in Array(cards.indices[first...]) + Array(cards.indices[..<first]) {
+            let cell = cells[index], card = cards[index]
             guard let load = card.stillLoader else { continue }
             let enqueue = { [weak self, weak cell] in
                 guard let self, let cell else { return }
-                let previous = self.stillTask
-                self.stillTask = Task { [weak self, weak cell] in
+                let previous = self.stillTasks.last
+                self.stillTasks.append(Task { [weak self, weak cell] in
                     await previous?.value
                     // A closed pane's queued stills are skipped, not decoded.
                     guard self != nil, cell != nil, let image = await load() else { return }
                     cell?.setImage(image)
-                }
+                })
             }
             if card.imageURL == nil { enqueue() } else { cell.onImageFailed = enqueue }
         }
@@ -492,6 +586,13 @@ final class PlayerCardRowView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// A closed pane stops waiting for stills.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window == nil else { return }
+        stillTasks.forEach { $0.cancel() }
+        stillTasks = []
+    }
 
     /// Down from the pills lands on the current item, as AVKit's chapters do.
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
@@ -633,88 +734,6 @@ private final class CardBandGradientView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-// MARK: - StreamingModeInfo
-
-/// Per-category delivery mode (Direct Play / Direct Stream / Transcode)
-/// shown at the top of each section, so users can confirm playback status
-/// without opening the Plex server dashboard.
-/// How a Dolby Vision source reaches the screen, for the Details tab.
-enum DolbyVisionPlayback: String, Equatable {
-    case dualLayer = "Dual Layer (FEL)"
-    case convertedTo81 = "Profile 8.1 (converted)"
-    case convertedTo81Unconfirmed = "Profile 8.1 (converted), TV not confirmed"
-    case dolbyVision = "Dolby Vision"
-    case dolbyVisionUnconfirmed = "Dolby Vision, TV not confirmed"
-    case hdr10BaseLayer = "HDR10 Base Layer"
-    case sdr = "SDR"
-
-    /// Display text; rawValue stays the stable English.
-    var title: String {
-        switch self {
-        case .dualLayer: String(localized: "Dual Layer (FEL)")
-        case .convertedTo81: String(localized: "Profile 8.1 (converted)")
-        case .convertedTo81Unconfirmed: String(localized: "Profile 8.1 (converted), TV not confirmed")
-        case .dolbyVision: "Dolby Vision"
-        case .dolbyVisionUnconfirmed: String(localized: "Dolby Vision, TV not confirmed")
-        case .hdr10BaseLayer: String(localized: "HDR10 Base Layer")
-        case .sdr: "SDR"
-        }
-    }
-
-    /// A Profile 7 source shown as Dolby Vision without the 8.1 rewrite is on
-    /// the engine's dual-layer route, which only FEL takes.
-    /// videoFormat read SDR on the dual-layer route in #362; an unconverted P7 on the software route is it.
-    /// The engine reads SDR until it proves the panel is in HDR, which a TV already in HDR may never
-    /// prove (#438), so Dolby Vision sent to a Dolby Vision TV is "not confirmed", never SDR.
-    init?(sourceProfile: Int?, convertedTo81: Bool, onSoftwareRoute: Bool = false,
-          presentsDolbyVision: Bool, presentsHDR: Bool, panelSupportsDolbyVision: Bool = false) {
-        guard let sourceProfile else { return nil }
-        if sourceProfile == 7, !convertedTo81, onSoftwareRoute {
-            self = .dualLayer
-        } else if presentsDolbyVision {
-            self = convertedTo81 ? .convertedTo81 : sourceProfile == 7 ? .dualLayer : .dolbyVision
-        } else if panelSupportsDolbyVision {
-            self = convertedTo81 ? .convertedTo81Unconfirmed : .dolbyVisionUnconfirmed
-        } else {
-            self = presentsHDR ? .hdr10BaseLayer : .sdr
-        }
-    }
-}
-
-/// A Profile 7 source's enhancement layer, for the Details tab.
-enum DolbyVisionLayerType: String, Equatable {
-    case full = "Full (FEL)"
-    case minimal = "Minimal (MEL)"
-
-    /// Display text; rawValue stays the stable English.
-    var title: String {
-        switch self {
-        case .full: String(localized: "Full (FEL)")
-        case .minimal: String(localized: "Minimal (MEL)")
-        }
-    }
-}
-
-struct StreamingModeInfo {
-    enum Mode: String {
-        case directPlay = "Direct Play"
-        case directStream = "Direct Stream"
-        case transcode = "Transcode"
-
-        /// Display text; rawValue stays the stable English.
-        var title: String {
-            switch self {
-            case .directPlay: String(localized: "Direct Play")
-            case .directStream: String(localized: "Direct Stream")
-            case .transcode: String(localized: "Transcode")
-            }
-        }
-    }
-    let video: Mode
-    let audio: Mode
-    let subtitles: Mode
-}
-
 // MARK: - PlayerDetailsPaneView
 
 /// The Details tab in the Info card's glass box: the media facts, then the
@@ -722,15 +741,8 @@ struct StreamingModeInfo {
 /// next under the same rule), scrolled sideways with focus.
 final class PlayerDetailsPaneView: UIView {
 
-    struct Row: Equatable {
-        var label: String?
-        var value: String
-    }
-
-    struct Section: Equatable {
-        var title: String
-        var rows: [Row]
-    }
+    typealias Row = PlaybackDetails.Row
+    typealias Section = PlaybackDetails.Section
 
     private enum Metrics {
         static let height: CGFloat = 250
@@ -805,7 +817,7 @@ final class PlayerDetailsPaneView: UIView {
     // MARK: Content
 
     private var currentStats: [Section] {
-        statsProvider.map { Self.statsSections($0() ?? AetherAdvancedStats()) } ?? []
+        statsProvider.map { PlaybackDetails.statsSections($0() ?? AetherAdvancedStats()) } ?? []
     }
 
     private func refreshStats() {
@@ -833,11 +845,7 @@ final class PlayerDetailsPaneView: UIView {
         columns.forEach { $0.removeFromSuperview() }
         columns = []
         statLabels = [:]
-        // Live stats follow AUDIO; FILE and the engine internals come last.
-        let stats = currentStats
-        let engine = stats.filter { $0.title == Self.engineTitle }
-        let file = media.filter { $0.title == Self.fileTitle }
-        shownSections = media.filter { !file.contains($0) } + stats.filter { !engine.contains($0) } + file + engine
+        shownSections = PlaybackDetails.arranged(media: media, stats: currentStats)
 
         var column = DetailsColumnView()
         var y: CGFloat = 0
@@ -923,128 +931,6 @@ final class PlayerDetailsPaneView: UIView {
         guard x != scrollView.contentOffset.x else { return }
         UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.scrollView.contentOffset.x = x
-        }
-    }
-
-    // MARK: Section builders
-
-    static func mediaSections(metadata: PlexMetadata, modes: StreamingModeInfo,
-                              dolbyVision: DolbyVisionPlayback? = nil,
-                              enhancementLayer: DolbyVisionLayerType? = nil,
-                              enhanceDialogue: String? = nil,
-                              upscale: String? = nil) -> [Section] {
-        let media = metadata.Media?.first
-        let streams = media?.Part?.first?.Stream ?? []
-        var sections: [Section] = []
-
-        var video = [Row(label: String(localized: "Mode"), value: modes.video.title)]
-        if let stream = streams.first(where: { $0.isVideo }) {
-            if let title = stream.displayTitle ?? stream.extendedDisplayTitle {
-                video.append(Row(label: String(localized: "Format"), value: title))
-            }
-            if stream.isDolbyVision {
-                var profile = String(localized: "Profile \(stream.DOVIProfile ?? 0)")
-                if let compat = stream.DOVIBLCompatID { profile += " (CompatID \(compat))" }
-                video.append(Row(label: "Dolby Vision", value: profile))
-                if let enhancementLayer { video.append(Row(label: String(localized: "Enhancement Layer"), value: enhancementLayer.title)) }
-                if let dolbyVision { video.append(Row(label: String(localized: "Playing As"), value: dolbyVision.title)) }
-            } else if stream.isHDR {
-                video.append(Row(label: "HDR", value: "HDR10"))
-            }
-            let color = [stream.bitDepth.map { "\($0)-bit" }, stream.colorSpace].compactMap { $0 }
-            if !color.isEmpty { video.append(Row(label: String(localized: "Color"), value: color.joined(separator: " · "))) }
-        } else if let media {
-            if let codec = media.videoCodec { video.append(Row(label: String(localized: "Codec"), value: codec.uppercased())) }
-            if let resolution = media.videoResolution { video.append(Row(label: String(localized: "Resolution"), value: resolution)) }
-        }
-        if let media {
-            if let width = media.width, let height = media.height {
-                video.append(Row(label: String(localized: "Dimensions"), value: "\(width) × \(height)"))
-            }
-            if let frameRate = media.videoFrameRate { video.append(Row(label: String(localized: "Frame Rate"), value: frameRate)) }
-            if let upscale { video.append(Row(label: String(localized: "Upscaling"), value: upscale)) }
-            // Plex reports kbps; the formatter takes bits/sec.
-            if let bitrate = media.bitrate {
-                video.append(Row(label: String(localized: "Bitrate"), value: PlayerInfoSheetStyle.bitrate(bitrate * 1000)))
-            }
-        }
-        sections.append(Section(title: String(localized: "VIDEO"), rows: video))
-
-        let audio = streams.filter { $0.isAudio }
-        if !audio.isEmpty {
-            var rows = [Row(label: String(localized: "Mode"), value: modes.audio.title)]
-            if let enhanceDialogue { rows.append(Row(label: String(localized: "Enhance Dialogue"), value: enhanceDialogue)) }
-            for (index, stream) in audio.enumerated() { rows.append(audioRow(stream, index: index)) }
-            sections.append(Section(title: String(localized: "AUDIO"), rows: rows))
-        }
-
-        if let part = media?.Part?.first {
-            var rows: [Row] = []
-            if let path = part.file { rows.append(Row(label: String(localized: "Name"), value: (path as NSString).lastPathComponent)) }
-            if let container = part.container ?? media?.container { rows.append(Row(label: String(localized: "Container"), value: container.uppercased())) }
-            if let size = part.size { rows.append(Row(label: String(localized: "Size"), value: PlayerInfoSheetStyle.fileSize(Int64(size)))) }
-            if let duration = metadata.duration ?? part.duration {
-                rows.append(Row(label: String(localized: "Duration"), value: PlayerInfoSheetStyle.duration(duration)))
-            }
-            if !rows.isEmpty { sections.append(Section(title: Self.fileTitle, rows: rows)) }
-        }
-        return sections
-    }
-
-    /// "English: TrueHD 7.1 Atmos · 4.5 Mbps": parsed fields only, never the track's title.
-    static func audioRow(_ stream: PlexStream, index: Int) -> Row {
-        let track = MediaTrack(from: stream)
-        var parts = [stream.codec == nil ? nil : track.audioFormat, track.audioRole]
-        if let bitrate = stream.bitrate, bitrate > 0 { parts.append(PlayerInfoSheetStyle.bitrate(bitrate * 1000)) }
-        let value = parts.compactMap { $0 }.joined(separator: " · ")
-        return Row(label: stream.language ?? String(localized: "Track \(index + 1)"),
-                   value: value.isEmpty ? String(localized: "Unknown") : value)
-    }
-
-    /// Headers the pane also orders its columns by.
-    static let fileTitle = String(localized: "FILE")
-    static let engineTitle = String(localized: "ENGINE")
-
-    private typealias StatRow = (title: String, value: (AetherAdvancedStats) -> String?)
-
-    private static let statSpecs: [(name: String, rows: [StatRow])] = [
-        // One column: frame rate and dropped frames share a row to fit.
-        (String(localized: "DECODE / STREAM"), [
-            (String(localized: "Backend"), { $0.backend }),
-            (String(localized: "Bitrate"), { $0.instantBitrateMbps.map(PlayerInfoSheetStyle.mbps) }),
-            (String(localized: "Avg Bitrate"), { $0.averageBitrateMbps.map(PlayerInfoSheetStyle.mbps) }),
-            (String(localized: "Frames"), { stats in
-                let parts = [stats.observedFps.map(PlayerInfoSheetStyle.fps), stats.droppedFrameCount.map { String(localized: "\($0) dropped") }]
-                    .compactMap { $0 }
-                return parts.isEmpty ? nil : parts.joined(separator: " · ")
-            }),
-            (String(localized: "Audio Bridge"), { $0.audioBridge }),
-            (String(localized: "Audio Delivery"), { $0.audioDelivery }),
-            (String(localized: "Audio Bitrate"), { $0.audioBridgeBitrateMbps.map(PlayerInfoSheetStyle.mbps) }),
-        ]),
-        (String(localized: "BUFFER / NETWORK"), [
-            (String(localized: "Buffer"), { $0.forwardBufferSeconds.map(PlayerInfoSheetStyle.bufferSeconds) }),
-            (String(localized: "Cached"), { $0.cachedBytes.map(PlayerInfoSheetStyle.fileSize) }),
-            (String(localized: "Throughput"), { $0.networkThroughputMbps.map(PlayerInfoSheetStyle.mbps) }),
-            (String(localized: "Transferred"), { $0.networkTransferredBytes.map(PlayerInfoSheetStyle.fileSize) }),
-            (String(localized: "A/V Sync"), { $0.avSyncGapMs.map(PlayerInfoSheetStyle.milliseconds) }),
-        ]),
-        (engineTitle, [
-            (String(localized: "Producer Restarts"), { $0.producerRestartCount.map { "\($0)" } }),
-            (String(localized: "Muxed"), { $0.muxedBytesLifetime.map(PlayerInfoSheetStyle.fileSize) }),
-            (String(localized: "Server Sent"), { $0.serverBytesSentLifetime.map(PlayerInfoSheetStyle.fileSize) }),
-            (String(localized: "Server Requests"), { $0.serverRequestCount.map { "\($0)" } }),
-            (String(localized: "Demuxer Fetched"), { $0.demuxerBytesFetched.map(PlayerInfoSheetStyle.fileSize) }),
-            (String(localized: "Audio Bridge Bytes"), { $0.audioBridgeLiveBytes.map { PlayerInfoSheetStyle.fileSize(Int64($0)) } }),
-            (String(localized: "Memory"), { $0.rssMb.map { "\($0) MB" } }),
-        ]),
-    ]
-
-    /// The engine's live stats, keeping only the fields this session reports.
-    static func statsSections(_ stats: AetherAdvancedStats) -> [Section] {
-        statSpecs.compactMap { spec in
-            let rows = spec.rows.compactMap { row in row.value(stats).map { Row(label: row.title, value: $0) } }
-            return rows.isEmpty ? nil : Section(title: spec.name, rows: rows)
         }
     }
 }

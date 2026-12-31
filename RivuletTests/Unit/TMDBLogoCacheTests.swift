@@ -39,6 +39,17 @@ final class TMDBLogoCacheTests: XCTestCase {
         XCTAssertEqual(response.bestLogoPath, "/en.png")
     }
 
+    /// #796: the interface language first, then English, then textless.
+    func testSelectionPrefersTheInterfaceLanguage() {
+        let response = TMDBImagesResponse(logos: [
+            TMDBImageEntry.make(path: "/fr.png", lang: "fr", vote: 2),
+            TMDBImageEntry.make(path: "/en.png", lang: "en", vote: 5),
+            TMDBImageEntry.make(path: "/null.png", lang: nil, vote: 8)
+        ])
+        XCTAssertEqual(response.bestLogoPath(preferring: "fr"), "/fr.png")
+        XCTAssertEqual(response.bestLogoPath(preferring: "es"), "/en.png")
+    }
+
     func testSelectionFallsBackToNullLangWhenNoEnglish() {
         let response = TMDBImagesResponse(logos: [
             TMDBImageEntry.make(path: "/fr.png", lang: "fr", vote: 3),

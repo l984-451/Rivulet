@@ -38,7 +38,8 @@ final class PersonalRowsTests: XCTestCase {
 
     private func removeKeys() {
         for profile in [profileA, profileB] {
-            for base in ["showHomeFavoriteMovies", "showHomeFavoriteShows", "hiddenHomeRowIdentifiers", "homeRowOrder"] {
+            for base in ["showHomeFavoriteMovies", "showHomeFavoriteShows", "showHomeFavoriteAlbums",
+                         "hiddenHomeRowIdentifiers", "homeRowOrder"] {
                 UserDefaults.standard.removeObject(forKey: "\(base)_user_\(profile)")
             }
         }
@@ -84,6 +85,52 @@ final class PersonalRowsTests: XCTestCase {
         XCTAssertEqual(requests.map(\.provider.id), ["plex:a", "jellyfin:s"])
         XCTAssertEqual(requests[0].libraries.map(\.id), ["1", "2"])
         XCTAssertEqual(requests[0].libraryKey, "1", "placed with the first of its libraries")
+    }
+
+    /// The same server under another user: the last user's rows are neither kept nor re-added after a failed fetch.
+    func test_rowsOfAnotherUser_areDroppedAndNeverKeptAfterAFailedFetch() async {
+        let pin = HomePlaylistPins.Pin(providerID: "jellyfin:s", playlistID: "1", title: "Mine")
+        let id = PersonalRows.playlistRowID(providerID: "jellyfin:s", playlistID: "1")
+        let old = PersonalRow(id: id, providerID: "jellyfin:s", title: "Mine", identifier: id, libraryKey: nil,
+                              items: [], accountID: "adult")
+
+        let kept = PersonalRows.keeping([old], kinds: [], pins: [pin], accountFor: { _ in "kid" })
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertEqual(PersonalRows.keeping([old], kinds: [], pins: [pin], accountFor: { _ in "adult" }).count, 1)
+
+        let provider = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        provider.playlistEntriesError = MediaProviderError.unreachable
+        provider.accountIDValue = "kid"
+        let next = await PersonalRows.fetch(favorites: [], pins: [pin], previous: [old],
+                                            providerFor: { _ in provider }, rowID: { "\($0)|\($1)" },
+                                            currentTitle: { _ in nil })
+        XCTAssertTrue(next.isEmpty, "the adult's row does not stand in for the kid's")
+        provider.accountIDValue = "adult"
+        let same = await PersonalRows.fetch(favorites: [], pins: [pin], previous: [old],
+                                            providerFor: { _ in provider }, rowID: { "\($0)|\($1)" },
+                                            currentTitle: { _ in nil })
+        XCTAssertEqual(same.count, 1, "a blip keeps the same user's row")
+    }
+
+    /// A music library's favorites are albums on every server; the hero and the video-only apps skip them.
+    func test_requests_albumsComeFromEveryServersMusicLibrary() {
+        let plex = StubMediaProvider(id: "plex:a", kind: .plex)
+        let jf = StubMediaProvider(id: "jellyfin:s", kind: .jellyfin)
+        plex.favoritesSupported = true
+        jf.favoritesSupported = true
+        let requests = PersonalRows.requests(
+            libraries: [(plex, library("1", .music, provider: "plex:a"), "1"),
+                        (jf, library("a", .music, provider: "jellyfin:s"), "jellyfin:s/a"),
+                        (jf, library("m", .movies, provider: "jellyfin:s"), "jellyfin:s/m")],
+            kinds: [.music])
+        XCTAssertEqual(requests.map(\.provider.id), ["plex:a", "jellyfin:s"])
+        XCTAssertFalse(PersonalRows.showsFavorites(.music), "off by default")
+        PersonalRows.setShowsFavorites(true, .music)
+        XCTAssertTrue(PersonalRows.showsFavorites(.music))
+        XCTAssertEqual(PersonalRows.favoritesIdentifier(.music), "rivulet.favorites.albums")
+        XCTAssertNil(PersonalRows.heroSource(.music))
+        XCTAssertFalse(PersonalRows.videoFavoriteKinds.contains(.music))
+        XCTAssertTrue(PersonalRows.favoriteKinds.contains(.music))
     }
 
     func test_keeping_dropsRowsNothingAsksFor() {

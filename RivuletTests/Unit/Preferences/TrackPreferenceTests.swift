@@ -216,6 +216,16 @@ final class TrackPreferenceTests: XCTestCase {
         XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks)?.id, 1)
     }
 
+    /// #1016: a picked SDH SRT on a title with no SDH track still picks SRT, not the image track listed first.
+    func test_resolveSubtitle_noTrackWithPickedSDHFlag_keepsPickedFormat() {
+        let tracks = [
+            sub(1, lang: "eng", forced: false, hi: false, codec: "pgs"),
+            sub(2, lang: "eng", forced: false, hi: false, codec: "srt")
+        ]
+        let intent = SubtitleIntent.track(language: "eng", forced: false, hearingImpaired: true, codec: "srt")
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: intent, in: tracks)?.id, 2)
+    }
+
     /// Plex says "subrip", FFmpeg says "srt" — same codec.
     func testSubtitleCodecNormalization() {
         let tracks = [sub(1, lang: "eng", forced: false, hi: false, codec: "subrip")]
@@ -650,9 +660,40 @@ final class TrackPreferenceTests: XCTestCase {
     func testPickKeepsForeignAudioWhenItFitsTheMode() {
         let current = SubtitleIntent.foreignAudio(language: "eng", hearingImpaired: false)
         XCTAssertEqual(SubtitleIntent.afterPick(sub(1, lang: "eng", hi: true), replacing: current, audioLanguage: "jpn"),
-                       .foreignAudio(language: "eng", hearingImpaired: true))
+                       .foreignAudio(language: "eng", hearingImpaired: true, codec: "srt"))
         XCTAssertEqual(SubtitleIntent.afterPick(sub(2, lang: "eng", forced: true), replacing: current, audioLanguage: "eng"),
-                       .foreignAudio(language: "eng", hearingImpaired: false))
+                       .foreignAudio(language: "eng", hearingImpaired: false, codec: "srt"))
+    }
+
+    /// The format picked by hand wins in every mode, Foreign Audio included (#876).
+    func testForeignAudioPrefersThePickedFormat() {
+        let subs = [sub(1, lang: "eng", codec: "hdmv_pgs_subtitle"), sub(2, lang: "eng", codec: "subrip")]
+        let picked = SubtitleIntent.afterPick(subs[1], replacing: foreignEng, audioLanguage: "jpn")
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: picked, in: subs, audioLanguage: "jpn")?.id, 2)
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: foreignEng, in: subs, audioLanguage: "jpn")?.id, 1)
+    }
+
+    /// Without the exact format, a track of the same kind (text or image) comes first.
+    func testPickedFormatFallsBackToTheSameKind() {
+        let subs = [sub(1, lang: "eng", codec: "pgs"), sub(2, lang: "eng", codec: "ass")]
+        let srt = SubtitleIntent.track(language: "eng", forced: false, hearingImpaired: false, codec: "srt")
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: srt, in: subs)?.id, 2)
+        let vobsub = SubtitleIntent.foreignAudio(language: "eng", hearingImpaired: false, codec: "dvdsub")
+        XCTAssertEqual(TrackIntentResolver.resolveSubtitle(intent: vobsub, in: subs.reversed(), audioLanguage: "jpn")?.id, 1)
+    }
+
+    /// A Foreign Audio intent saved before it carried a format still decodes.
+    func testForeignAudioSavedWithoutFormatDecodes() throws {
+        let old = Data(#"{"foreignAudio":{"language":"eng","hearingImpaired":false}}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(SubtitleIntent.self, from: old), foreignEng)
+    }
+
+    func testSettingsChangeKeepsThePickedFormat() {
+        TrackIntentStore.subtitleIntent = .foreignAudio(language: "eng", hearingImpaired: false, codec: "srt")
+        TrackIntentStore.setSubtitles(mode: .always)
+        XCTAssertEqual(TrackIntentStore.subtitleIntent?.codec, "srt")
+        TrackIntentStore.setSubtitles(mode: .foreignAudio, language: "fra")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .foreignAudio(language: "fra", hearingImpaired: false, codec: "srt"))
     }
 
     func testPickOfFullSubtitlesOverNativeAudioMeansAlways() {
@@ -669,6 +710,81 @@ final class TrackPreferenceTests: XCTestCase {
         XCTAssertEqual(SubtitleIntent.afterPick(nil, replacing: always, audioLanguage: "jpn"), .off)
     }
 
+    private let foreignEng = SubtitleIntent.foreignAudio(language: "eng", hearingImpaired: false)
+
+    /// The forum report: Foreign Audio, a track on, then Off, must end on Foreign Audio.
+    func testOffAfterADisplacingPickReturnsToForeignAudio() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        XCTAssertEqual(SubtitleMode.current, .always)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+        XCTAssertEqual(SubtitleMode.current, .foreignAudio)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+    }
+
+    /// The pick and the Off can be in different titles, with another pick between.
+    func testOffTitlesLaterStillReturnsToForeignAudio() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.savePick(sub(2, lang: "fra"), audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleResume, foreignEng)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+    }
+
+    func testSettingsChoiceForgetsTheRememberedMode() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.setSubtitles(mode: .always)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .off)
+    }
+
+    func testResetForgetsTheRememberedMode() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.resetAll()
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+    }
+
+    func testOffWithNothingDisplacedSavesOff() {
+        TrackIntentStore.subtitleIntent = .track(language: "eng", forced: false, hearingImpaired: false, codec: nil)
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .off)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+    }
+
+    /// A remembered mode left beside Off (another device's sync) never comes back.
+    func testOffModeDropsARememberedMode() {
+        TrackIntentStore.subtitleIntent = .off
+        TrackIntentStore.subtitleResume = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, .off)
+    }
+
+    func testFittingPickKeepsModeAndRemembersNothing() {
+        TrackIntentStore.subtitleIntent = foreignEng
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "jpn")
+        let picked = SubtitleIntent.foreignAudio(language: "eng", hearingImpaired: false, codec: "srt")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, picked)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+        TrackIntentStore.savePick(nil, audioLanguage: "jpn")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, picked)
+    }
+
+    func testStoredValueFromBeforeStillDecodes() {
+        let data = try! JSONEncoder().encode(foreignEng)
+        testDefaults.set(data, forKey: "trackIntent.subtitle")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+        XCTAssertNil(TrackIntentStore.subtitleResume)
+        TrackIntentStore.savePick(sub(1, lang: "eng"), audioLanguage: "eng")
+        TrackIntentStore.savePick(nil, audioLanguage: "eng")
+        XCTAssertEqual(TrackIntentStore.subtitleIntent, foreignEng)
+    }
+
     /// A forced pick turns subtitles on in its language; it never switches Always to Forced Only (#425).
     func testForcedPickNeverStoresForcedUnlessAlreadyForcedOnly() {
         let forcedTrack = sub(1, lang: "eng", forced: true)
@@ -680,6 +796,38 @@ final class TrackPreferenceTests: XCTestCase {
         let forcedOnly = SubtitleIntent.track(language: "eng", forced: true, hearingImpaired: false, codec: nil)
         XCTAssertEqual(SubtitleIntent.afterPick(forcedTrack, replacing: forcedOnly, audioLanguage: "eng"),
                        .track(language: "eng", forced: true, hearingImpaired: false, codec: "srt"))
+    }
+
+    /// A track without a language (shown "Undefined - Default - ASS") holds for its title only: the saved
+    /// mode stays.
+    func testUnlabeledPick_keepsTheSavedMode() {
+        let always = SubtitleIntent.track(language: "eng", forced: false, hearingImpaired: false, codec: nil)
+        let foreign = SubtitleIntent.foreignAudio(language: "fra", hearingImpaired: false)
+        for lang in [nil, "und", ""] as [String?] {
+            let unlabeled = sub(7, lang: lang, codec: "ass")
+            XCTAssertEqual(SubtitleIntent.afterPick(unlabeled, replacing: always, audioLanguage: "eng"), always)
+            XCTAssertEqual(SubtitleIntent.afterPick(unlabeled, replacing: .off, audioLanguage: "eng"), .off)
+            XCTAssertEqual(SubtitleIntent.afterPick(unlabeled, replacing: foreign, audioLanguage: "eng"), foreign)
+        }
+    }
+
+    /// Generated subtitles stand in only when nothing in the file could be the wanted language.
+    func testGeneratedSubtitles_neverOverAnUnlabeledTrack_norWithoutAKnownLanguage() {
+        let always = SubtitleIntent.track(language: "eng", forced: false, hearingImpaired: false, codec: nil)
+        let undefinedDefault = MediaTrack(id: 9, name: "Undefined - Default - ASS", codec: "ass", isDefault: true)
+        XCTAssertFalse(TrackIntentResolver.allowsGeneratedSubtitles(intent: always, tracks: [undefinedDefault], audioLanguage: "eng"))
+        XCTAssertFalse(TrackIntentResolver.allowsGeneratedSubtitles(intent: always, tracks: [sub(1, lang: "und")], audioLanguage: nil))
+        // An unlabeled forced track is signs, not full subtitles: it does not stand in the way.
+        XCTAssertTrue(TrackIntentResolver.allowsGeneratedSubtitles(intent: always, tracks: [sub(1, lang: nil, forced: true), sub(2, lang: "fra")],
+                                                                   audioLanguage: "eng"))
+        XCTAssertTrue(TrackIntentResolver.allowsGeneratedSubtitles(intent: always, tracks: [], audioLanguage: nil))
+        // An "Always" saved in no language (an unlabeled pick, before) never generates.
+        let noLanguage = SubtitleIntent.track(language: "", forced: false, hearingImpaired: false, codec: "ass")
+        XCTAssertFalse(TrackIntentResolver.allowsGeneratedSubtitles(intent: noLanguage, tracks: [], audioLanguage: "eng"))
+        XCTAssertFalse(TrackIntentResolver.allowsGeneratedSubtitles(intent: .foreignAudio(language: "eng", hearingImpaired: false),
+                                                                   tracks: [], audioLanguage: "eng"))
+        XCTAssertFalse(TrackIntentResolver.allowsGeneratedSubtitles(intent: .off, tracks: [], audioLanguage: "eng"))
+        XCTAssertFalse(TrackIntentResolver.allowsGeneratedSubtitles(intent: always, tracks: [], audioLanguage: "fra"))
     }
 
     func testOldStoredIntentsStillDecode() throws {

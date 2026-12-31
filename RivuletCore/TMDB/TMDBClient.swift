@@ -5,7 +5,7 @@
 //  TMDBClient.swift
 //  Rivulet
 //
-//  Lightweight TMDB client that talks to the Cloudflare Worker proxy.
+//  Lightweight TMDB client over `TMDBTransport` (the proxy, or TMDB with a self-build's own key).
 //  Used only for per-item features (keywords/cast/genres/directors) that
 //  feed the personalized recommendation engine. Artwork (logos, backdrops)
 //  comes from Plex directly.
@@ -195,24 +195,7 @@ final class TMDBClient: @unchecked Sendable {
     }
 
     private func request<T: Decodable>(endpoint: String, queryItems: [URLQueryItem]) async throws -> T {
-        guard let url = URL(string: endpoint, relativeTo: TMDBConfig.proxyBaseURL) else {
-            throw URLError(.badURL)
-        }
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: true)
-        components?.queryItems = queryItems
-        guard let finalURL = components?.url else {
-            throw URLError(.badURL)
-        }
-
-        var request = URLRequest(url: finalURL)
-        request.httpMethod = "GET"
-        request.addValue("application/json", forHTTPHeaderField: "Accept")
-
-        let (data, response) = try await session.attestedData(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-
+        let data = try await TMDBTransport.data(endpoint, query: queryItems, session: session)
         return try JSONDecoder().decode(T.self, from: data)
     }
 
@@ -279,6 +262,19 @@ final class TMDBClient: @unchecked Sendable {
         guard let response else { return nil }
         let merged = Self.mergedEpisodeCast(response)
         return merged.isEmpty ? nil : merged
+    }
+
+    /// The season holding a show's next dated episode; nil when TMDB has none (an ended show) or fails.
+    func airingSeason(showTmdbId: Int) async -> TMDBSeason? {
+        struct Details: Decodable {
+            struct Next: Decodable { let season_number: Int }
+            let next_episode_to_air: Next?
+        }
+        guard let details: Details = try? await request(endpoint: "tmdb/details/\(showTmdbId)", type: .tv),
+              let next = details.next_episode_to_air else { return nil }
+        return try? await request(endpoint: "tmdb/season/\(showTmdbId)", queryItems: [
+            URLQueryItem(name: "season", value: String(next.season_number)),
+        ])
     }
 
     /// Regulars first, guests; dedupe by person id (a regular also

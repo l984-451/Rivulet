@@ -8,16 +8,22 @@ import Sentry
 @main
 struct RivuletiOSApp: App {
     @UIApplicationDelegateAdaptor(IOSAppDelegate.self) private var appDelegate
+    @AppStorage(IOSAppTheme.storageKey) private var appTheme: IOSAppTheme = .system
     @StateObject private var plex: PlexSession
     /// One for the app, so a window opened after launch finds it finished and opens on Home.
     @StateObject private var splashGate: LaunchSplashGate
 
     init() {
         HostPlatform.installUIKit()
+        AudioRouteCache.start()
         AetherPlayer.discardsKeptCacheInBackground()
         // Before PlexSession.init touches MusicQueue.
         MusicHost.installIOS()
-        ClientHost.offline = IOSOfflineHost()
+        ClientHost.offline = DownloadOfflineHost()
+        DownloadHost.backgroundEventsFinished = { IOSAppDelegate.backgroundEventsFinished() }
+        DownloadHost.freeSpace = {
+            (try? $0.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        }
         ClientHost.prefetchImage = { _ = await IOSArtworkCache.shared.image(for: $0) }
         #if DEBUG
         ClientHost.transformHome = { IOSScreenshotMode.isOn ? IOSScreenshotMode.demo($0) : $0 }
@@ -54,10 +60,12 @@ struct RivuletiOSApp: App {
         // first sync pass, or a playlist URL with its login could be uploaded as a channel id.
         _ = LiveTVDataStore.shared
         // The iOS views read their synced keys live (@AppStorage), so no reload hook is needed.
+        // Sources that arrive from iCloud finish the welcome, so a new device opens on Home, as tvOS does.
+        CloudSync.onAccountsChanged = { SetupSources.finishIfConnected() }
         CloudSync.shared.start()
         TipJar.start()
         // Recreates the background session and resumes unfinished downloads.
-        IOSDownloadCenter.shared.start()
+        DownloadCenter.shared.start()
         IOSDownloadActivity.shared.start()
         // Folds the old single-source settings into the shared store, then
         // warms the guide so the Live TV tab opens with data.
@@ -88,7 +96,8 @@ struct RivuletiOSApp: App {
             IOSRootView(splashGate: splashGate)
                 .environmentObject(plex)
                 .environmentObject(plex.browse)
-                .environmentObject(IOSDownloadCenter.shared)
+                .environmentObject(DownloadCenter.shared)
+                .background(IOSWindowAppearance(style: appTheme.interfaceStyle).allowsHitTesting(false))
         }
     }
 
@@ -120,5 +129,36 @@ struct RivuletiOSApp: App {
         KeychainHelper.delete("iosPlexServerToken")
         defaults.removeObject(forKey: "iosPlexServerURL")
         defaults.removeObject(forKey: "iosPlexServerName")
+    }
+}
+
+/// Set the style on the window so its open sheets inherit it too.
+private struct IOSWindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    func makeUIView(context: Context) -> AppearanceView {
+        AppearanceView()
+    }
+
+    func updateUIView(_ view: AppearanceView, context: Context) {
+        view.style = style
+        view.applyStyle()
+    }
+
+    final class AppearanceView: UIView {
+        var style: UIUserInterfaceStyle = .unspecified
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyStyle()
+        }
+
+        func applyStyle() {
+            // Let SwiftUI finish updating before changing the window's traits.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window, window.overrideUserInterfaceStyle != style else { return }
+                window.overrideUserInterfaceStyle = style
+            }
+        }
     }
 }

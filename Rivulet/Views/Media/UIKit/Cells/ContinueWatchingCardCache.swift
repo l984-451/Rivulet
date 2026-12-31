@@ -37,8 +37,9 @@ nonisolated extension ContinueWatchingCardCompositor {
     }
 
     /// The layer for a source URL: fetched and decoded by the image cache, built
-    /// off the main thread, then kept by URL and pixel size.
-    static func image(_ layer: Layer, for url: URL, geometry: Geometry, scale: CGFloat) async -> UIImage? {
+    /// off the main thread, then kept by URL and pixel size. `@concurrent`, or the
+    /// disk read and decode run on the main thread of the cell that asked.
+    @concurrent static func image(_ layer: Layer, for url: URL, geometry: Geometry, scale: CGFloat) async -> UIImage? {
         let key = cacheKey(layer, url, geometry, scale)
         if let cached = cache.object(forKey: key) { return cached }
         let diskKey = key as String
@@ -61,12 +62,12 @@ nonisolated extension ContinueWatchingCardCompositor {
         return image
     }
 
-    /// One serial queue for Vision and drawing. Run on Swift's cooperative pool,
-    /// a few cards' analysis held every thread on a 3-core Apple TV and stalled
-    /// all other async work (image loads, Plex requests) behind it.
+    /// One serial queue for Vision and drawing, Top Shelf's composites included. Run on
+    /// Swift's cooperative pool, a few cards' analysis held every thread on a 3-core
+    /// Apple TV and stalled all other async work (image loads, Plex requests) behind it.
     private static let workQueue = DispatchQueue(label: "rivulet.artwork-analysis", qos: .utility)
 
-    private static func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    static func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             workQueue.async { continuation.resume(returning: work()) }
         }

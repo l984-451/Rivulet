@@ -16,7 +16,8 @@ final class DiscoverOwnership {
 
     /// Asks about one row at a time, in page order, every server at once, and publishes each row's
     /// answers when it finishes. A different server list (or order) from last time drops every answer first.
-    func check(_ rows: [[MediaItem]], providers: [any MediaProvider], isShown: (MediaItem) -> Bool) async {
+    func check(_ rows: [[MediaItem]], providers: [any MediaProvider], isShown: (MediaItem) -> Bool,
+               title: (MediaItem) -> TitleMatch? = DiscoverOwnership.title) async {
         let ids = providers.map(\.id)
         if ids != servers {
             copies = [:]
@@ -25,7 +26,7 @@ final class DiscoverOwnership {
         // Rows share titles (Popular and Now Playing): each is asked once, so a later row can't undo its answer.
         var asked = Set<MediaItemRef>()
         for row in rows {
-            let titles = row.compactMap { item in Self.title(item).map { (ref: item.ref, match: $0) } }
+            let titles = row.compactMap { item in title(item).map { (ref: item.ref, match: $0) } }
                 .filter { asked.insert($0.ref).inserted }
             guard !titles.isEmpty else { continue }
             let asked = titles.map(\.match)
@@ -40,9 +41,9 @@ final class DiscoverOwnership {
             guard !Task.isCancelled, servers == ids else { return }
             let candidates = providers.indices.flatMap { found[$0] ?? [] }
             var next = copies
-            for title in titles {
-                next[title.ref] = candidates.first { copy in
-                    title.match.matches(kind: copy.kind, ids: copy.externalIDs ?? [:]) && isShown(copy)
+            for owned in titles {
+                next[owned.ref] = candidates.first { copy in
+                    owned.match.matches(kind: copy.kind, ids: copy.externalIDs ?? [:]) && isShown(copy)
                 }
             }
             if next != copies { copies = next }
@@ -51,7 +52,7 @@ final class DiscoverOwnership {
 
     /// A Discover title as a server is asked about it: its kind and TMDB id. Servers' copies carry
     /// that id among their external ids (Plex's through `includeGuids` on `findByGuids`).
-    private static func title(_ item: MediaItem) -> TitleMatch? {
+    nonisolated static func title(_ item: MediaItem) -> TitleMatch? {
         guard let tmdb = item.tmdbID else { return nil }
         return TitleMatch(kind: item.kind, externalIDs: ["tmdb": String(tmdb)], plexGUID: nil)
     }

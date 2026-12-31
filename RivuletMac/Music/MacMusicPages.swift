@@ -67,10 +67,13 @@ struct MacMusicAlbumView: View {
                     MacMusicPageHeader(artwork: album.artwork.poster, providerID: album.ref.providerID, title: album.title) {
                         if let artist = artistName { Text(artist).font(.title3).foregroundStyle(Color.accentColor) }
                         Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                        MacMusicPlayButtons(play: { MusicActions.play(tracks: tracks) },
-                                            shuffle: { MusicActions.play(tracks: tracks, shuffled: true) },
-                                            disabled: tracks.isEmpty)
-                            .padding(.top, 6)
+                        HStack(spacing: 10) {
+                            MacMusicPlayButtons(play: { MusicActions.play(tracks: tracks) },
+                                                shuffle: { MusicActions.play(tracks: tracks, shuffled: true) },
+                                                disabled: tracks.isEmpty)
+                            MacMusicDownloadButton(tracks: tracks, source: { [tracks] in tracks })
+                        }
+                        .padding(.top, 6)
                     }
                 }
             }
@@ -88,8 +91,11 @@ struct MacMusicAlbumView: View {
     }
 
     private func load() async {
+        // Offline, the downloaded tracks still make the page.
+        let saved = DownloadCenter.shared.downloadedMusic.tracks.filter { $0.albumRef == album.ref }
+            .sorted { ($0.discNumber ?? 1, $0.trackNumber ?? 0) < ($1.discNumber ?? 1, $1.trackNumber ?? 0) }
         guard let provider = MusicProviderRegistry.shared.provider(for: album.ref) else {
-            error = MusicActions.failureMessage(MediaProviderError.unreachable)
+            if saved.isEmpty { error = MusicActions.failureMessage(MediaProviderError.unreachable) } else { (tracks, loaded) = (saved, true) }
             return
         }
         do {
@@ -100,7 +106,7 @@ struct MacMusicAlbumView: View {
             error = nil
         } catch where isCancellationError(error) {
         } catch {
-            self.error = MusicActions.failureMessage(error)
+            if saved.isEmpty { self.error = MusicActions.failureMessage(error) } else { (tracks, loaded) = (saved, true) }
         }
     }
 }
@@ -126,8 +132,14 @@ struct MacMusicPlaylistView: View {
                                   onPlay: { play(startingAt: $0) }, onAppear: { loadMoreIfNeeded(displaying: $0) }) {
                     MacMusicPageHeader(artwork: playlist.artworkURL, providerID: playlist.ref.providerID, title: playlist.title) {
                         Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                        MacMusicPlayButtons(play: { play() }, shuffle: { play(shuffled: true) }, disabled: tracks.isEmpty)
-                            .padding(.top, 6)
+                        HStack(spacing: 10) {
+                            MacMusicPlayButtons(play: { play() }, shuffle: { play(shuffled: true) }, disabled: tracks.isEmpty)
+                            MacMusicDownloadButton(tracks: tracks, playlist: playlist,
+                                                   source: { [tracks, playlist, more = next != nil] in
+                                                       more ? try await MusicActions.playlistTracks(playlist) : tracks
+                                                   })
+                        }
+                        .padding(.top, 6)
                     }
                 }
             }
@@ -157,7 +169,13 @@ struct MacMusicPlaylistView: View {
             (tracks, total, next, error) = (page.items, page.total, page.nextPage, nil)
         } catch where isCancellationError(error) {
         } catch {
-            self.error = MusicActions.failureMessage(error)
+            // Offline, the downloaded copy.
+            let saved = DownloadCenter.shared.downloadedTracks(inPlaylist: playlist.ref)
+            if saved.isEmpty {
+                self.error = MusicActions.failureMessage(error)
+            } else {
+                (tracks, total, next, self.error) = (saved, saved.count, nil, nil)
+            }
         }
     }
 

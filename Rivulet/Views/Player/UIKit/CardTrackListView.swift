@@ -59,7 +59,7 @@ final class CardTrackListView: UIView, RailPanelMenuHandling {
     /// The choice whose options are showing in place of the menu, AVKit's submenu.
     private var openChoice: Int?
     private weak var pendingFocus: UIView?
-    private let scrollView = UIScrollView()
+    private let scrollView = ClampedScrollView()
     private let stack = UIStackView()
     private var rowButtons: [CardTrackRowButton] = []
     /// The rows built from `rows` (tracks and Off), wherever they sit in the menu.
@@ -429,6 +429,34 @@ final class CardTrackListView: UIView, RailPanelMenuHandling {
             hasPinnedInitialFocus = true
             lastFocusedControl = row
         }
+        guard let y = centeredOffset() else { return }
+        coordinator.addCoordinatedAnimations { self.scrollView.contentOffset.y = y }
+    }
+
+    /// The offset that centers the focused row, clamped to the ends. In a short list (the Playback
+    /// Options pane) the engine's own scroll margins don't fit and it scrolls past the row.
+    private func centeredOffset() -> CGFloat? {
+        guard let control = lastFocusedControl, scrollView.contentSize.height > scrollView.bounds.height else { return nil }
+        let midY = control.convert(control.bounds, to: scrollView).midY
+        let maxY = scrollView.contentSize.height - scrollView.bounds.height
+        return min(max(0, midY - scrollView.bounds.height / 2), maxY)
+    }
+
+}
+
+/// Never scrolls past its content: the focus engine overshoots a list that has just taken focus.
+private final class ClampedScrollView: UIScrollView {
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { super.contentOffset = clamped(newValue) }
+    }
+
+    override func setContentOffset(_ offset: CGPoint, animated: Bool) {
+        super.setContentOffset(clamped(offset), animated: animated)
+    }
+
+    private func clamped(_ offset: CGPoint) -> CGPoint {
+        CGPoint(x: offset.x, y: min(max(0, offset.y), max(0, contentSize.height - bounds.height)))
     }
 }
 

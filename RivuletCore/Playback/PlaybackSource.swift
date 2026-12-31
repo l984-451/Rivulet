@@ -23,6 +23,10 @@ struct ProviderPlayback: Sendable {
     /// True when `prepare` left the extras to the caller, who applies them as they arrive.
     var extrasPending = false
     var quality = ProviderQuality()
+    /// Every file of a title split into parts, on one timeline; nil for one file.
+    var stack: StackedParts<StackedPartFile>?
+    /// Maps the stack's time to the first file's, the only length the server knows.
+    var splitClock: SplitTitleClock?
 }
 
 /// The streaming quality `prepare` settled on for a provider stream.

@@ -39,7 +39,7 @@ final class PlexProviderPlaybackTests: XCTestCase {
             calls.append("subtitle(\(partId),\(subtitleStreamID))")
         }
         override func reportProgress(serverURL: String, authToken: String, ratingKey: String, timeMs: Int,
-                                     state: String, duration: Int?, sessionIdentifier: String?, reportingTimeout: Duration?) async throws -> String? {
+                                     state: String, duration: Int?, sessionIdentifier: String?, reportingTimeout: Duration?) async throws -> ServerSessionChange? {
             timeline.append((ratingKey, timeMs, state, duration, sessionIdentifier))
             return nil
         }

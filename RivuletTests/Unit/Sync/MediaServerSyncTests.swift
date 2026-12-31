@@ -24,8 +24,8 @@ final class MediaServerSyncTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func test_bothAppsSyncJellyfinAndEmby() {
-        XCTAssertEqual(CloudSync.accountKinds.map(\.kind), ["plex", "livetv", "jellyfin", "emby"])
+    func test_registeredAccountKinds() {
+        XCTAssertEqual(CloudSync.accountKinds.map(\.kind), ["plex", "livetv", "jellyfin", "emby", "seerr"])
     }
 
     func test_jellyfinExportsAccountAndToken() async throws {
@@ -34,7 +34,7 @@ final class MediaServerSyncTests: XCTestCase {
         UserDefaults.standard.set(try JSONEncoder().encode(account), forKey: JellyfinSession.accountKey)
         try await CredentialRegistry.shared.setToken("tok", for: .server(providerID: account.providerID))
 
-        let exports = SyncedAccountKind.jellyfin.export()
+        let exports = await SyncedAccountKind.jellyfin.export()
         XCTAssertEqual(exports.map(\.id), ["jellyfin:srv"])
         let body = try XCTUnwrap(SyncBodies.decode(MediaServerSyncBody<JellyfinSession.Account>.self, exports.first?.body))
         XCTAssertEqual(body.account, account)
@@ -48,7 +48,7 @@ final class MediaServerSyncTests: XCTestCase {
         try await CredentialRegistry.shared.setToken("tok", for: .server(providerID: account.providerID))
 
         let tombstone = SyncedAccounts.Entry(id: "emby:srv", kind: "emby", identity: nil, updatedAt: Date(), deleted: true, body: nil)
-        await SyncedAccountKind.emby.remove(tombstone)
+        try await SyncedAccountKind.emby.remove(tombstone)
 
         XCTAssertNil(EmbySession.account)
         XCTAssertNil(CredentialRegistry.shared.token(for: .server(providerID: account.providerID)))

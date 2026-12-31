@@ -58,15 +58,68 @@ final class VersionPickerTests: XCTestCase {
         XCTAssertNil(VersionPicker.codecName("unknown"))
     }
 
-    func test_versions_bestFirst_andEmptyForOne() {
-        XCTAssertEqual(VersionPicker.versions(in: detail([source("hd"), source("uhd", res: "4k", height: 2160)]))
-            .map(\.id), ["uhd", "hd"])
-        XCTAssertTrue(VersionPicker.versions(in: detail([source("only")])).isEmpty)
+    func test_options_bestFirst_andEmptyForOne() {
+        let hd = source("hd"), uhd = source("uhd", res: "4k", height: 2160)
+        XCTAssertEqual(VersionPicker.options(for: detail([hd, uhd]), copies: []).map(\.source.id), ["uhd", "hd"])
+        XCTAssertFalse(VersionPicker.isOffered(for: detail([hd]), copies: []))
     }
 
-    func test_versions_stackedFileIsOneVersion() {
+    func test_options_stackedFileIsOneVersion() {
         // One Plex Media with two Parts maps to two MediaSources sharing an id.
-        XCTAssertTrue(VersionPicker.versions(in: detail([source("m"), source("m")])).isEmpty)
+        XCTAssertTrue(VersionPicker.options(for: detail([source("m"), source("m")]), copies: []).isEmpty)
+    }
+
+    func test_isOffered_whenTheServerHoldsVersionsBack() {
+        var held = detail([])
+        held.versionLoader = MediaItemRef(providerID: "jellyfin:s", itemID: "marker")
+        XCTAssertTrue(VersionPicker.isOffered(for: held, copies: []))
+    }
+
+    // MARK: - Rows
+
+    private func rows(_ sources: [MediaSource]) -> [VersionPicker.Row] {
+        VersionPicker.rows(for: sources.map { VersionPicker.Option(source: $0, copy: nil, server: nil) })
+    }
+
+    func test_rows_nameOverTheFacts() {
+        let row = rows([source("a", res: "4k", height: 2160, range: .dolbyVision(profile: 8), name: "Directors Cut")])[0]
+        XCTAssertEqual(row.title, "Directors Cut")
+        XCTAssertEqual(row.details.count, 1)
+        XCTAssertTrue(row.details[0].hasPrefix("4K · DV · HEVC · AAC 5.1 · "), row.details[0])
+    }
+
+    func test_rows_withoutAName_resolutionOverTheRest() {
+        let row = rows([source("a", name: "1080p")])[0]
+        XCTAssertEqual(row.title, "1080p")
+        XCTAssertTrue(row.details[0].hasPrefix("HEVC · AAC 5.1 · "), row.details[0])
+    }
+
+    /// AIOStreams sends its formatter's whole output as the name.
+    func test_rows_formattedName_keepsItsOwnLines() {
+        let row = rows([source("a", name: "[TB] 4K\n\n  Heat.1995.2160p.mkv \n52.4 GB\nEnglish\nTorrentio")])[0]
+        XCTAssertEqual(row, .init(title: "[TB] 4K", details: ["Heat.1995.2160p.mkv", "52.4 GB", "English"]))
+    }
+
+    func test_rows_alike_areTitledByFile() {
+        let twins = rows([source("a", file: "/m/Heat (Bluray).mkv"), source("b", file: "/m/Heat (WEB).mkv")])
+        XCTAssertEqual(twins.map(\.title), ["Heat (Bluray)", "Heat (WEB)"])
+        XCTAssertTrue(twins[0].details[0].hasPrefix("1080p · HEVC"))
+    }
+
+    func test_rows_nameTheServerOfACopy() {
+        let copy = VersionPicker.Option(source: source("b", name: "Directors Cut"),
+                                        copy: JellyfinFixtures.mediaItem("m2"), server: "Office")
+        XCTAssertTrue(VersionPicker.rows(for: [copy])[0].details[0].hasSuffix(" · Office"))
+    }
+
+    func test_options_serverOrder_isKeptAndNotMixedWithACopy() {
+        var small = source("small"), big = source("big", res: "4k", height: 2160)
+        small.serverRank = 0
+        big.serverRank = 1
+        let copy = VersionPicker.Copy(item: JellyfinFixtures.mediaItem("m2"), server: "Office",
+                                      sources: [source("copy", res: "4k", height: 2160)])
+        let options = VersionPicker.options(current: [big, small], currentServer: "Home", copies: [copy])
+        XCTAssertEqual(options.map(\.source.id), ["small", "big", "copy"])
     }
 
     // MARK: - Copies on other servers

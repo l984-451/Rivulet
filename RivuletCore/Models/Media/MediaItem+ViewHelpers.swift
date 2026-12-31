@@ -24,6 +24,14 @@ extension MediaItem {
     /// True when the item has been fully watched (isPlayed flag from provider).
     var isWatched: Bool { userState.isPlayed }
 
+    /// Nothing left to watch: played, no resume point (a rewatch in progress is not finished), and
+    /// for a show or season every episode played.
+    var isFullyWatched: Bool {
+        guard userState.isPlayed, !isInProgress else { return false }
+        guard let progress = childProgress, progress.unplayedOnly != true else { return true }
+        return progress.total > 0 && progress.played >= progress.total
+    }
+
     /// Fractional watch progress [0, 1], or nil if not started.
     var watchProgress: Double? {
         WatchProgressPolicy.progress(offsetSeconds: userState.viewOffset,
@@ -62,5 +70,14 @@ extension MediaItem {
               let s = seasonNumber,
               let e = episodeNumber else { return nil }
         return String(localized: "S\(String(format: "%02d", s))E\(String(format: "%02d", e))")
+    }
+}
+
+extension AttributedString {
+    /// A summary led by a bold label ("S2, E4"), for one `Text` instead of two joined with `+`.
+    init(boldPrefix prefix: String, _ text: String) {
+        var bold = AttributedString(prefix)
+        bold.inlinePresentationIntent = .stronglyEmphasized
+        self = bold + AttributedString(text)
     }
 }

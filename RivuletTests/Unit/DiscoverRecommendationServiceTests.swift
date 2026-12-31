@@ -69,6 +69,20 @@ final class DiscoverRecommendationServiceTests: XCTestCase {
         XCTAssertEqual(Set(items.map(\.id)), [1, 2])
     }
 
+    /// Shows are asked for by the shows watched; a movie watcher still gets shows, by the movies' genres.
+    func test_showsGoByTheGenresOfTheShowsWatched() async {
+        let movie = WatchedTitle(genres: ["Action", "Thriller", "Comedy"])
+        let show = WatchedTitle(genres: ["Reality", "Talk Show", "Sci-Fi", "Mini-Series"], tmdbType: .tv)
+        let stub = StubDiscoverFetcher()
+        let service = DiscoverRecommendationService(fetcher: stub)
+
+        _ = await service.candidates(watched: Array(repeating: movie, count: 5))
+        XCTAssertEqual(stub.asked, [.movie: [28, 53, 35], .tv: [28, 53, 35]])
+
+        _ = await service.candidates(watched: Array(repeating: movie, count: 5) + [show])
+        XCTAssertEqual(stub.asked, [.movie: [28, 53, 35], .tv: [10764, 10767, 10765]])
+    }
+
     func testReturnsEmptyWhenTopGenresHaveNoKnownTMDBIds() async {
         var profile = FeatureProfile()
         profile.add(features: TMDBItemFeatures(
@@ -114,8 +128,10 @@ final class StubDiscoverFetcher: DiscoverFetching {
     var movies: [TMDBListItem] = []
     var shows: [TMDBListItem] = []
     private(set) var calls = 0
+    private(set) var asked: [TMDBMediaType: Set<Int>] = [:]
     func discover(type: TMDBMediaType, withGenres: [Int], withKeywords: [Int]) async -> [TMDBListItem] {
         calls += 1
+        asked[type] = Set(withGenres)
         return type == .movie ? movies : shows
     }
 }

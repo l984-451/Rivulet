@@ -10,9 +10,10 @@ final class PlaybackTimelineTests: XCTestCase {
     private let reports = PlaybackReportQueue()
     private var sent: [String] = []
     private var position: TimeInterval = 0
-    /// The server's reply to the next report: its reason when it has ended the session.
-    private var termination: String?
+    /// The server's reply to the next report.
+    private var termination: ServerSessionChange?
     private var terminated: [String] = []
+    private var withdrawn = 0
 
     private func makeTimeline(interval: TimeInterval = 10) -> PlaybackTimeline {
         let timeline = PlaybackTimeline(interval: interval, reports: reports, position: { [unowned self] in position }) { [unowned self] state, time in
@@ -21,6 +22,7 @@ final class PlaybackTimelineTests: XCTestCase {
             return { reply }
         }
         timeline.onTerminated = { [unowned self] in terminated.append($0) }
+        timeline.onDirectPlayWithdrawn = { [unowned self] _ in withdrawn += 1 }
         return timeline
     }
 
@@ -92,7 +94,7 @@ final class PlaybackTimelineTests: XCTestCase {
         let timeline = makeTimeline()
         timeline.transportChanged(.playing)
         position = 1052
-        termination = "Playback has been paused for too long."
+        termination = .ended(reason: "Playback has been paused for too long.")
         timeline.transportChanged(.paused)
         await settle()
         XCTAssertEqual(terminated, ["Playback has been paused for too long."])
@@ -104,9 +106,20 @@ final class PlaybackTimelineTests: XCTestCase {
         XCTAssertEqual(sent, ["playing@0", "paused@1052"])
     }
 
+    // #572: the transcode takes over; the session keeps reporting until it does.
+    func testWithdrawnDirectPlayKeepsReporting() async {
+        let timeline = makeTimeline()
+        termination = .withdrewDirectPlay(reason: "Not enough bandwidth")
+        timeline.transportChanged(.playing)
+        await settle()
+        XCTAssertEqual(withdrawn, 1)
+        XCTAssertEqual(terminated, [])
+        XCTAssertFalse(timeline.isStopped)
+    }
+
     func testTerminationFromThePreviousItemIsIgnored() async {
         let timeline = makeTimeline()
-        termination = "stopped"
+        termination = .ended(reason: "stopped")
         timeline.transportChanged(.playing)
         timeline.begin()
         await settle()
@@ -212,7 +225,7 @@ struct PlaybackTimelineTerminationTests {
                 if label == "first:playing@1" {
                     entered.continuation.yield(())
                     for await _ in release.stream { break }
-                    return "Stopped by server"
+                    return .ended(reason: "Stopped by server")
                 }
                 return nil
             }

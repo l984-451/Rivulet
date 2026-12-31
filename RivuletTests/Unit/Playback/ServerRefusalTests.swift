@@ -53,6 +53,66 @@ final class ServerRefusalTests: XCTestCase {
         XCTAssertEqual(PlaybackFailure.message(for: refusal), refusal.message)
     }
 
+    func test_serverConditions_areLoggedNotCaptured() {
+        let d = PlaybackDiagnostics.isServerCondition(error:engineKind:)
+        let other = PlayerError.loadFailed("x")
+        for kind in [EngineFailureKind.sourceRefused, EngineFailureKind.sourceRateLimited,
+                     EngineFailureKind.sourceCertificateRejected] {
+            XCTAssertTrue(d(other, kind))
+        }
+        XCTAssertFalse(d(other, EngineFailureKind.sourceOpenFailed))
+        XCTAssertFalse(d(other, nil))
+        XCTAssertTrue(d(MediaProviderError.notFound, nil))
+        XCTAssertTrue(d(MediaProviderError.unreachable, nil))
+        XCTAssertFalse(d(MediaProviderError.notPlayable, nil))
+        for code in [NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
+                     NSURLErrorNotConnectedToInternet] {
+            XCTAssertTrue(d(NSError(domain: NSURLErrorDomain, code: code), nil))
+        }
+        XCTAssertFalse(d(NSError(domain: NSURLErrorDomain, code: NSURLErrorBadURL), nil))
+        XCTAssertFalse(d(NSError(domain: "CoreMediaErrorDomain", code: -12889), nil))
+    }
+
+    func test_anEngineOpenFailure_isJudgedByTheNetworkErrorUnderneath() {
+        let d = PlaybackDiagnostics.isServerCondition(underlying:)
+        XCTAssertTrue(d((NSURLErrorDomain, NSURLErrorTimedOut)))
+        XCTAssertTrue(d((NSURLErrorDomain, NSURLErrorCannotConnectToHost)))
+        XCTAssertFalse(d((NSURLErrorDomain, NSURLErrorBadURL)))
+        XCTAssertFalse(d(("NSPOSIXErrorDomain", nil)))
+        XCTAssertFalse(d(nil))
+    }
+
+    /// Jellyfin answers the master 200 and the variant 500 when its transcode cannot start (RIVULET-B).
+    func test_variantCheck_anErrorAnswerIsNotASlowTranscode() {
+        let check = UniversalPlayerViewModel.variantCheck(status:body:)
+        XCTAssertEqual(check(500, Data("Error processing request.".utf8)), .failed(status: 500))
+        XCTAssertEqual(check(404, Data()), .noSegments)
+        XCTAssertEqual(check(503, Data()), .noSegments)
+        XCTAssertEqual(check(200, Data("#EXTM3U\n".utf8)), .noSegments)
+        XCTAssertEqual(check(200, Data("#EXTM3U\n#EXTINF:6,\n0.ts\n".utf8)), .ready)
+    }
+
+    func test_onlyAFailedConnection_meansTheServerIsUnreachable() {
+        let unreachable = UniversalPlayerViewModel.meansServerUnreachable(_:)
+        XCTAssertTrue(unreachable(URLError(.cannotConnectToHost)))
+        XCTAssertTrue(unreachable(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(unreachable(URLError(.timedOut)))
+        XCTAssertFalse(unreachable(URLError(.cancelled)))
+    }
+
+    func test_serverTrouble_isLogged_retryable_andNeverNamesPlex() {
+        for error in [PlayerError.serverUnreachable, .serverCouldNotPrepare] {
+            XCTAssertTrue(PlaybackDiagnostics.isServerCondition(error: error, engineKind: nil))
+            XCTAssertTrue(error.isRetryable)
+        }
+        let slow = PlayerError.loadFailed("HLS transcode session failed to start")
+        XCTAssertFalse(PlaybackDiagnostics.isServerCondition(error: slow, engineKind: nil))
+        XCTAssertFalse(slow.userFacingDescription.contains("Plex"))
+        // Existing reports are grouped by these codes.
+        XCTAssertEqual((PlayerError.loadFailed("") as NSError).code, 0)
+        XCTAssertEqual((PlayerError.invalidURL as NSError).code, 7)
+    }
+
     func test_serverRefusals_areNotCapturedAsErrors() {
         XCTAssertTrue(PlaybackDiagnostics.isServerRefusal(PlayerError.serverRefused("x")))
         XCTAssertTrue(PlaybackDiagnostics.isServerRefusal(MediaProviderError.transcodeRequired))

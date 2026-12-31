@@ -51,7 +51,7 @@ custom_rules:
     # names silently disable a custom rule, verified with probe files.)
     included: ".*RivuletCore/.*"
     regex: "^\\s*#(if|elseif)[^\\n]*\\bos\\s*\\("
-    message: "Shared code carries no platform conditionals. Lift the platform-specific part into Rivulet/ or RivuletiOS/, or inject it from the host at launch (CLAUDE.md, Platform Boundary)."
+    message: "Shared code carries no platform conditionals. Lift the platform-specific part into Rivulet/ or RivuletiOS/, or inject it from the host at launch (Docs/agent/platform-boundary.md)."
     severity: error
 
   tvos_context_menu_is_dead:

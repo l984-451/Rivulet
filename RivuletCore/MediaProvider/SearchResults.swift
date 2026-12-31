@@ -11,14 +11,18 @@
 import Foundation
 
 nonisolated enum SearchResults {
+    /// `shows` is everything that is not a movie (the Mac's TV Shows); `series` and `episodes`
+    /// split that in two for the search tabs (`SearchTab`).
     enum Scope: CaseIterable, Sendable {
-        case all, movies, shows
+        case all, movies, shows, series, episodes
 
         func includes(_ kind: MediaKind) -> Bool {
             switch self {
             case .all: true
             case .movies: kind == .movie
             case .shows: kind != .movie
+            case .series: kind == .show
+            case .episodes: kind == .episode || kind == .season
             }
         }
     }
@@ -70,8 +74,10 @@ nonisolated enum SearchResults {
     }
 
     /// Per server: Movies, TV Shows, each collection and genre shelf, People, Episodes. With
-    /// several servers each server's own, in `providerOrder`. People show only under All.
-    static func groups(_ hits: SearchHits, scope: Scope, providerOrder: [String]) -> [Group] {
+    /// several servers each server's own, in `providerOrder`. People show only under All. Shelves
+    /// leave out the titles `shown` above them, by default every movie and show found by name.
+    static func groups(_ hits: SearchHits, scope: Scope, providerOrder: [String],
+                       shown: Set<MediaItemRef>? = nil) -> [Group] {
         let visible = hits.titles.filter { scope.includes($0.kind) }
         let people = scope == .all ? hits.people : []
         let shelves = hits.shelves.compactMap { shelf -> SearchShelf? in
@@ -85,6 +91,7 @@ nonisolated enum SearchResults {
         func section(_ kind: MediaKind) -> Section? {
             switch kind {
             case .movie: .movies
+            case .season where scope == .episodes: .episodes
             case .show, .season: .shows
             case .episode: .episodes
             default: nil
@@ -101,7 +108,7 @@ nonisolated enum SearchResults {
             }
             let named = [titles(.movies), titles(.shows)].compactMap { $0 }
             let shelfGroups = distinct(shelves.filter { mine(owner(of: $0)) },
-                                       excluding: Set(named.flatMap(\.items).map(\.ref)))
+                                       excluding: shown ?? Set(named.flatMap(\.items).map(\.ref)))
                 .map { Group(providerID: server, section: $0.kind == .collection ? .collection($0.name) : .genre($0.name),
                              items: $0.items) }
             let serverPeople = people.filter { mine($0.providerID) }

@@ -15,9 +15,23 @@ import Foundation
 
 protocol MetadataSource: Sendable {
     func curatedSection(_ section: CuratedSection) async throws -> [MediaItem]
+    /// What the catalog itself knows, quickly.
     func itemDetail(_ ref: MediaItemRef) async throws -> MediaItemDetail
+    /// Everything that can be found out about the title: the detail so far, each time more of it is known.
+    func fullDetails(_ ref: MediaItemRef) -> AsyncStream<MediaItemDetail>
     func search(_ query: String) async throws -> [MediaItem]
     func recommendations(for ref: MediaItemRef) async throws -> [MediaItem]
+}
+
+extension MetadataSource {
+    func fullDetails(_ ref: MediaItemRef) -> AsyncStream<MediaItemDetail> {
+        AsyncStream { continuation in
+            Task {
+                if let detail = try? await itemDetail(ref) { continuation.yield(detail) }
+                continuation.finish()
+            }
+        }
+    }
 }
 
 enum CuratedSection: String, Sendable, CaseIterable, Identifiable, Hashable, Codable {

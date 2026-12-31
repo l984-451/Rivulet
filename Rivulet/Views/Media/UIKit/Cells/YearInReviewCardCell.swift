@@ -82,7 +82,7 @@ final class YearInReviewCardCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(year: Int) {
-        titleLabel.text = String(localized: "Your \(year)")
+        titleLabel.text = String(localized: "Your \(String(year))")
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext,

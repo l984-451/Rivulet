@@ -214,7 +214,7 @@ nonisolated enum ContentFilterSources {
 
     /// Image subtitles (PGS, VobSub, DVB) are pictures of words: read by `SubtitleImageReader`.
     static func isTextSubtitle(codec: String?) -> Bool {
-        !["pgs", "dvdsub", "dvbsub", "dvb_subtitle", "xsub"].contains(MediaTrack.normalizedSubtitleCodec(codec))
+        !TrackCodec.isImageSubtitle(codec)
     }
 
     /// A track in the dictionary's language (or unlabeled): one whose cues can be matched.

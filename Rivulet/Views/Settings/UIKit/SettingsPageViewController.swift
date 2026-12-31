@@ -44,6 +44,7 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
     private var pendingSelectID: String?
     private var speechModelState: AnyCancellable?
     private var homeRowsUpdates: AnyCancellable?
+    private var seerrUpdates: AnyCancellable?
 
     init(page: SettingsPage) {
         self.page = page
@@ -55,6 +56,13 @@ final class SettingsPageViewController: UIViewController, SidebarTabReselecting 
         super.viewDidLoad()
         view.backgroundColor = .clear
 
+        if page == .seerr {
+            seerrUpdates = NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)
+                .sink { [weak self] _ in
+                    SettingsContent.beginSeerrEditing()
+                    self?.reloadRows()
+                }
+        }
         rows = currentRows()
 
         // Row metrics measured off tvOS Settings at 4K: 80pt pitch, a 66.5pt

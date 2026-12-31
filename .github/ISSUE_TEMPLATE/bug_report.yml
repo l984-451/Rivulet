@@ -19,11 +19,28 @@ body:
     id: platform
     attributes:
       label: Platform
-      description: Where does the bug happen?
+      description: Where does the bug happen? Pick every one you've seen it on.
+      multiple: true
       options:
-        - tvOS (Apple TV)
-        - iOS / iPadOS
-        - Both
+        - Apple TV
+        - iPhone
+        - iPad
+        - Mac
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server
+    attributes:
+      label: Server
+      description: What were you watching or listening from when it happened?
+      multiple: true
+      options:
+        - Plex
+        - Jellyfin
+        - Emby
+        - Live TV (Plex DVR, M3U, Xtream or Dispatcharr)
+        - Not related to a server
     validations:
       required: true
 
@@ -41,9 +58,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version
-      description: App version and build number (e.g. 1.1.0 96)
-      placeholder: "1.1.0 96"
+      label: Rivulet version
+      description: Version and build number. Apple TV shows it in Settings > About, iPhone and iPad in Account > About, and the Mac in Settings > General.
+      placeholder: "1.4.1 (140)"
     validations:
       required: true
 
@@ -51,7 +68,7 @@ body:
     id: device-model
     attributes:
       label: Device
-      description: Apple TV model from Settings → General → About, or your iPhone / iPad model
+      description: Apple TV model from Settings > General > About, or your iPhone, iPad or Mac model
       placeholder: "Apple TV 4K (3rd generation)"
     validations:
       required: true
@@ -59,8 +76,8 @@ body:
   - type: input
     id: os-version
     attributes:
-      label: tvOS / iOS version
-      description: Found in Settings → General → About
+      label: tvOS, iOS or macOS version
+      description: Found in Settings > General > About
       placeholder: "26.1"
     validations:
       required: true
@@ -68,9 +85,34 @@ body:
   - type: input
     id: server-version
     attributes:
-      label: Media server and version
-      description: Plex Media Server version from Plex Web → Settings → General, or your Jellyfin or Emby version. Enter "N/A" if the bug is unrelated to a server.
+      label: Server version
+      description: Plex Media Server version from Plex Web > Settings > General, or your Jellyfin or Emby version. Enter "N/A" if the bug is unrelated to a server.
       placeholder: "Plex 1.43.4"
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        ### Diagnostics
+
+        A diagnostics report is the fastest way to get a bug fixed. It holds Rivulet's settings, the device and server types, recent playback sessions, and the app's log from this launch and the one before, so it shows what the app was doing when the problem happened. It holds no titles, server names, addresses, tokens or passwords.
+
+        **To send one:** right after the problem happens (after a crash too), open Send Diagnostics. You'll get a short code like `ACDE-3479`. Put it in the box below.
+        - Apple TV: Settings > About > Send Diagnostics
+        - iPhone and iPad: Account > About > Send Diagnostics
+        - Mac: Settings > General > Diagnostics
+
+        iPhone, iPad and Mac get Send Diagnostics in the next update. On an older version, pick that option below.
+
+  - type: dropdown
+    id: diagnostics
+    attributes:
+      label: Diagnostics report
+      options:
+        - I sent diagnostics, the code is below
+        - Diagnostics would not help this issue
+        - My version of Rivulet has no Send Diagnostics
     validations:
       required: true
 
@@ -78,8 +120,7 @@ body:
     id: diagnostic-code
     attributes:
       label: Diagnostic code
-      description: |
-        Most issues are easier to trace with a diagnostic report. Right after the problem happens, go to Settings > About > Send Diagnostics and enter the code here (Apple TV only).
+      description: The code Send Diagnostics showed you. Needed if you picked "I sent diagnostics" above.
       placeholder: "ACDE-3479"
 
   - type: textarea

@@ -43,6 +43,22 @@ final class JellyfinProviderTests: XCTestCase {
         XCTAssertEqual(stream.source.id, "uhd")
     }
 
+    /// AIOStreams adds its subtitle addons' files to its first version only, so Play must take that one.
+    func test_resolveStream_aiostreams_playsTheVersionWithItsSubtitles() async throws {
+        server.respond("/Items/m1/PlaybackInfo", body: """
+            {"PlaySessionId":"ps","MediaSources":[
+              {"Id":"m1","Name":"1080p","SupportsDirectPlay":true,"aiostreams":{"id":"a"},
+               "MediaStreams":[{"Index":0,"Type":"Video","Codec":"h264","Width":1920,"Height":1080},
+                               {"Index":1,"Type":"Subtitle","Codec":"subrip","IsExternal":true,"IsTextSubtitleStream":true,"Language":"eng"}]},
+              {"Id":"uhd","Name":"2160p","SupportsDirectPlay":true,"aiostreams":{"id":"b"},
+               "MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160}]}]}
+            """)
+        let stream = try await provider().resolveStream(
+            for: MediaItemRef(providerID: "jellyfin:srv", itemID: "m1"), sourceID: nil)
+        XCTAssertEqual(stream.source.id, "m1")
+        XCTAssertEqual(stream.source.subtitleTracks.count, 1)
+    }
+
     func test_resolveStream_firstSource_withSessionID() async throws {
         server.respond("/Items/ep1/PlaybackInfo", body: JellyfinFixtures.playbackInfo)
         let stream = try await provider().resolveStream(for: ref, sourceID: nil)
@@ -359,6 +375,37 @@ final class JellyfinProviderTests: XCTestCase {
         let nextUp = try XCTUnwrap(server.requests.firstIndex { $0.url?.path.hasSuffix("/Shows/NextUp") == true })
         XCTAssertTrue(server.query(nextUp).contains(URLQueryItem(name: "enableResumable", value: "false")),
                       "a half-watched episode is already in Resume; Next Up must not list it again")
+    }
+
+    func test_continueWatching_ranksNextUpBySeriesWatchDateBeforeLimiting() async throws {
+        server.respond("/UserItems/Resume", body: """
+            {"Items":[
+              {"Id":"movie","Type":"Movie","UserData":{"LastPlayedDate":"2026-09-03T12:00:00.000Z"}},
+              {"Id":"old","Type":"Episode","SeriesId":"a","UserData":{"LastPlayedDate":"2026-08-01T12:00:00.000Z"}}
+            ]}
+            """)
+        server.respond("/Shows/NextUp", body: """
+            {"Items":[{"Id":"next","Type":"Episode","SeriesId":"b"}]}
+            """)
+        server.respond("/Items", query: ["filters": "IsPlayed"], body: """
+            {"Items":[{"SeriesId":"b","UserData":{"LastPlayedDate":"2026-09-02T12:00:00.000Z"}}]}
+            """)
+
+        let items = try await provider().continueWatching(limit: 2)
+        XCTAssertEqual(items.map(\.ref.itemID), ["movie", "next"])
+    }
+
+    func test_continueWatching_watchDateKeepsTiesStableAndUndatedItemsLast() async throws {
+        server.respond("/UserItems/Resume", body: """
+            {"Items":[{"Id":"undated","Type":"Movie"},
+              {"Id":"first","Type":"Movie","UserData":{"LastPlayedDate":"2026-09-01T12:00:00.000Z"}},
+              {"Id":"second","Type":"Movie","UserData":{"LastPlayedDate":"2026-09-01T12:00:00.000Z"}}]}
+            """)
+        server.respond("/Shows/NextUp", body: #"{"Items":[{"Id":"next","Type":"Episode","SeriesId":"b"}]}"#)
+        server.respond("/Items", status: 500)
+
+        let items = try await provider().continueWatching(limit: 20)
+        XCTAssertEqual(items.map(\.ref.itemID), ["first", "second", "undated", "next"])
     }
 
     func test_continueWatching_nextUpFailure_stillReturnsResume() async throws {

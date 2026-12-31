@@ -273,6 +273,13 @@ final class PreviewCarouselViewController: UIViewController {
             let size = InfoPopupViewController.descriptionSize
             self.present(InfoPopupViewController(content: content, width: size.width, height: size.height), animated: true)
         }
+        expandedDetail.onSelectUpcoming = { [weak self] episode in
+            let content = InfoPopupContent.description(
+                title: episode.title, subtitle: episode.airLabel,
+                body: episode.overview ?? String(localized: "No description yet."))
+            let size = InfoPopupViewController.descriptionSize
+            self?.present(InfoPopupViewController(content: content, width: size.width, height: size.height), animated: true)
+        }
         expandedDetail.onSelectAdvisory = { [weak self] advisory in
             let content = InfoPopupContent.advisory(advisory)
             self?.present(InfoPopupViewController(content: content, width: 720, scrollable: true), animated: true)
@@ -1439,6 +1446,8 @@ final class PreviewCarouselViewController: UIViewController {
         guard pagingAnimation == nil, !morphController.isAnimating else { return }
         backdropPlane.stopThemeVideo()
         state.beginExit()
+        // The page behind is about to show: have Home's Continue Watching current by then.
+        Task { await PlexDataStore.shared.refreshContinueWatchingIfStale() }
         onPrepareDismiss(dismissSourceTarget)
         // Fly only when the centred card has a tile on screen to land on.
         if !entrySnapshots.isEmpty {

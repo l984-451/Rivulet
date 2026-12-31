@@ -126,6 +126,10 @@ struct GuideLayoutView: View {
     /// Set when the player closes, so the grid comes back on the channel that
     /// was playing (issue #317).
     @State private var gridFocusRequest: EPGFocusRequest?
+    /// While the full-screen player covers the guide, the grid's timeline keeps
+    /// advancing with the clock underneath, so dismissing the player lands on
+    /// a grid that is already at the current programme — no catch-up roll.
+    @State private var guideClockFollowing = false
 
     /// Legacy picture-in-picture corner channel (issue #318). Back now adopts
     /// into the embedded preview instead, so this stays nil on this flow; the
@@ -394,6 +398,7 @@ struct GuideLayoutView: View {
                 // Reserve the info bar + category bar above the ruler.
                 topInset: EPGTheme.infoBarHeight + EPGTheme.categoryBarHeight,
                 focusRequest: gridFocusRequest,
+                timeFollowing: guideClockFollowing,
                 onLongPress: { channel, program, frame in
                     presentProgramMenu(channel: channel, program: program, frame: frame)
                 },
@@ -614,6 +619,9 @@ struct GuideLayoutView: View {
     /// `animated: false` when multiview has just grown a tile full screen.
     private func presentPlayer(_ vc: LiveTVAetherPlayerViewController, from top: UIViewController,
                                animated: Bool = true) {
+        // The under-layer guide keeps advancing with the clock while the
+        // player covers it, so exiting never needs a catch-up roll.
+        guideClockFollowing = true
         vc.modalPresentationStyle = .fullScreen
         vc.onMinimize = { session in
             // Back in the full-screen player resumes the session in the guide's
@@ -633,6 +641,7 @@ struct GuideLayoutView: View {
                 selectedGroup = nil
             }
             gridFocusRequest = EPGFocusRequest(channelId: lastChannel.id, token: UUID())
+            guideClockFollowing = false
         }
         // The zoom transition supplies its own animation; the system's modal
         // animation would double up on it.

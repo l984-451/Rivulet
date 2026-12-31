@@ -106,6 +106,10 @@ struct EPGGuide: UIViewRepresentable {
     /// Put focus on this channel's live programme. A new token re-requests the
     /// same channel (the guide uses it when the player closes).
     var focusRequest: EPGFocusRequest? = nil
+    /// While the full-screen player covers the grid, the timeline keeps
+    /// advancing with the clock, so dismissing it lands on a grid that is
+    /// already where it belongs — no catch-up roll.
+    var timeFollowing: Bool = false
     /// Long-press (held Select) on a programme: the programme menu. The frame
     /// is the pressed cell's, in window coordinates.
     var onLongPress: ((UnifiedChannel, UnifiedProgram?, CGRect?) -> Void)? = nil
@@ -174,6 +178,11 @@ struct EPGGuide: UIViewRepresentable {
         let container = EPGContainerView()
         container.contentTopInset = infoBarInset
         container.install(collectionView: cv)
+        // The guide follows the clock while it is on screen: entering the
+        // window hierarchy starts follow-with-idle-resume, leaving stops it.
+        container.onWindowAttachmentChange = { [weak coordinator = context.coordinator] attached in
+            coordinator?.setIdleFollowActive(attached)
+        }
         container.configureCategories(
             titles: categoryTitles,
             selected: selectedCategory,
@@ -204,6 +213,9 @@ struct EPGGuide: UIViewRepresentable {
             context.coordinator.handledFocusRequest = request
             context.coordinator.requestLiveFocus(channelId: request.channelId)
         }
+        // Stop following only after the exit focus request above has landed,
+        // so the timeline keeps the position the follow mode held.
+        context.coordinator.setClockFollowing(timeFollowing)
     }
 
     // MARK: Coordinator
@@ -433,6 +445,8 @@ struct EPGGuide: UIViewRepresentable {
             }
             if sameChannel {
                 freeScrollUntil = Date().addingTimeInterval(0.6)
+                // Browsing the timeline sideways pauses idle following.
+                noteUserScroll()
             } else {
                 freeScrollUntil = .distantPast
                 if let layout = cv.collectionViewLayout as? EPGLayout {
@@ -525,7 +539,11 @@ struct EPGGuide: UIViewRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard let cv = collectionView else { return }
             if !lockedXInitialized { lockedX = cv.contentOffset.x; lockedXInitialized = true }
-            if cv.isDragging || cv.isDecelerating || Date() < freeScrollUntil {
+            if cv.isDragging || cv.isDecelerating {
+                // User-driven scroll: browsing pauses idle following.
+                noteUserScroll()
+                lockedX = cv.contentOffset.x
+            } else if Date() < freeScrollUntil {
                 lockedX = cv.contentOffset.x
             } else if abs(cv.contentOffset.x - lockedX) > 0.5 {
                 cv.contentOffset.x = lockedX
@@ -692,7 +710,13 @@ struct EPGGuide: UIViewRepresentable {
             let maxY = max(-cv.contentInset.top,
                            layout.collectionViewContentSize.height - cv.bounds.height + cv.contentInset.bottom)
             let targetY = min(max(layout.rowTop(section) - inset - rowH, -cv.contentInset.top), maxY)
-            lockedX = -EPGTheme.channelColumnWidth
+            // While a follow mode holds the timeline at "now" (full-screen
+            // player on top, or idle-resume following while the guide is on
+            // screen), keep that position instead of snapping back to the
+            // timeline start — exiting then lands with no roll.
+            if !followsClock && !idleFollowActive {
+                lockedX = -EPGTheme.channelColumnWidth
+            }
             cv.setContentOffset(CGPoint(x: lockedX, y: targetY), animated: false)
             cv.layoutIfNeeded()
             requestFocus(IndexPath(item: item, section: section))
@@ -703,6 +727,98 @@ struct EPGGuide: UIViewRepresentable {
             guard let cv = collectionView else { return }
             lockedX = -EPGTheme.channelColumnWidth
             cv.contentOffset.x = lockedX
+        }
+
+        // MARK: Clock following
+
+        /// While following, the timeline keeps advancing with the clock: the
+        /// half hour holding "now" stays pinned to the grid's left edge. Two
+        /// modes drive this:
+        ///
+        /// - **Full screen** (`followsClock`): the player covers the grid, so
+        ///   following never pauses — dismissing the player lands on a grid
+        ///   that is already where it belongs.
+        /// - **Idle-resume** (`idleFollowActive`, while the guide is on
+        ///   screen): following pauses while the user browses the timeline and
+        ///   resumes `idleResumeCooldown` seconds after the last user scroll,
+        ///   so hours on the embedded player still leave the grid at "now"
+        ///   without yanking anyone mid-browse.
+        private var clockFollowTimer: Timer?
+        private(set) var followsClock = false
+        private var idleFollowActive = false
+        /// When the last user-driven horizontal scroll/drag happened.
+        private var lastUserScroll = Date.distantPast
+        /// How long after the user stops browsing the timeline following resumes.
+        private static let idleResumeCooldown: TimeInterval = 30
+        /// Follow tick cadence. The timeline moves in half-hour steps and the
+        /// guide's own tick is 30 s, so this pins the now-slot without any
+        /// perceptible lag and costs next to nothing.
+        private static let followTickInterval: TimeInterval = 30
+
+        func setClockFollowing(_ enabled: Bool) {
+            guard enabled != followsClock else { return }
+            followsClock = enabled
+            refreshClockFollowTimer()
+        }
+
+        /// Called when the guide's container enters or leaves the window
+        /// hierarchy; while attached (and not under full screen) the grid
+        /// follows the clock with idle-resume.
+        func setIdleFollowActive(_ active: Bool) {
+            guard active != idleFollowActive else { return }
+            idleFollowActive = active
+            refreshClockFollowTimer()
+        }
+
+        /// Stamps the browsing time: user drag, deceleration, and horizontal
+        /// focus moves all route through here to pause idle following.
+        func noteUserScroll() {
+            lastUserScroll = Date()
+        }
+
+        /// Whether idle-resume following is paused because the user browsed the
+        /// timeline within the cooldown window. Full-screen following never
+        /// pauses, so it is never reported as paused.
+        func idleFollowPaused(at date: Date = Date()) -> Bool {
+            idleFollowActive && !followsClock
+                && date < lastUserScroll.addingTimeInterval(Self.idleResumeCooldown)
+        }
+
+        private func refreshClockFollowTimer() {
+            guard followsClock || idleFollowActive else {
+                clockFollowTimer?.invalidate()
+                clockFollowTimer = nil
+                return
+            }
+            guard clockFollowTimer == nil else { return }
+            followClockTick()
+            clockFollowTimer = Timer.scheduledTimer(withTimeInterval: Self.followTickInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.followClockTick() }
+            }
+        }
+
+        func followClockTick() {
+            guard followsClock || idleFollowActive, let cv = collectionView,
+                  let layout = cv.collectionViewLayout as? EPGLayout else { return }
+            // Idle-resume mode yields to the user's browsing; full screen does not.
+            if idleFollowPaused() { return }
+            // Keep the now-line current while the grid is covered.
+            layout.now = Date()
+            layout.invalidateLayout()
+            // Pin the 30-minute slot holding "now" at the grid's left edge.
+            let slot = 30 * EPGTheme.pointsPerMinute
+            let minutesFromStart = max(0, Date().timeIntervalSince(gridStart) / 60)
+            let x = floor(minutesFromStart / 30) * slot - EPGTheme.channelColumnWidth
+            let maxX = max(-EPGTheme.channelColumnWidth,
+                           cv.contentSize.width - cv.bounds.width + cv.contentInset.right)
+            lockedX = min(max(x, -EPGTheme.channelColumnWidth), maxX)
+            if abs(cv.contentOffset.x - lockedX) > 0.5 {
+                cv.setContentOffset(CGPoint(x: lockedX, y: cv.contentOffset.y), animated: false)
+            }
+        }
+
+        deinit {
+            clockFollowTimer?.invalidate()
         }
     }
 }
@@ -825,6 +941,15 @@ final class EPGContainerView: UIView {
     /// The grid starts this far below the top, so the info bar above it can never
     /// obscure a focused cell.
     var contentTopInset: CGFloat = 0 { didSet { setNeedsLayout() } }
+    /// Fired when the view enters or leaves the window hierarchy, so the
+    /// coordinator can start/stop clock following (with idle-resume) along
+    /// with the guide's visibility.
+    var onWindowAttachmentChange: ((Bool) -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowAttachmentChange?(window != nil)
+    }
 
     /// Transparent overlay mode hides the page-coloured fades (they'd dim video).
     func setTransparent(_ t: Bool) {

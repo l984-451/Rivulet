@@ -129,4 +129,67 @@ final class EPGGuideBuildTests: XCTestCase {
         XCTAssertFalse(c.hasDeferredFocus)
         XCTAssertEqual(c.sections.count, 50)
     }
+
+    func test_clockFollowingPinsTheNowSlotAtTheGridsLeftEdge() throws {
+        // A timeline that starts "now": following the clock must hold the
+        // current half hour at the grid's left edge (x = -inset), so exiting
+        // the full-screen player never needs a catch-up roll.
+        let start = Date()
+        var epg: [String: [UnifiedProgram]] = [:]
+        let chans = channels(2)
+        for c in chans {
+            epg[c.id] = (0..<4).map { program("\(c.id):\($0)", Double($0) * 30, Double($0 + 1) * 30, channel: c.id) }
+        }
+        let g = EPGGuide(channels: chans, programsByChannel: epg, timelineStart: start,
+                         totalMinutes: 120, now: start, categoryTitles: [], selectedCategory: nil,
+                         onCategorySelect: { _ in }, onFocus: { _, _ in }, onSelect: { _, _ in })
+        let (c, layout) = coordinator(g)
+        c.apply(g, to: layout)
+        XCTAssertFalse(c.followsClock)
+        c.setClockFollowing(true)
+        XCTAssertTrue(c.followsClock)
+        XCTAssertEqual(collectionView?.contentOffset.x, -inset, "the now slot sits at the left edge")
+        c.setClockFollowing(false)
+        XCTAssertFalse(c.followsClock)
+    }
+
+    func test_idleFollowTracksTheClockAndPausesWhileBrowsing() throws {
+        // Option 3: while the guide is on screen the grid follows the clock
+        // (now-slot pinned at the left edge), pauses while the user browses
+        // the timeline, and resumes once the idle cooldown has elapsed.
+        let start = Date()
+        var epg: [String: [UnifiedProgram]] = [:]
+        let chans = channels(2)
+        for c in chans {
+            epg[c.id] = (0..<4).map { program("\(c.id):\($0)", Double($0) * 30, Double($0 + 1) * 30, channel: c.id) }
+        }
+        let g = EPGGuide(channels: chans, programsByChannel: epg, timelineStart: start,
+                         totalMinutes: 120, now: start, categoryTitles: [], selectedCategory: nil,
+                         onCategorySelect: { _ in }, onFocus: { _, _ in }, onSelect: { _, _ in })
+        let (c, layout) = coordinator(g)
+        c.apply(g, to: layout)
+        // Attached to the window: following is live and the now-slot pins
+        // itself at the grid's left edge.
+        XCTAssertFalse(c.idleFollowPaused())
+        c.setIdleFollowActive(true)
+        c.followClockTick()
+        XCTAssertEqual(collectionView?.contentOffset.x, -inset, "idle follow pins the now slot")
+        // The user starts browsing the timeline: following pauses…
+        c.noteUserScroll()
+        let browse = Date()
+        XCTAssertTrue(c.idleFollowPaused(at: browse))
+        XCTAssertTrue(c.idleFollowPaused(at: browse.addingTimeInterval(29)),
+                      "still paused mid-cooldown")
+        // …and resumes once the cooldown has elapsed.
+        XCTAssertFalse(c.idleFollowPaused(at: browse.addingTimeInterval(30.1)),
+                      "follow resumes after the cooldown")
+        // Full-screen following overrides the pause entirely.
+        c.setClockFollowing(true)
+        XCTAssertFalse(c.idleFollowPaused(at: browse))
+        c.setClockFollowing(false)
+        XCTAssertTrue(c.idleFollowPaused(at: browse))
+        // Detaching from the window stops following; nothing is paused anymore.
+        c.setIdleFollowActive(false)
+        XCTAssertFalse(c.idleFollowPaused())
+    }
 }

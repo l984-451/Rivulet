@@ -29,13 +29,20 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     static let shared = IOSPlaybackController()
 
     @Published var isPresented = false
+    /// The one window showing the player, by scene id. nil while there is none (CarPlay).
+    @Published private(set) var playerWindow: String?
+    /// The window last touched: the one where Play was pressed.
+    var touchedWindow: String?
     @Published private(set) var session: (any IOSPlaybackSession)?
     @Published private(set) var isPictureInPicturePossible = false
     @Published private(set) var isPictureInPictureActive = false
     /// True while a play is preparing; a second press in that window is ignored.
     @Published private(set) var isPreparing = false
     /// Why the last play failed, for the host's alert.
-    @Published var playbackError: String?
+    @Published var playbackError: String? {
+        didSet { if playbackError != nil { errorWindow = pickWindow() } }
+    }
+    private(set) var errorWindow: String?
 
     /// Needed by Plex sessions; set at launch, because CarPlay can start the app with no window.
     weak var plex: PlexSession?
@@ -49,18 +56,32 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     private let history = PlaybackHistoryRecorder()
     private let nowPlaying = IOSNowPlaying()
     private var cancellables = Set<AnyCancellable>()
+    private var windowClosing: AnyCancellable?
+
+    private override init() {
+        super.init()
+        windowClosing = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
+            .compactMap { ($0.object as? UIWindowScene)?.session.persistentIdentifier }
+            .sink { [weak self] in self?.windowClosed($0) }
+    }
 
     // MARK: - Caller API
 
-    /// Plays a Plex item full screen; a playlist's `queue` replaces Up Next.
-    func play(_ request: PlexPlaybackRequest, queue: PlayQueue<PlexMetadata>? = nil) {
+    /// Plays a Plex item full screen; a playlist's `queue` replaces Up Next. A caller that loaded
+    /// first passes the `window` Play was pressed in: another may have been touched since.
+    func play(_ request: PlexPlaybackRequest, queue: PlayQueue<PlexMetadata>? = nil, in window: String? = nil) {
         guard let plex else { return }
-        start(IOSPlexPlayback(request: request, plex: plex, queue: queue))
+        start(IOSPlexPlayback(request: request, plex: plex, queue: queue), in: window)
     }
 
     func setPreparing(_ preparing: Bool) { isPreparing = preparing }
 
-    func start(_ newSession: any IOSPlaybackSession) {
+    func fail(_ message: String, in window: String?) {
+        playbackError = message
+        errorWindow = pickWindow(window)
+    }
+
+    func start(_ newSession: any IOSPlaybackSession, in window: String? = nil) {
         end()
         // Music yields to a film and does not start over one (`MusicQueue.videoOwnsNowPlaying`).
         NotificationCenter.default.post(name: .plexPlaybackStarted, object: nil)
@@ -81,8 +102,38 @@ final class IOSPlaybackController: NSObject, ObservableObject {
             .sink { [weak self] in self?.nowPlaying.hasNext = $0 != nil }
             .store(in: &cancellables)
         startNowPlaying()
+        playerWindow = pickWindow(window)
         isPresented = true
         Task { await newSession.begin() }
+    }
+
+    // MARK: - Windows
+
+    private var windowScenes: [UIWindowScene] {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    }
+
+    private var playerWindowIsOpen: Bool {
+        windowScenes.contains { $0.session.persistentIdentifier == playerWindow }
+    }
+
+    private func pickWindow(_ pressed: String? = nil) -> String? {
+        let onScreen = windowScenes.filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+        return PlaybackWindow.pick(touched: pressed ?? touchedWindow,
+                                   onScreen: onScreen.map(\.session.persistentIdentifier),
+                                   connected: windowScenes.map(\.session.persistentIdentifier))
+    }
+
+    /// A window opened: it takes a player that has none.
+    func windowOpened(_ id: String) {
+        if !playerWindowIsOpen { playerWindow = id }
+    }
+
+    /// The player's own window closed with others still open: the video goes with it.
+    private func windowClosed(_ id: String) {
+        guard id == playerWindow, isPresented, !isPictureInPictureActive,
+              windowScenes.contains(where: { $0.session.persistentIdentifier != id }) else { return }
+        close()
     }
 
     /// Close button: ends playback and leaves the screen.
@@ -126,8 +177,9 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     }
 
     /// The full-screen cover went away without the close button (PiP start excluded).
-    func presentationDismissed() {
-        if !isPictureInPictureActive { end() }
+    /// A window whose player moved to another window has nothing to end.
+    func presentationDismissed(in window: String?) {
+        if window == playerWindow, !isPictureInPictureActive { end() }
     }
 
     // MARK: - Observation
@@ -259,6 +311,8 @@ extension IOSPlaybackController: AVPictureInPictureControllerDelegate {
             completionHandler(true)
             return
         }
+        // The window it left may have closed meanwhile.
+        if !playerWindowIsOpen { playerWindow = pickWindow() }
         isPresented = true
         // Let the cover finish presenting so the window animates into it.
         Task { @MainActor in
@@ -292,21 +346,38 @@ extension View {
 
 private struct IOSPlaybackHost: ViewModifier {
     @ObservedObject var controller: IOSPlaybackController
+    /// This window, by scene id; nil until it is on screen.
+    @State private var window: String?
+
+    private var showsPlayer: Bool { window != nil && controller.playerWindow == window }
 
     func body(content: Content) -> some View {
         content
             .environmentObject(controller)
+            .background(IOSPlaybackWindowReader(
+                found: { id in
+                    window = id
+                    controller.windowOpened(id)
+                },
+                touched: { controller.touchedWindow = $0 }))
             .alert(
                 "Couldn't Play",
-                isPresented: Binding(get: { controller.playbackError != nil }, set: { if !$0 { controller.playbackError = nil } }),
+                isPresented: Binding(
+                    get: { controller.playbackError != nil && (controller.errorWindow == nil || controller.errorWindow == window) },
+                    set: { if !$0 { controller.playbackError = nil } }),
                 actions: { Button("OK") {} },
                 message: { Text(controller.playbackError ?? "") }
             )
-            .fullScreenCover(isPresented: $controller.isPresented, onDismiss: controller.presentationDismissed) {
-                if let session = controller.session {
-                    session.screen(controller)
-                }
-            }
+            .fullScreenCover(
+                isPresented: Binding(get: { controller.isPresented && showsPlayer },
+                                     set: { if !$0, showsPlayer { controller.isPresented = false } }),
+                onDismiss: { controller.presentationDismissed(in: window) },
+                content: {
+                    // Only here: a cover on its way out must not take the picture from the new window.
+                    if showsPlayer, let session = controller.session {
+                        session.screen(controller)
+                    }
+                })
     }
 }
 

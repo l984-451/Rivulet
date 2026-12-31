@@ -32,6 +32,7 @@ final class SeerrRequestModel: ObservableObject {
     private var loadedRevision: Int?
     private let clientProvider: @MainActor () -> SeerrClient?
     private let qualityProvider: @MainActor (SeerrTitle.Kind) async -> [SeerrQualityOption]
+    private let isMovieOwned: @MainActor (Int) async -> Bool
 
     /// A model for a title not in the library, or nil when Seerr is off or the title is anything else.
     convenience init?(item: MediaItem) {
@@ -42,11 +43,13 @@ final class SeerrRequestModel: ObservableObject {
     init(kind: SeerrTitle.Kind,
          tmdbID: Int,
          clientProvider: @escaping @MainActor () -> SeerrClient? = { SeerrClient.configured },
-         qualityProvider: @escaping @MainActor (SeerrTitle.Kind) async -> [SeerrQualityOption] = { await SeerrCatalog.qualityOptions($0) }) {
+         qualityProvider: @escaping @MainActor (SeerrTitle.Kind) async -> [SeerrQualityOption] = { await SeerrCatalog.qualityOptions($0) },
+         isMovieOwned: @escaping @MainActor (Int) async -> Bool = { await SeerrCatalog.isMovieOwned($0) }) {
         self.kind = kind
         self.tmdbID = tmdbID
         self.clientProvider = clientProvider
         self.qualityProvider = qualityProvider
+        self.isMovieOwned = isMovieOwned
     }
 
     // MARK: - What can be asked for
@@ -99,10 +102,14 @@ final class SeerrRequestModel: ObservableObject {
         loadFailed = false
         lastLoadError = nil
         async let options = qualityProvider(kind)
+        // A show in the library can still miss seasons, so only a movie is settled by being there.
+        async let owned = kind == .movie ? isMovieOwned(tmdbID) : false
         do {
             title = kind == .movie
                 ? SeerrShow(status: try await client.movieStatus(tmdbID), seasons: [])
                 : try await client.show(tmdbID)
+            // Seerr knows only the libraries it scans. 4K stays Seerr's to say.
+            if await owned, title.status.standard == .requestable { title.status.standard = .available }
             state = title.shown(for: classes)
         } catch is CancellationError {
             return

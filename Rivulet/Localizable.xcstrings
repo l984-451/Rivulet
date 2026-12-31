@@ -25168,19 +25168,19 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удерживайте, чтобы изменить порядок"
+            "value" : "Удерживайте или нажмите Play/Pause, чтобы изменить порядок"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "长按以重新排列项目"
+            "value" : "长按或按下播放/暂停键以重新排列项目"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "長按以重新排列項目"
+            "value" : "長按或按下播放/暫停鍵以重新排列項目"
           }
         }
       }

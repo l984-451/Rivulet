@@ -5,13 +5,12 @@ import AppKit
 import AuthenticationServices
 import Combine
 
-/// Plex's sign-in page in the system web sheet. The page never hands control back (plex.tv
-/// will not forward to a custom scheme), so the PIN poll notices the sign-in and the owner
-/// closes the sheet when `PlexSession.authenticationURL` clears.
+/// Plex's link page in the system web sheet. The page never hands control back, so the PIN poll
+/// notices the sign-in and the owner closes the sheet when `PlexSession.authenticationURL` clears.
 /// Parity source: IOSPlexWebSignIn in RivuletiOS/Plex/IOSPlexWebSignIn.swift.
 @MainActor
 final class MacPlexWebSignIn: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
-    @Published private(set) var isOpen = false
+    private var isOpen = false
     private var session: ASWebAuthenticationSession?
     /// Each open gets a number, so a late completion from a closed session changes nothing.
     private var generation = 0

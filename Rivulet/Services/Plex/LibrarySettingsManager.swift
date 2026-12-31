@@ -435,9 +435,9 @@ class LibrarySettingsManager: ObservableObject {
 
     /// Get the sort option for a specific library
     /// - Parameter libraryKey: The library key
-    /// - Returns: The configured sort option, or `.addedAtDesc` as default
+    /// - Returns: The configured sort option, or `.titleAsc` as default, as on iPhone, iPad and Mac
     func getSortOption(for libraryKey: String) -> LibrarySortOption {
-        librarySortOptions[libraryKey] ?? .addedAtDesc
+        librarySortOptions[libraryKey] ?? .titleAsc
     }
 
     /// Set the sort option for a specific library

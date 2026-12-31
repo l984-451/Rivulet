@@ -143,6 +143,44 @@ struct GuideLayoutView: View {
     @State private var incomingBackdropImage: UIImage?
     @State private var backdropProgress: Double = 1
 
+    /// The crisp top-left artwork's dissolve state — the ritual the retired
+    /// info-bar band wore: 0 while the focused channel is still tuning, 1 once
+    /// its stream has been playing for the 2s dwell and the 2.5s fade has run.
+    /// Only live-playing tiles ever show it.
+    @State private var liveArtOpacity: Double = 0
+    @State private var liveArtFadeTask: Task<Void, Never>?
+
+    /// Whether the embedded preview is currently playing the focused channel's
+    /// live stream. The crisp top-left artwork exists only under this gate:
+    /// past/future tiles never tune a stream, so their art never surfaces here.
+    private var livePreviewPlaying: Bool {
+        embeddedPreview.playingChannelID != nil && embeddedPreview.playingChannelID == focusedChannel?.id
+    }
+
+    /// Drives the crisp top-left artwork's dissolve — the same ritual the
+    /// retired info-bar band wore: once the channel has been playing for 2s,
+    /// the artwork fades in over 2.5s; stopping (focus move to a non-live tile,
+    /// a re-tune, leaving the guide) hides it immediately. A re-appear with
+    /// playback already running — e.g. Back from full screen — shows it at
+    /// once, with no repeat of the entrance ritual.
+    private func scheduleLiveArtDissolve(playing: Bool, animated: Bool = true) {
+        liveArtFadeTask?.cancel()
+        liveArtFadeTask = nil
+        guard playing else {
+            liveArtOpacity = 0
+            return
+        }
+        guard animated else {
+            liveArtOpacity = 1
+            return
+        }
+        liveArtFadeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 2.5)) { liveArtOpacity = 1 }
+        }
+    }
+
     /// How long focus has to rest on a programme before its backdrop loads.
     /// Holding a direction to cross the guide should not fire an image load or
     /// a transition per channel.
@@ -232,6 +270,12 @@ struct GuideLayoutView: View {
         // not from the tvOS safe area (80pt leading, 60pt top).
         .ignoresSafeArea()
         .onAppear(perform: setupStartTime)
+        // The crisp top-left artwork only exists for live-playing tiles, and
+        // only once the stream has run for the 2s dwell — the ritual the
+        // retired info-bar band wore. A re-appear with playback already
+        // running (Back from full screen) shows it at once.
+        .onAppear { scheduleLiveArtDissolve(playing: livePreviewPlaying, animated: false) }
+        .onChange(of: livePreviewPlaying) { _, playing in scheduleLiveArtDissolve(playing: playing) }
         .task {
             if dataStore.channels.isEmpty { await dataStore.loadChannels() }
             if dataStore.epg.isEmpty {
@@ -284,6 +328,8 @@ struct GuideLayoutView: View {
             // Leaving the guide (another tab, a full-screen page) ends the
             // corner player. Opening the player takes the session first, so
             // this never stops a channel that is being handed back.
+            liveArtFadeTask?.cancel()
+            liveArtFadeTask = nil
             miniSession?.stop()
             miniSession = nil
             embeddedPreview.stop()
@@ -307,8 +353,6 @@ struct GuideLayoutView: View {
             // except the corner player: above it, the bar would make that
             // player unfocusable.
             GuideInfoBar(channel: focusedChannel, program: focusedProgram,
-                        previewPlaying: embeddedPreview.playingChannelID != nil
-                            && embeddedPreview.playingChannelID == focusedChannel?.id,
                         canvasHeight: containerSize.height, canvasWidth: containerSize.width)
                 .frame(height: EPGTheme.infoBarHeight)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -445,11 +489,11 @@ struct GuideLayoutView: View {
         return backdropImage(image)
             .frame(width: width, height: height)
             .clipped()
-            // Liquid-glass wash: a heavy blur — close to the giant
-            // full-screen backdrop's 70, but a touch softer — melts artwork
-            // that carries its own text (logos, titles) into the backdrop so
-            // the info text stays readable on top of it.
-            .blur(radius: 20, opaque: true)
+            // The light blur this artwork wore before the liquid-glass pass:
+            // enough to soften artwork that carries its own text (logos,
+            // titles) so the info text stays readable on top, without melting
+            // it into the backdrop.
+            .blur(radius: 5, opaque: false)
             .mask(
                 LinearGradient(colors: [.white, .clear],
                                startPoint: .leading, endPoint: .trailing)
@@ -461,6 +505,10 @@ struct GuideLayoutView: View {
                     .init(color: .clear, location: 1.0)
                 ], startPoint: .top, endPoint: .bottom)
             )
+            // Live-only, post-playback: the artwork dissolves in 2s after the
+            // stream starts (over 2.5s), and hides the moment focus leaves a
+            // live tile — the ritual the retired info-bar band wore.
+            .opacity(liveArtOpacity)
     }
 
     private func transitionBackdrop(to newURL: URL?) async {

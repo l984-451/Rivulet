@@ -494,7 +494,22 @@ extension XMLTVParser.ParsedProgram {
             landscapeURL: landscapeIcon.flatMap { URL(string: $0) },
             episodeNumber: episodeNum,
             isNew: isNew,
-            year: year
+            year: year,
+            isMovie: Self.isMovieCategory(category)
         )
+    }
+
+    /// Whether the EPG category list marks this programme as a movie. The
+    /// parser joins every `<category>` with ", "; a part qualifies when it
+    /// names a movie, film or cinema ("Movie", "Feature Film", "TV Movie",
+    /// …). XMLTV sources otherwise leave `isMovie` at its false default, so
+    /// the guide can use this to hide the episode line for movies — their
+    /// episode ids are machine codes ("MV00362455.0000"), not useful text.
+    static func isMovieCategory(_ category: String?) -> Bool {
+        guard let category else { return false }
+        return category.split(separator: ",").contains { part in
+            let lowered = part.lowercased()
+            return lowered.contains("movie") || lowered.contains("film") || lowered.contains("cinema")
+        }
     }
 }

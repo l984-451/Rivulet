@@ -1686,6 +1686,11 @@ final class EPGLayout: UICollectionViewLayout {
 final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
     static let reuseID = "ProgramCellView"
     private let titleLabel = UILabel()
+    /// The guide's second line: episode title, else episode number (#434).
+    private let subtitleLabel = UILabel()
+    /// "NEW" or "LIVE" badge beside the second line (#429).
+    private let tagLabel = PaddingLabel()
+    private lazy var detailRow = UIStackView(arrangedSubviews: [subtitleLabel, tagLabel])
     /// Small in-cell artwork ahead of the title (Plex-style), loaded async.
     private let thumbView = UIImageView()
     private let textRow = UIStackView()
@@ -1780,6 +1785,20 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
 
+        subtitleLabel.font = .systemFont(ofSize: 19, weight: .regular)
+        subtitleLabel.textColor = UIColor(EPGTheme.textSecondary)
+        subtitleLabel.numberOfLines = 1
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+
+        tagLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        tagLabel.insets = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
+        tagLabel.layer.cornerRadius = 5
+        tagLabel.layer.cornerCurve = .continuous
+        tagLabel.clipsToBounds = true
+        tagLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        detailRow.spacing = 8
+        detailRow.alignment = .center
+
         // The thumbnail keeps its size while the title truncates around it.
         thumbView.contentMode = .scaleAspectFit
         thumbView.clipsToBounds = true
@@ -1806,8 +1825,10 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         ])
 
         stack.axis = .vertical
+        stack.spacing = 2
         stack.alignment = .leading
         stack.addArrangedSubview(textRow)
+        stack.addArrangedSubview(detailRow)
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
 
@@ -1874,6 +1895,16 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
 
     func configure(_ program: UnifiedProgram, isRecording: Bool = false) {
         titleLabel.text = program.displayTitle
+        // The second line (episode title, else episode number) stays hidden
+        // for movies: their EPG episode ids are machine codes like
+        // "MV00362455.0000", not useful text.
+        let detail = program.isMovie ? nil : program.guideDetail
+        let tag = program.isMovie ? nil : program.guideTag
+        subtitleLabel.text = detail
+        subtitleLabel.isHidden = detail == nil
+        tagLabel.text = tag
+        tagLabel.isHidden = tag == nil
+        detailRow.isHidden = subtitleLabel.isHidden && tagLabel.isHidden
         configureThumb(for: program)
         setRecording(isRecording)
         applyFocus(false)
@@ -2019,6 +2050,9 @@ final class ProgramCellView: UICollectionViewCell, KeepsUpAtTop {
         card.layer.borderWidth = focused ? 0 : 1
         card.layer.borderColor = UIColor(white: 1, alpha: 0.1).cgColor
         titleLabel.textColor = focused ? UIColor(white: 0.08, alpha: 1) : .white
+        subtitleLabel.textColor = focused ? UIColor(white: 0.08, alpha: 0.6) : UIColor(white: 1, alpha: 0.7)
+        tagLabel.textColor = focused ? UIColor(white: 0.08, alpha: 0.8) : .white
+        tagLabel.backgroundColor = focused ? UIColor(white: 0, alpha: 0.1) : UIColor(white: 1, alpha: 0.2)
     }
 
     /// Row state, applied to every cell of the hovered row by the layout's
@@ -2347,10 +2381,6 @@ final class CornerView: UICollectionReusableView {
 struct GuideInfoBar: View {
     let channel: UnifiedChannel?
     let program: UnifiedProgram?
-    /// Whether the embedded preview is actually PLAYING this bar's channel.
-    /// The little artwork band dissolves in 2s after playback starts (over
-    /// 2.5s), so it never flashes ahead of the picture.
-    var previewPlaying: Bool = false
     /// Height of the whole canvas (the display), passed in by the layout's
     /// GeometryReader: the event block is bottom-justified in its top half.
     var canvasHeight: CGFloat = 0
@@ -2365,42 +2395,6 @@ struct GuideInfoBar: View {
 
     /// Horizontal wrap width for long text: 40% of the canvas.
     private var wrapWidth: CGFloat { canvasWidth > 0 ? canvasWidth * 0.40 : 820 }
-
-    /// Whether the foreground band shows: only while the focused tile is
-    /// the channel's currently-airing programme. Past/future tiles never
-    /// tune a stream — the preview box holds their artwork in place of the
-    /// player instead — so the little top-left band stays away for them.
-    private var showsBand: Bool { program?.isLive() == true }
-
-    /// The foreground band's width for the current artwork: aspect-locked
-    /// to the band height (landscape art is wide, a movie's 2:3 portrait
-    /// art is narrow).
-    private var bandWidth: CGFloat {
-        guard showsBand, let img = infoArtImage, img.size.height > 0 else { return 0 }
-        return infoArtHeight * img.size.width / img.size.height
-    }
-
-    /// The event title's wrap width: stops 3pt before the band's leading
-    /// edge so the title never runs over the artwork. A movie's 2:3 band
-    /// is narrower than landscape art, so this automatically widens for
-    /// movies. Falls back to the plain 40% wrap with no artwork.
-    private var titleWrapWidth: CGFloat {
-        guard bandWidth > 0 else { return wrapWidth }
-        return max(0, artWrapWidth - bandWidth - EPGTheme.cellSpacing - 3)
-    }
-
-    /// The artwork band's own width: its right edge sits 10pt left of the
-    /// embedded preview box's left edge (the box is trailing-justified, so
-    /// its left edge is canvasWidth − previewWidth). The bar's content is
-    /// inset `pageMargin` from the canvas's leading edge (48pt applied by
-    /// the guide layout plus the bar's own `cellSpacing`), so account for
-    /// that inset or the band's trailing edge lands on/over the player.
-    private var artWrapWidth: CGFloat {
-        guard canvasWidth > 0, canvasHeight > 0 else { return 984 }
-        let preview = GuideLayoutView.embeddedPreviewSize(in: CGSize(width: canvasWidth,
-                                                                     height: canvasHeight))
-        return max(0, canvasWidth - preview.width - EPGTheme.pageMargin - 10)
-    }
 
     /// Three lines of the title font: the block the title always occupies,
     /// so the description's position never shifts with the title's length.
@@ -2420,37 +2414,13 @@ struct GuideInfoBar: View {
     @State private var measuredHeaderHeight: CGFloat = 0
     @State private var measuredTimeHeight: CGFloat = 0
 
-    /// The band's dissolve state: 0 while the channel is still tuning, 1 once
-    /// it has been playing for the 2s dwell. Text geometry never depends on
-    /// it — only the artwork's opacity does.
-    @State private var bandOpacity: Double = 0
-    @State private var bandFadeTask: Task<Void, Never>?
-
-    /// The focused programme's EPG artwork, drawn right-justified on the 40%
-    /// line in the gap between the channel line and the event block.
-    @State private var infoArtImage: UIImage?
-
-    /// Artwork preference for the bar: the declared landscape image, else the
-    /// icon, else the poster (same order as the guide backdrop).
-    private var infoArtURL: URL? {
-        program.flatMap { $0.landscapeURL ?? $0.iconURL ?? $0.posterURL }
-    }
-
-    /// Height of the info bar artwork: from 5pt below the channel line
-    /// down to 5pt above the description's first line — the time line,
-    /// the title block and the push spacer, joined by the stack's three
-    /// 18pt seams, with the two 5pt breathing gaps netted out (3×18 − 2×5).
-    private var infoArtHeight: CGFloat {
-        measuredTimeHeight + titleBlockHeight + titlePush + 44
-    }
-
     var body: some View {
         GeometryReader { geo in
             content
                 // The zone is the display's width left of the preview box (the
                 // top-half 16:9, trailing-justified). No vertical clip: the
                 // description's two/three rows must stay visible even when they
-                // run past the band. Horizontal containment comes from the
+                // run wide. Horizontal containment comes from the
                 // 40%-of-canvas wrap widths on the text itself.
                 .frame(width: Self.textZoneWidth(in: geo.size),
                        height: geo.size.height,
@@ -2463,29 +2433,6 @@ struct GuideInfoBar: View {
     /// `embeddedPreviewSize`: the top half's 16:9, trailing-justified).
     static func textZoneWidth(in container: CGSize) -> CGFloat {
         max(0, container.width - GuideLayoutView.embeddedPreviewSize(in: container).width)
-    }
-
-    /// Drives the band's dissolve: once the channel has been playing for 2s,
-    /// the artwork fades in over 2.5s; stopping (focus move to a non-live tile,
-    /// a re-tune, leaving the guide) hides it immediately. A re-appear with
-    /// playback already running — e.g. Back from full screen — shows it at
-    /// once, with no repeat of the entrance ritual.
-    private func scheduleBandDissolve(playing: Bool, animated: Bool = true) {
-        bandFadeTask?.cancel()
-        bandFadeTask = nil
-        guard playing else {
-            bandOpacity = 0
-            return
-        }
-        guard animated else {
-            bandOpacity = 1
-            return
-        }
-        bandFadeTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 2.5)) { bandOpacity = 1 }
-        }
     }
 
     private var content: some View {
@@ -2541,7 +2488,7 @@ struct GuideInfoBar: View {
                     .foregroundStyle(EPGTheme.textPrimary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: titleWrapWidth, alignment: .leading)
+                    .frame(maxWidth: wrapWidth, alignment: .leading)
                     // Reserve a full three lines' height: the description below
                     // starts at the same Y whether the title is one, two or
                     // three lines.
@@ -2563,18 +2510,6 @@ struct GuideInfoBar: View {
             }
             Spacer(minLength: 0)
         }
-        // The artwork band sits behind the event text, spanning from 5pt
-        // below the channel line to 5pt above the description's first row.
-        // Background (not overlay) so the text paints over it.
-        .background(alignment: .topLeading) {
-            if channel != nil, let img = infoArtImage, showsBand {
-                infoArtwork(img)
-                    // The stack's top is the channel line's top edge; drop
-                    // the band 5pt under that line (measured height + gap).
-                    .offset(y: measuredHeaderHeight + 5)
-                    .opacity(bandOpacity)
-            }
-        }
         .padding(.leading, EPGTheme.cellSpacing)
         .padding(.trailing, 48)
         .padding(.top, EPGTheme.pageMargin)
@@ -2582,48 +2517,6 @@ struct GuideInfoBar: View {
         // A measured line above the title changing height moves the push.
         .onChange(of: measuredHeaderHeight) { _, _ in recomputeTitlePush() }
         .onChange(of: measuredTimeHeight) { _, _ in recomputeTitlePush() }
-        .onChange(of: previewPlaying) { _, playing in scheduleBandDissolve(playing: playing) }
-        .onAppear { scheduleBandDissolve(playing: previewPlaying, animated: false) }
-        .onDisappear { bandFadeTask?.cancel(); bandFadeTask = nil }
-        .task(id: infoArtURL) {
-            guard let url = infoArtURL else { infoArtImage = nil; return }
-            let image = await ImageCacheManager.shared.image(for: url, quality: .full)
-            // A faster later programme must not be overwritten by this one.
-            if !Task.isCancelled { infoArtImage = image }
-        }
-    }
-
-    /// The info bar artwork band: its height fills the gap between the channel
-    /// line and the event block, its width follows the image's aspect, and its
-    /// right edge sits on the 48%-of-canvas mark.
-    @ViewBuilder
-    private func infoArtwork(_ image: UIImage) -> some View {
-        let width = bandWidth
-        Image(uiImage: image)
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-            .frame(width: width, height: infoArtHeight)
-            .mask(infoArtFadeMask(width: width))
-            .frame(width: artWrapWidth, alignment: .trailing)
-    }
-
-    /// The band's edge fade: the same 2.5%-all-around SDF fade with the
-    /// squircle corner curvature the embedded player's video surface wears
-    /// (`EdgeFadeHostView`'s cached mask generator), so the band melts into
-    /// the backdrop edge for edge like the player does.
-    @ViewBuilder
-    private func infoArtFadeMask(width: CGFloat) -> some View {
-        if let mask = EdgeFadeHostView.fadeMaskImage(xFraction: 0.025, yFraction: 0.025,
-                                                     cornerRadius: EPGTheme.columnCorner,
-                                                     width: Int(width.rounded()),
-                                                     height: Int(infoArtHeight.rounded())) {
-            Image(decorative: mask, scale: 1)
-                .resizable()
-                .frame(width: width, height: infoArtHeight)
-        } else {
-            RoundedRectangle(cornerRadius: EPGTheme.columnCorner)
-                .frame(width: width, height: infoArtHeight)
-        }
     }
 
     /// Re-derives the event block's push whenever a measured line above it

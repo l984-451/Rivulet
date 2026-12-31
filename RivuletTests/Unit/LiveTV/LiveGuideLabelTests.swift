@@ -46,6 +46,36 @@ final class LiveGuideLabelTests: XCTestCase {
         XCTAssertNil(program(subtitle: "Ghosts", episode: nil).guideDetail, "a subtitle repeating the title")
     }
 
+    func test_xmltvMoviesAreFlaggedSoTheGuideHidesTheEpisodeLine() async throws {
+        let xml = """
+            <?xml version="1.0"?>
+            <tv>
+              <channel id="a"><display-name>Movies 1</display-name></channel>
+              <programme channel="a" start="20261021080000 +0000" stop="20261021090000 +0000">
+                <title>Gerry</title>
+                <category>Movie</category><category>Feature Film</category>
+                <episode-num system="dd_progid">MV00362455.0000</episode-num>
+              </programme>
+              <programme channel="a" start="20261021090000 +0000" stop="20261021100000 +0000">
+                <title>Fed Day</title>
+                <category>Series</category><category>Episode</category>
+                <episode-num system="onscreen">S1 E22</episode-num>
+              </programme>
+            </tv>
+            """
+        let programs = try await XMLTVParser().parse(data: Data(xml.utf8)).programs["a"] ?? []
+        XCTAssertEqual(programs.count, 2)
+        let movie = try XCTUnwrap(programs.first { $0.title == "Gerry" })
+        let series = try XCTUnwrap(programs.first { $0.title == "Fed Day" })
+        let movieUnified = movie.toUnifiedProgram(unifiedChannelId: "a")
+        let seriesUnified = series.toUnifiedProgram(unifiedChannelId: "a")
+        XCTAssertTrue(movieUnified.isMovie, "movie categories flag the programme")
+        XCTAssertFalse(seriesUnified.isMovie, "series categories do not")
+        // The movie's episode id is a machine code; the guide hides it via isMovie.
+        XCTAssertEqual(movieUnified.guideDetail, "MV00362455.0000")
+        XCTAssertEqual(seriesUnified.guideDetail, "S1 E22")
+    }
+
     func test_guideTag_prefersLiveOverNew() {
         XCTAssertEqual(program(isNew: true).guideTag, "NEW")
         XCTAssertEqual(program(title: "Live: Horse Racing", isNew: true).guideTag, "LIVE")

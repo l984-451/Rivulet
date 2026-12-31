@@ -136,6 +136,24 @@ final class AccountSyncCoordinatorTests: XCTestCase {
         XCTAssertEqual(device.adoptCalls, 2)
     }
 
+    func test_anUncheckedSignInAsksForAnotherCycle_aRefusedOneDoesNot() async throws {
+        vault.stored = SyncedAccounts(entries: [plexEntry(at: -50)])
+        device.outcome = .unavailable
+        let c = coordinator()
+        try await c.sync()
+        XCTAssertTrue(c.hasUncheckedSignIn)
+        device.outcome = .adopted
+        try await c.sync()
+        XCTAssertFalse(c.hasUncheckedSignIn)
+
+        vault.stored = SyncedAccounts(entries: [plexEntry(at: 50, body: #"{"v":2}"#)])
+        let other = FakeDevice()
+        other.outcome = .refused
+        let refusing = coordinator(other)
+        try await refusing.sync()
+        XCTAssertFalse(refusing.hasUncheckedSignIn)
+    }
+
     func test_unavailableAdoptionIsTriedEveryCycle() async throws {
         vault.stored = SyncedAccounts(entries: [plexEntry(at: -50)])
         device.outcome = .unavailable

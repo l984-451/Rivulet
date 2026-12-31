@@ -2313,6 +2313,9 @@
         }
       }
     },
+    "Continue with Plex" : {
+
+    },
     "Couldn't Load Discover" : {
       "localizations" : {
         "de" : {
@@ -5852,6 +5855,12 @@
           }
         }
       }
+    },
+    "Sign in on Plex’s own page. Rivulet never sees your password." : {
+
+    },
+    "Sign-in timed out. Please try again." : {
+
     },
     "Size" : {
       "localizations" : {

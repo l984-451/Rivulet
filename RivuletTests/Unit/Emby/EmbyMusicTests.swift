@@ -169,7 +169,7 @@ final class EmbyMusicTests: XCTestCase {
         XCTAssertEqual([sent["ParentId"], sent["Recursive"]], ["7", "true"])
         XCTAssertEqual(sent["SortBy"], "ProductionYear,SortName")
         XCTAssertEqual(sent["SortOrder"], "Descending,Ascending")
-        XCTAssertEqual(sent["Fields"], "SortName,Genres,ChildCount,ProductionYear", "neither is on an album by default")
+        XCTAssertEqual(sent["Fields"], "SortName,Genres,ChildCount,ProductionYear,DateCreated", "year and count are not on an album by default")
     }
 
     func test_sortItems_oneOrderPerKey() {

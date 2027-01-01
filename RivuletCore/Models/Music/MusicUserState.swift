@@ -11,7 +11,7 @@
 
 import Foundation
 
-struct MusicUserState: Hashable, Sendable {
+nonisolated struct MusicUserState: Hashable, Sendable, Codable {
     let isFavorite: Bool
     let userRating: Double?     // 0.0–5.0 normalized; nil = unrated
     let playCount: Int

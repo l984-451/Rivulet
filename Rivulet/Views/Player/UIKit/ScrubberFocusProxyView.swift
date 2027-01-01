@@ -50,10 +50,9 @@ final class ScrubberFocusProxyView: UIView {
             switch press.type {
             case .select:
                 onSelect?()
-            case .leftArrow:
-                beginArrow(forward: false)
-            case .rightArrow:
-                beginArrow(forward: true)
+            case .leftArrow, .rightArrow:
+                // A tap on a 1st-gen Siri Remote's edge, not a click: no skip (`isTouchSurfaceTap`).
+                if !RemoteInputHandler.isTouchSurfaceTap(press.type) { beginArrow(forward: press.type == .rightArrow) }
             default:
                 super.pressesBegan(presses, with: event)
             }

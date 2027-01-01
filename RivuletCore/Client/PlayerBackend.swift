@@ -23,9 +23,9 @@ protocol PlayerBackend: AnyObject {
     /// the new subtitle's id, nil if the server never listed one `known` lacks. The player loads it at `time`.
     func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>,
                                 at time: TimeInterval) async throws -> (request: PlexPlaybackRequest, trackID: Int)?
-    /// Returns the server's reason when it has ended this play session.
+    /// Returns what the server's reply asks of the player: stop, or play the transcode.
     @discardableResult
-    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> String?
+    func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange?
     func markWatched(_ request: PlexPlaybackRequest) async
     func nextEpisode(after episode: PlexMetadata, in request: PlexPlaybackRequest) async -> PlexMetadata?
     /// Frees the server's transcoder; a reload or exit leaves it running otherwise.

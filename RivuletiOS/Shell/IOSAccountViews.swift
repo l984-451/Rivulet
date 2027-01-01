@@ -4,12 +4,12 @@
 import SwiftUI
 import UIKit
 
-/// Call to action shown in place of content: sign in, or, when signed in with
-/// content waiting on a Home profile, choose who is watching.
+/// Call to action shown in place of content: connect a server (Live TV alone), or, when signed in
+/// with content waiting on a Home profile, choose who is watching.
 struct IOSPlexConnectView: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
-    @State private var showingSignIn = false
+    @Environment(\.openAccount) private var openAccount
     @State private var choosingProfile = false
 
     var body: some View {
@@ -28,14 +28,13 @@ struct IOSPlexConnectView: View {
             .sheet(isPresented: $choosingProfile) { IOSProfilePickerSheet() }
         } else {
             ContentUnavailableView {
-                Label("Sign In to Plex", systemImage: "person.crop.circle")
+                Label("No Media Server", systemImage: "server.rack")
             } description: {
-                Text("Sign in to watch your Plex libraries on iPhone and iPad.")
+                Text("Connect Plex, Jellyfin or Emby to watch your libraries on iPhone and iPad.")
             } actions: {
-                Button("Sign In") { showingSignIn = true }
+                Button("Connect a Server") { openAccount() }
                     .buttonStyle(.borderedProminent)
             }
-            .sheet(isPresented: $showingSignIn) { IOSPlexConnectionSheet().iosSessionObjects(plex) }
         }
     }
 }
@@ -77,16 +76,17 @@ struct IOSShellArtwork<Placeholder: View>: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // Cached art draws on the first frame, so a toolbar avatar rebuilt on every page never flashes.
         ZStack {
-            if let image {
+            if let image = image ?? url.flatMap(IOSArtworkCache.shared.cachedImage(for:)) {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 placeholder()
             }
         }
         .task(id: url) {
-            image = nil
-            guard let url, let loaded = await IOSArtworkCache.shared.image(for: url), !Task.isCancelled else { return }
+            image = url.flatMap(IOSArtworkCache.shared.cachedImage(for:))
+            guard image == nil, let url, let loaded = await IOSArtworkCache.shared.image(for: url), !Task.isCancelled else { return }
             image = loaded
         }
     }
@@ -104,7 +104,7 @@ struct IOSPlexConnectionSheet: View {
     @EnvironmentObject private var plex: PlexSession
     @ObservedObject private var profiles = PlexUserProfileManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @StateObject private var webSignIn = IOSPlexWebSignIn()
     @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 52
     @State private var choosingProfile = false
     @State private var lastError: String?
@@ -127,6 +127,13 @@ struct IOSPlexConnectionSheet: View {
         }
         .task {
             if plex.state == .signedOut { await plex.retrySignIn() }
+        }
+        // Plex's page closes once the PIN is used, given up on or replaced.
+        .onChange(of: plex.authenticationURL) { webSignIn.close() }
+        // Closed by a swipe too: no page or poll outlives the sheet.
+        .onDisappear {
+            webSignIn.close()
+            if !plex.isSignedIn { plex.cancelSignIn() }
         }
         .onChange(of: plex.state) { _, state in
             switch state {
@@ -183,7 +190,7 @@ struct IOSPlexConnectionSheet: View {
     private var pinStep: some View {
         ScrollView {
             VStack(spacing: 28) {
-                Text("Open plex.tv/link and sign in. If it asks for a code, enter this one.")
+                Text("Sign in here, or enter this code at plex.tv/link on another device.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -197,8 +204,8 @@ struct IOSPlexConnectionSheet: View {
 
                     VStack(spacing: 12) {
                         if let url = plex.authenticationURL {
-                            Button { openURL(url) } label: {
-                                Label("Open plex.tv/link", systemImage: "safari")
+                            Button { webSignIn.open(url) } label: {
+                                Label("Sign In", systemImage: "person.crop.circle")
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.glassProminent)

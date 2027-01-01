@@ -779,4 +779,17 @@ final class XMLTVParserTests: XCTestCase {
             XCTFail("Expected a parse error")
         } catch {}
     }
+
+    func testAnHTMLPageInPlaceOfTheGuideIsNotXML() async {
+        let pages = ["<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"></head></html>",
+                     "\u{FEFF}\n<HTML><body><br></body></HTML>"]
+        for page in pages {
+            do {
+                _ = try await parser.parse(data: Data(page.utf8))
+                XCTFail("Expected notXML for \(page)")
+            } catch {
+                guard case XMLTVParseError.notXML = error else { return XCTFail("\(error)") }
+            }
+        }
+    }
 }

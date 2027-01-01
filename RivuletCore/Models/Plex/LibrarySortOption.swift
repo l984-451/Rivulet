@@ -15,11 +15,11 @@ import Foundation
 nonisolated enum LibrarySortOption: String, CaseIterable, Codable, CustomStringConvertible {
     var description: String { displayName }
     // Date Added
-    case addedAtDesc = "addedAt:desc"        // Recently Added (default)
+    case addedAtDesc = "addedAt:desc"        // Recently Added
     case addedAtAsc = "addedAt:asc"          // Oldest Added
 
     // Title
-    case titleAsc = "titleSort:asc"          // Title A-Z
+    case titleAsc = "titleSort:asc"          // Title A-Z (default)
     case titleDesc = "titleSort:desc"        // Title Z-A
 
     // Release Date

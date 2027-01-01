@@ -8,24 +8,26 @@ import Foundation
 
 extension EmbyProvider {
     func searchHits(_ query: String, inLibraries libraryIDs: [String]?) async throws -> SearchHits {
-        async let people = searchPeople(query)
+        async let people = try? searchPeople(query)
         async let collections = searchCollections(query)
         async let genres = searchGenres(query, libraryIDs: libraryIDs)
         let titles: [MediaItem]
         if let libraryIDs { titles = try await search(query, inLibraries: libraryIDs) } else { titles = try await search(query) }
         return SearchHits(titles: SearchRank.ranked(titles, query: query),
-                          people: await people,
+                          people: await people ?? [],
                           shelves: await collections + genres)
     }
 
     private var user: URLQueryItem { URLQueryItem(name: "UserId", value: userID) }
 
-    /// Anyone credited on the server whose name matches. A failed lookup is none.
-    private func searchPeople(_ query: String) async -> [MediaPerson] {
-        let result: EmbyQueryResult? = try? await client.get("Persons", [
+    func people(named name: String) async throws -> [MediaPerson] { try await searchPeople(name) }
+
+    /// Anyone credited on the server whose name matches.
+    private func searchPeople(_ query: String) async throws -> [MediaPerson] {
+        let result: EmbyQueryResult = try await client.get("Persons", [
             user, URLQueryItem(name: "SearchTerm", value: query), URLQueryItem(name: "Limit", value: "50")
         ])
-        let people = (result?.items ?? []).compactMap { dto -> MediaPerson? in
+        let people = (result.items ?? []).compactMap { dto -> MediaPerson? in
             guard !dto.name.isEmpty else { return nil }
             return MediaPerson(id: dto.id.value, name: dto.name, role: nil,
                                imageURL: EmbyMediaMapper.imageURL(baseURL, itemID: dto.id, type: "Primary",

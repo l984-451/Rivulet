@@ -16,6 +16,7 @@ struct MacAccountView: View {
     @State private var showingServers = false
     @State private var confirmingSignOut = false
     @State private var signInServer: OtherServerKind?
+    @State private var showingSeerr = false
     /// Bumped when a server sheet closes, so the rows re-read their stored accounts.
     @State private var serverRevision = 0
     /// Whether this account administers a server, which offers the Dashboard (#798).
@@ -56,6 +57,7 @@ struct MacAccountView: View {
         .sheet(isPresented: $showingProfiles) { MacProfilePickerSheet() }
         .sheet(isPresented: $showingServers) { MacPlexServerPicker() }
         .sheet(item: $signInServer, onDismiss: { serverRevision += 1 }) { MacServerSignInSheet(server: $0) }
+        .sheet(isPresented: $showingSeerr, onDismiss: { serverRevision += 1 }) { MacSeerrSettingsSheet() }
         .onAppear { serverRevision += 1 }
         .task(id: serverRevision) {
             _ = await ServerActivity.checkAccess(plex.browse.allProviders)
@@ -115,6 +117,9 @@ struct MacAccountView: View {
                 LabeledContent("Dashboard") {
                     Button(String(localized: "Open…")) { showingDashboard = true }
                 }
+            }
+            LabeledContent("Seerr") {
+                Button(SeerrSettings.isConfigured ? SeerrSettings.displayHost : String(localized: "Set Up…")) { showingSeerr = true }
             }
         }
     }

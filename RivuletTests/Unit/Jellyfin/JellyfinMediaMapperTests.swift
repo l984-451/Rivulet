@@ -303,4 +303,27 @@ final class JellyfinMediaMapperTests: XCTestCase {
     func test_detail_providerIds_becomeLowercaseExternalIDs() {
         XCTAssertEqual(detail().externalIDs, ["tmdb": "1396", "imdb": "tt0903747"])
     }
+
+    // MARK: - AIOStreams
+
+    private func versions(_ sources: String) -> MediaItemDetail {
+        JellyfinMediaMapper.detail(
+            JellyfinFixtures.decode(#"{"Id":"m1","Name":"Heat","Type":"Movie","MediaSources":[\#(sources)]}"#),
+            nextEpisode: nil, providerID: pid, baseURL: base, token: "tok")
+    }
+
+    func test_aiostreamsVersions_keepTheirOrder_andOthersDoNot() {
+        let detail = versions(#"{"Id":"m1","Name":"A","aiostreams":{"id":"x"}},{"Id":"b","Name":"B","aiostreams":{"id":"b"}}"#)
+        XCTAssertEqual(detail.mediaSources.map(\.serverRank), [0, 1])
+        XCTAssertNil(detail.versionLoader)
+        XCTAssertEqual(versions(#"{"Id":"m1","Name":"A"}"#).mediaSources.map(\.serverRank), [nil])
+    }
+
+    /// What it sends when it doesn't search on open: neither entry is a file.
+    func test_aiostreamsPlaceholders_areALoaderNotVersions() {
+        let detail = versions(#"{"Id":"m1","Name":"Streams resolve on play","Type":"Placeholder"},"#
+            + #"{"Id":"marker","Name":"Load versions","Type":"Placeholder"}"#)
+        XCTAssertTrue(detail.mediaSources.isEmpty)
+        XCTAssertEqual(detail.versionLoader, MediaItemRef(providerID: pid, itemID: "marker"))
+    }
 }

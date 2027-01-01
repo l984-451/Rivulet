@@ -79,6 +79,8 @@ nonisolated struct IOSGuideSpan: Sendable {
     let program: UnifiedProgram?
     let startMinute: CGFloat
     let minutes: CGFloat
+    /// Furthest end through this item. Unlike individual end times, this never decreases.
+    let latestEndMinute: CGFloat
 }
 
 nonisolated enum IOSGuideRows {
@@ -87,14 +89,35 @@ nonisolated enum IOSGuideRows {
         let start = snapshot.start, end = snapshot.end
         let totalMinutes = snapshot.totalMinutes
         return snapshot.channels.map { channel in
+            var latestEnd: CGFloat = 0
             let spans = (snapshot.epg[channel.id] ?? []).compactMap { program -> IOSGuideSpan? in
                 guard program.endTime > start, program.startTime < end else { return nil }
                 let from = max(program.startTime, start)
                 let minutes = CGFloat(min(program.endTime, end).timeIntervalSince(from) / 60)
-                return IOSGuideSpan(program: program, startMinute: CGFloat(from.timeIntervalSince(start) / 60), minutes: minutes)
+                let startMinute = CGFloat(from.timeIntervalSince(start) / 60)
+                latestEnd = max(latestEnd, startMinute + minutes)
+                return IOSGuideSpan(program: program, startMinute: startMinute, minutes: minutes, latestEndMinute: latestEnd)
             }
             // No guide data: one block across the window, still tappable.
-            return spans.isEmpty ? [IOSGuideSpan(program: nil, startMinute: 0, minutes: totalMinutes)] : spans
+            return spans.isEmpty
+                ? [IOSGuideSpan(program: nil, startMinute: 0, minutes: totalMinutes, latestEndMinute: totalMinutes)]
+                : spans
+        }
+    }
+
+    /// Listings are ordered by start, but a long programme can outlast several later ones.
+    /// Skip a prefix only when every programme in it has ended, then check each candidate.
+    static func forEachVisibleIndex(in spans: [IOSGuideSpan], from start: CGFloat, through end: CGFloat,
+                                    _ visit: (Int) -> Void) {
+        var low = 0, high = spans.count
+        while low < high {
+            let mid = (low + high) / 2
+            if spans[mid].latestEndMinute < start { low = mid + 1 } else { high = mid }
+        }
+        for item in low..<spans.count {
+            let minute = spans[item].startMinute
+            if minute > end { break }
+            if minute + spans[item].minutes >= start { visit(item) }
         }
     }
 }
@@ -571,10 +594,10 @@ private final class IOSLiveGuideLayout: UICollectionViewLayout {
         let first = max(0, Int(((rect.minY - metrics.rulerHeight) / metrics.rowHeight).rounded(.down)))
         let last = min(rowCount - 1, Int(((rect.maxY - metrics.rulerHeight) / metrics.rowHeight).rounded(.down)))
         if first <= last {
+            let start = (rect.minX - metrics.channelWidth) / metrics.pointsPerMinute
+            let end = (rect.maxX - metrics.channelWidth) / metrics.pointsPerMinute
             for section in first...last {
-                for (item, span) in coordinator.rows[section].enumerated() {
-                    let minX = minuteX(span.startMinute)
-                    guard minX <= rect.maxX, minX + span.minutes * metrics.pointsPerMinute >= rect.minX else { continue }
+                IOSGuideRows.forEachVisibleIndex(in: coordinator.rows[section], from: start, through: end) { item in
                     if let cell = layoutAttributesForItem(at: IndexPath(item: item, section: section)) { result.append(cell) }
                 }
                 if let channel = layoutAttributesForSupplementaryView(ofKind: Kind.channel.rawValue,

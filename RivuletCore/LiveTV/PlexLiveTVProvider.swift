@@ -30,7 +30,7 @@ actor PlexLiveTVProvider: LiveTVProvider {
     /// Time range the merged `cachedEPG` covers, so a cache hit is served only
     /// when it spans the requested window (see the lazy-load note in fetchEPG).
     private var cachedEPGRange: (start: Date, end: Date)?
-    private var lastChannelFetch: Date?
+    private(set) var lastChannelFetch: Date?
     private var lastEPGFetch: Date?
     private var capabilities: PlexLiveTVCapabilities?
 
@@ -431,8 +431,11 @@ actor PlexLiveTVProvider: LiveTVProvider {
             }.value
         } catch {
             // A tune the server answered with its own message is a tuner or
-            // antenna fault (RIVULET-6N), not ours.
-            if error is PlexLiveTuneError {
+            // antenna fault (RIVULET-6N), not ours. Nor is a dropped or garbled
+            // reply (RIVULET-40), which can arrive in CFNetwork's own domain.
+            let domain = (error as NSError).domain
+            if !isCancellationError(error), error is PlexLiveTuneError || domain == NSURLErrorDomain
+                || domain == kCFErrorDomainCFNetwork as String {
                 logFailure(error, operation: "tune", ["channel_name": channel.name, "dvr_key": dvrKey])
             } else if !isCancellationError(error) {
                 SentryBridge.capture(error: error) { scope in

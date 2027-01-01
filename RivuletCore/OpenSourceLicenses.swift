@@ -35,7 +35,7 @@ enum OpenSourceLicenses {
     /// Where the corresponding FFmpeg source and the scripts/configure flags used to build the
     /// bundled frameworks can be obtained — required to satisfy the LGPL. FFmpegBuild hosts the
     /// build script (build.sh) with the exact flags and the pinned upstream source revisions
-    /// (FFmpeg n8.1.3, dav1d 1.5.4).
+    /// (FFmpeg n9.1, dav1d 1.5.5).
     static let ffmpegSourceURL = "https://github.com/superuser404notfound/FFmpegBuild"
 
     /// Where the corresponding AetherEngine source for the version linked by this app can be
@@ -60,7 +60,7 @@ enum OpenSourceLicenses {
         [
             Entry(
                 name: "AetherEngine",
-                summary: "Video playback engine — the default player for on-demand titles. Dynamically linked and used under the GNU Lesser General Public License, version 3, with an Apple Store / DRM Exception. Copyright © 2026 Vincent Herbst. The complete corresponding source for the exact version linked by this app (tag 7.78.0, commit be269bb) is available at \(aetherSourceURL).",
+                summary: "Video playback engine — the default player for on-demand titles. Dynamically linked and used under the GNU Lesser General Public License, version 3, with an Apple Store / DRM Exception. Copyright © 2026 Vincent Herbst. The complete corresponding source for the exact version linked by this app (tag 7.87.0, commit 5e6a6ca) is available at \(aetherSourceURL).",
                 licenseText: aetherLGPLv3
             ),
             Entry(
@@ -70,12 +70,12 @@ enum OpenSourceLicenses {
             ),
             Entry(
                 name: "FFmpeg",
-                summary: "Used for demuxing, decoding, and remuxing. FFmpeg 8.1.3, dynamically linked (via the FFmpegBuild package) and used under the GNU Lesser General Public License, version 2.1 or later, built without GPL or nonfree components. Copyright © the FFmpeg developers. The build scripts, the exact configure flags used, the pinned source revisions, and the patches applied to the FFmpeg source are all at \(ffmpegSourceURL); the corresponding upstream FFmpeg source is at https://github.com/FFmpeg/FFmpeg (tag n8.1.3).",
+                summary: "Used for demuxing, decoding, and remuxing. FFmpeg 9.1, dynamically linked (via the FFmpegBuild package) and used under the GNU Lesser General Public License, version 2.1 or later, built without GPL or nonfree components. Copyright © the FFmpeg developers. The build scripts, the exact configure flags used, the pinned source revisions, and the patches applied to the FFmpeg source are all at \(ffmpegSourceURL); the corresponding upstream FFmpeg source is at https://github.com/FFmpeg/FFmpeg (tag n9.1).",
                 licenseText: ffmpegLGPL
             ),
             Entry(
                 name: "dav1d",
-                summary: "AV1 video decoder bundled with the FFmpeg build (dav1d 1.5.4). Used under the BSD 2-Clause License. Copyright © 2018-2019, VideoLAN and dav1d authors. Source: https://code.videolan.org/videolan/dav1d (tag 1.5.4).",
+                summary: "AV1 video decoder bundled with the FFmpeg build (dav1d 1.5.5). Used under the BSD 2-Clause License. Copyright © 2018-2019, VideoLAN and dav1d authors. Source: https://code.videolan.org/videolan/dav1d (tag 1.5.5).",
                 licenseText: dav1dBSD2
             ),
             Entry(
@@ -134,6 +134,11 @@ enum OpenSourceLicenses {
                 licenseText: parakeetCCBY4
             ),
             Entry(
+                name: "bge-small-en-v1.5",
+                summary: "The model behind Best Guesses in Search. By the Beijing Academy of Artificial Intelligence (https://huggingface.co/BAAI/bge-small-en-v1.5), converted to Core ML with 4-bit weights. Used under the MIT License.",
+                licenseText: bgeMIT
+            ),
+            Entry(
                 name: "SwiftDraw",
                 summary: "Used to draw SVG channel logos. SwiftDraw 0.29.0, statically linked and used under the zlib License. Source: https://github.com/swhitty/SwiftDraw",
                 licenseText: swiftDrawZlib
@@ -157,6 +162,30 @@ enum OpenSourceLicenses {
             licenseText: libTrueHDLicenses
         )]
     }
+
+    static let bgeMIT = #"""
+MIT License
+
+Copyright (c) 2022 staoxiao
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""#
 
     static let aetherLGPLv3 = #"""
 AetherEngine License

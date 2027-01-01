@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Bain Gurley
 
+import Combine
 import SwiftUI
 
 /// Search across every server, scoped to All, Movies or TV Shows, with recent searches and
@@ -33,8 +34,19 @@ struct MacSearchView: View {
     @Environment(\.macOpen) private var open
     @AppStorage("macRecentSearches") private var recentsRaw = ""
     @State private var query = ""
+    @State private var searchRevision = 0
+    private struct SearchKey: Equatable {
+        let query: String
+        let revision: Int
+    }
     @State private var scope = Scope.all
     @State private var results = SearchHits()
+    @State private var showExpiry = false
+    /// Seerr's results: titles to request, minus what is already available.
+    @State private var requestable: [SeerrTitle] = []
+    /// Titles that fit a query describing one (`DescriptionSearch`).
+    @State private var guesses: [MediaItem] = []
+    @State private var isGuessing = false
     @State private var isSearching = false
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
@@ -48,11 +60,32 @@ struct MacSearchView: View {
                 ForEach(Scope.allCases) { Text($0.title).tag($0) }
             }
             .onSubmit(of: .search) { remember(trimmedQuery) }
-            .task(id: query) { MacExtrasStage.search(query); await search() }
+            .task(id: SearchKey(query: query, revision: searchRevision)) { MacExtrasStage.search(query); await search() }
             .onAppear { fieldFocused = true }
             .onReceive(NotificationCenter.default.publisher(for: .macFocusSearch)) { _ in fieldFocused = true }
+            .alert("Sign In to Seerr Again", isPresented: $showExpiry) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(SeerrError.sessionExpired.localizedDescription)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: SeerrCatalog.didRequestNotification)) { note in
+                guard let update = note.object as? SeerrCatalog.RequestUpdate,
+                      let idx = requestable.firstIndex(where: { $0.kind == update.kind && $0.tmdbID == update.tmdbID }) else { return }
+                requestable[idx].availability = update.availability
+            }
+            .onReceive(NotificationCenter.default.publisher(for: SeerrSettings.didChangeNotification)) { _ in
+                requestable = []
+                searchRevision += 1
+            }
+            .onReceive(PlexUserProfileManager.shared.$selectedUser.dropFirst()) { _ in
+                requestable = []
+                searchRevision += 1
+            }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
-            .onDisappear { if !groups.isEmpty { remember(trimmedQuery) } }
+            .onDisappear {
+                if !groups.isEmpty || !shownGuesses.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) }
+                Task { await DescriptionSearch.shared.pause() }
+            }
     }
 
     @ViewBuilder
@@ -61,32 +94,63 @@ struct MacSearchView: View {
             recentSearches
         } else if let error {
             MacErrorView(title: "Couldn’t Search", message: error) { await search() }
-        } else if groups.isEmpty {
-            if isSearching {
+        } else if groups.isEmpty, shownGuesses.isEmpty, shownRequestable.isEmpty {
+            if isSearching || isGuessing {
                 ProgressView()
             } else {
                 ContentUnavailableView.search(text: trimmedQuery)
             }
         } else {
-            List {
-                ForEach(groups) { group in
-                    Section(title(of: group)) {
-                        ForEach(group.items) { item in
-                            MacTileButton(item: item) { MacSearchRow(item: item) }
-                                .listRowSeparator(.visible)
-                        }
-                        ForEach(group.people) { person in
-                            Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
-                                MacSearchPersonRow(person: person)
+            ScrollView {
+                LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 6) {
+                    if !shownGuesses.isEmpty {
+                        Section {
+                            ForEach(shownGuesses) { item in
+                                MacTileButton(item: item) { MacSearchRow(item: item) }
                             }
-                            .buttonStyle(.plain)
-                            .listRowSeparator(.visible)
+                        } header: {
+                            header(Text("Best Guesses"))
+                        }
+                    }
+                    ForEach(groups) { group in
+                        Section {
+                            ForEach(group.items) { item in
+                                MacTileButton(item: item) { MacSearchRow(item: item) }
+                            }
+                            ForEach(group.people) { person in
+                                Button { open(.person(person, providerID: person.providerID ?? "")) } label: {
+                                    MacSearchPersonRow(person: person)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        } header: {
+                            header(Text(verbatim: title(of: group)))
+                        }
+                    }
+                    if !shownRequestable.isEmpty {
+                        Section {
+                            ForEach(shownRequestable) { title in
+                                MacTileButton(item: title.mediaItem) { MacSeerrSearchRow(title: title) }
+                            }
+                        } header: {
+                            header(Text("Request"))
                         }
                     }
                 }
+                .padding(.horizontal, MacMetrics.pageMargin)
+                .padding(.bottom, MacMetrics.pageMargin)
             }
-            .listStyle(.inset)
         }
+    }
+
+    /// As many columns of result cards as the window fits.
+    private static let columns = [GridItem(.adaptive(minimum: 270), spacing: MacMetrics.tileGap, alignment: .top)]
+
+    private func header(_ title: Text) -> some View {
+        title.font(.title3.bold())
+            .padding(.top, 20)
+            .padding(.leading, 6)   // the cards' own inset
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
@@ -127,6 +191,18 @@ struct MacSearchView: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// The best guesses in the chosen scope.
+    private var shownGuesses: [MediaItem] { guesses.filter { scope.scope.includes($0.kind) } }
+
+    /// Seerr's results in the chosen scope.
+    private var shownRequestable: [SeerrTitle] {
+        switch scope {
+        case .all: requestable
+        case .movies: requestable.filter { $0.kind == .movie }
+        case .shows: requestable.filter { $0.kind == .tv }
+        }
+    }
+
     private var recents: [String] { recentsRaw.split(separator: "\n").map(String.init) }
 
     /// By kind; with several servers, each server's own, under its name.
@@ -158,23 +234,60 @@ struct MacSearchView: View {
 
     private func search() async {
         let value = trimmedQuery
+        let revision = searchRevision
         error = nil
         guard !value.isEmpty, browse.hasServers else {
             results = SearchHits()
+            guesses = []
+            requestable = []
             isSearching = false
             return
         }
         isSearching = true
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
+        requestable = []
+        async let seerr = SeerrCatalog.search(value)
+        var libraryError: String?
         do {
-            results = try await SearchResults.search(value, providers: browse.searchProviders)
+            let hits = try await SearchResults.search(value, providers: browse.searchProviders)
+            guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
+            results = hits
         } catch {
             // A newer keystroke cancelled this request; the next task owns the state.
             if Task.isCancelled || isCancellationError(error) { return }
-            self.error = error.localizedDescription
+            guard revision == searchRevision, value == trimmedQuery else { return }
+            results = SearchHits()
+            libraryError = error.localizedDescription
         }
+        async let guessing: Void = findGuesses(value)
+        // Seerr answers on its own time; its section joins the results when it does.
+        let found = await seerr
+        guard !Task.isCancelled, revision == searchRevision, value == trimmedQuery else { return }
+        requestable = found
+        if SeerrCatalog.takeExpiryNotice() { showExpiry = true }
+        error = SeerrCatalog.searchError(libraryError, titles: found)
         isSearching = false
+        await guessing
+    }
+
+    /// Looks for the title `value` describes, when no title is named like it. Its section joins the
+    /// results when it is found.
+    private func findGuesses(_ value: String) async {
+        guard DescriptionSearch.isWanted(value, titles: results.titles) else {
+            guesses = []
+            return
+        }
+        isGuessing = true
+        defer { isGuessing = false }
+        var found = false
+        for await items in DescriptionSearch.shared.guesses(for: value, in: browse.searchProviders.map { .init(provider: $0) }) {
+            guard !Task.isCancelled, value == trimmedQuery else { return }
+            guesses = items
+            found = true
+            isGuessing = false
+        }
+        if !found, !Task.isCancelled { guesses = [] }
     }
 }
 

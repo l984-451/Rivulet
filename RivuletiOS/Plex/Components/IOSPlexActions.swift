@@ -56,7 +56,7 @@ private struct IOSPlexActionHost: ViewModifier {
     @EnvironmentObject private var plex: PlexSession
     @EnvironmentObject private var browse: BrowseStore
     @EnvironmentObject private var playback: IOSPlaybackController
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @State private var preparingID: String?
     @State private var pushed: MediaItem?
     @State private var failure: (title: String, message: String)?
@@ -74,7 +74,7 @@ private struct IOSPlexActionHost: ViewModifier {
                     guard IOSPlaybackGate.canPlay(item.ref) else { return }
                     playback.play(item, sourceID: sourceID, startOffset: start)
                 },
-                playQueue: playQueue,
+                playQueue: { playQueue($0, in: playback.touchedWindow) },
                 shuffleLibrary: { library, unwatchedOnly in
                     shuffle(providerID: library.providerID, itemID: library.id) {
                         try await $0.shuffleQueue(for: library, unwatchedOnly: unwatchedOnly)
@@ -155,12 +155,13 @@ private struct IOSPlexActionHost: ViewModifier {
         }
         guard serverIsKnown(item.ref) else { return }
         preparingID = item.ref.actionKey
+        let window = playback.touchedWindow
         Task {
             defer { preparingID = nil }
             do {
                 let target = try await plex.playableTarget(for: item.plexStub)
                 playback.play(try await plex.playback(
-                    for: target, fromBeginning: fromBeginning, version: sourceID.map(VersionChoice.source) ?? .best))
+                    for: target, fromBeginning: fromBeginning, version: sourceID.map(VersionChoice.source) ?? .best), in: window)
             } catch let error where isCancellationError(error) {
             } catch {
                 failure = (String(localized: "Couldn't Play"), error.localizedDescription)
@@ -177,13 +178,14 @@ private struct IOSPlexActionHost: ViewModifier {
         }
         guard serverIsKnown(ref) else { return }
         preparingID = extra.id
+        let window = playback.touchedWindow
         Task {
             defer { preparingID = nil }
             do {
                 var clip = PlexMetadata(ratingKey: extra.id, type: "clip", title: extra.title,
                                         duration: extra.duration.map { Int($0 * 1000) })
                 clip.serverID = ref.plexServerID
-                playback.play(try await plex.playback(for: clip))
+                playback.play(try await plex.playback(for: clip), in: window)
             } catch let error where isCancellationError(error) {
             } catch {
                 failure = (String(localized: "Couldn't Play"), error.localizedDescription)
@@ -195,10 +197,11 @@ private struct IOSPlexActionHost: ViewModifier {
     private func playProviderExtra(_ ref: MediaItemRef) {
         guard let provider = MediaProviderRegistry.shared.provider(for: ref.providerID) else { return }
         preparingID = ref.itemID
+        let window = playback.touchedWindow
         Task {
             defer { preparingID = nil }
             do {
-                playback.play(try await provider.fullDetail(for: ref).item)
+                playback.play(try await provider.fullDetail(for: ref).item, in: window)
             } catch let error where isCancellationError(error) {
             } catch {
                 failure = (String(localized: "Couldn't Play"), error.localizedDescription)
@@ -206,10 +209,10 @@ private struct IOSPlexActionHost: ViewModifier {
         }
     }
 
-    private func playQueue(_ queue: PlayQueue<MediaItem>) {
+    private func playQueue(_ queue: PlayQueue<MediaItem>, in window: String?) {
         guard IOSPlaybackGate.canPlay(queue.current.ref), preparingID == nil else { return }
         guard queue.current.ref.providerID.hasPrefix("plex:") else {
-            playback.play(queue.current, queue: queue.playlistQueue)
+            playback.play(queue.current, queue: queue.playlistQueue, in: window)
             return
         }
         guard serverIsKnown(queue.current.ref),
@@ -218,7 +221,7 @@ private struct IOSPlexActionHost: ViewModifier {
         Task {
             defer { preparingID = nil }
             do {
-                playback.play(try await plex.playback(for: plexQueue.current), queue: plexQueue)
+                playback.play(try await plex.playback(for: plexQueue.current), queue: plexQueue, in: window)
             } catch let error where isCancellationError(error) {
             } catch {
                 failure = (String(localized: "Couldn't Play"), error.localizedDescription)
@@ -232,12 +235,13 @@ private struct IOSPlexActionHost: ViewModifier {
                          _ load: @escaping @Sendable (any MediaProvider) async throws -> PlayQueue<MediaItem>?) {
         guard preparingID == nil, let provider = browse.provider(for: providerID) else { return }
         preparingID = IOSPlexActions.shuffleID(providerID: providerID, itemID: itemID)
+        let window = playback.touchedWindow
         Task {
             do {
                 let queue = try await load(provider)
                 // Cleared first: playQueue refuses while anything is preparing, and sets its own.
                 preparingID = nil
-                if let queue { playQueue(queue) }
+                if let queue { playQueue(queue, in: window) }
             } catch let error where isCancellationError(error) {
                 preparingID = nil
             } catch {
@@ -319,7 +323,7 @@ struct IOSPlexItemMenu: View {
     var showsDelete = true
     @Environment(\.plexActions) private var actions
     @EnvironmentObject private var browse: BrowseStore
-    @EnvironmentObject private var downloads: IOSDownloadCenter
+    @EnvironmentObject private var downloads: DownloadCenter
     @ObservedObject private var watchlist = PlexWatchlistService.shared
 
     private var canPlay: Bool { IOSPlaybackGate.canPlay(item.ref) }

@@ -52,7 +52,7 @@ struct MacHomeView: View {
         if browse.isLoadingContent {
             ProgressView()
         } else if let error = browse.contentError ?? browse.failedServers.first?.message {
-            MacErrorView(title: "Couldn't Load Home", message: error) { await browse.refresh() }
+            MacErrorView(title: "Couldn't Load Home", message: error, offersDownloads: true) { await browse.refresh() }
         } else {
             ContentUnavailableView("Nothing on Home Yet", systemImage: "rectangle.stack",
                                    description: Text("Pin a library to Home in Plex, then refresh."))

@@ -36,6 +36,11 @@ final class LiveGroupOrderTests: XCTestCase {
         XCTAssertEqual(LiveGroupOrder.titles(in: channels, sourceOrder: ["2", "1"]), ["News", "Sports", "Movies"])
     }
 
+    func test_sourceIdAbsentFromSourceOrder_sortsAfterOrderedSources() {
+        let channels = [ch("a", "Stray", source: "x", rank: 0), ch("b", "Known", source: "1", rank: 0)]
+        XCTAssertEqual(LiveGroupOrder.titles(in: channels, sourceOrder: ["1"]), ["Known", "Stray"])
+    }
+
     func test_noRanks_fallBackToListPosition_andBlanksDrop() {
         let channels = [ch("a", " Kids "), ch("b", ""), ch("c", nil), ch("d", "Adult"), ch("e", "Kids")]
         XCTAssertEqual(LiveGroupOrder.titles(in: channels), ["Kids", "Adult"])

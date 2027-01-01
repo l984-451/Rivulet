@@ -22,7 +22,7 @@ extension URLSession {
     func attestedData(for request: URLRequest) async throws -> (Data, URLResponse) {
         let client = AppAttestClient.shared
         let signed = await client.attest(request)
-        if client.isSupported && !AppAttestClient.isSigned(signed) {
+        if !AppAttestClient.isSigned(signed), await client.isSupported {
             throw URLError(.userAuthenticationRequired)
         }
         let (data, response) = try await self.data(for: signed)

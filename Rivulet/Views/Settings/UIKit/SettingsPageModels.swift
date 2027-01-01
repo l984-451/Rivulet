@@ -875,7 +875,15 @@ enum SettingsContent {
                                         prepare: { addSourceDraft = AddSourceDraft() })),
             SettingsRowItem(id: "seerrServer", title: "Seerr",
                             kind: .navigationAction(.seerr, value: { seerrServerValue }, prepare: beginSeerrEditing))
-        ] + iCloudRows
+        ] + dashboardRows + iCloudRows
+    }
+
+    /// What the signed-in servers play right now (#798), for a server's admin or owner.
+    private static var dashboardRows: [SettingsRowItem] {
+        guard ServerActivity.dashboardAvailable else { return [] }
+        return [SettingsRowItem(id: "serverDashboard", title: "Dashboard", kind: .action(destructive: false, handler: { vc in
+            vc.present(ServerDashboardViewController(), animated: true)
+        }))]
     }
 
     /// A build signed without iCloud (a free Apple ID) cannot sync, so it shows no iCloud rows.
@@ -1693,6 +1701,10 @@ enum SettingsContent {
             reload()
         case .cache:
             measureStorage(reload: reload)
+        case .servers:
+            Task { @MainActor in
+                if await ServerActivity.checkAccess(PersonalHomeRows.providers) { reload() }
+            }
         case .plex where PlexAuthManager.shared.isAuthenticated:
             loadPlexServers(reload: reload)
         case .liveTVFavorites where LiveTVDataStore.shared.channels.isEmpty:

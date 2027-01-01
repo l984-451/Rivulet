@@ -74,6 +74,21 @@ final class GuideEmbeddedPreview: ObservableObject {
     private var enginePlayer: AetherPlayer?
     /// The channel the engine player is (or was last asked to be) tuned to.
     private var tunedChannelID: String?
+    /// The channel focus last moved to. A focus move onto the SAME channel
+    /// must not cancel an in-flight load: cancelling it would leave
+    /// `tunedChannelID` set with nothing playing, and the settle's `tune()`
+    /// would skip the channel as "already tuned" — the fast-dial black box.
+    private var lastFocusChannelID: String?
+    /// Monotonic tune-generation token. Every `tune()` stamps a new one and
+    /// every load task captures it. Task cancellation is cooperative: a
+    /// superseded task's in-flight resolve/load may still complete or throw
+    /// on its own schedule, long after a newer tune owns the shared player.
+    /// Every side effect on shared state (the player, the keepalive, the
+    /// latches) is gated behind this token, so a stale task can never kill
+    /// the session of the tune that replaced it — without it, fast channel
+    /// dialing lets a stale `keepalive.stop()` or latch reset leave the box
+    /// permanently black.
+    private var tuneGeneration = 0
     /// Plex tuner keepalive for the current tune. Replaced with a fresh
     /// instance on handoff, so the guide's `stop()` never ends a session it
     /// gave away.
@@ -108,10 +123,20 @@ final class GuideEmbeddedPreview: ObservableObject {
                     suppressedChannelID: String?, artworkURL: URL? = nil) {
         tuneTask?.cancel()
         tuneTask = nil
-        tuneLoadTask?.cancel()
-        tuneLoadTask = nil
         futureTuneTask?.cancel()
         futureTuneTask = nil
+        // Only interrupt an in-flight LOAD when focus moved to a different
+        // channel (see `lastFocusChannelID`). Re-focusing the channel that is
+        // already tuning or playing must let its load finish.
+        if channel?.id != lastFocusChannelID {
+            lastFocusChannelID = channel?.id
+            tuneLoadTask?.cancel()
+            tuneLoadTask = nil
+            // Retire the cancelled tune's generation NOW, not when the settle
+            // task fires: a load completing in the interim must not publish
+            // state for the channel focus just left.
+            tuneGeneration += 1
+        }
         guard let channel else { return }
         if let suppressedChannelID, channel.id == suppressedChannelID { return }
         tuneTask = Task { @MainActor [weak self] in
@@ -183,6 +208,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneLoadTask = nil
         futureTuneTask?.cancel()
         futureTuneTask = nil
+        tuneGeneration += 1
         keepalive.stop()
         enginePlayer?.stop()
         enginePlayer = nil
@@ -194,9 +220,21 @@ final class GuideEmbeddedPreview: ObservableObject {
     }
 
     private func tune(to channel: UnifiedChannel, artworkURL: URL?) {
-        // Already on this channel: nothing to do, and re-tuning would drop
-        // the picture the user is watching.
-        guard channel.id != tunedChannelID else { return }
+        // Already on this channel with something playing or loading: nothing to
+        // do, and re-tuning would drop the picture the user is watching. The
+        // self-heal exception: the latch says "tuned" but NOTHING is playing
+        // and no load is in flight (a fast-dial cancellation once left the box
+        // black) — tune again instead of latching.
+        if channel.id == tunedChannelID {
+            guard player == nil, playingChannelID == nil, tuneLoadTask == nil else {
+                return
+            }
+        }
+        // Stamp this tune with a new generation: every side effect on shared
+        // state below is gated behind it, so a superseded task never touches
+        // what the newer tune owns.
+        tuneGeneration += 1
+        let generation = tuneGeneration
         tunedChannelID = channel.id
         // The new channel is not yet playing: the info bar's band fades out
         // until this tune's stream starts (the bar fades it back in).
@@ -219,20 +257,28 @@ final class GuideEmbeddedPreview: ObservableObject {
                 resolved = try await LiveTVDataStore.shared.resolveStreamURL(for: channel)
             } catch {
                 // A failed tune must not latch: a later focus revisit retries.
-                if self.tunedChannelID == channel.id {
+                // Only while this tune is still the latest generation.
+                if self.tuneGeneration == generation {
                     self.tunedChannelID = nil
                     self.loadingArtworkURL = nil
                 }
                 return
             }
-            guard !Task.isCancelled, self.tunedChannelID == channel.id else {
-                // Superseded mid-resolve: release whatever it tuned.
-                if let resolved {
+            guard !Task.isCancelled, self.tuneGeneration == generation,
+                  self.tunedChannelID == channel.id else {
+                // Superseded mid-resolve: release whatever it tuned. When the
+                // superseding tune is for the SAME channel, keep the grab:
+                // `release` reports the session stopped server-side, and the
+                // resolve may have handed back the very session URL the newer
+                // tune is about to play.
+                if let resolved, self.tunedChannelID != channel.id {
                     PlexLiveTimelineKeepalive.release(resolved, sourceID: channel.sourceId)
                 }
                 return
             }
-            guard let url = resolved else { return }
+            guard let url = resolved else {
+                return
+            }
 
             // Start the keepalive before the load, or a failed load leaves a
             // Plex grab held for 300s (same order as the multiview slots).
@@ -246,16 +292,24 @@ final class GuideEmbeddedPreview: ObservableObject {
                                           forceEngineDemux: forceEngineDemux,
                                           role: .multiviewSlot)
             } catch {
-                self.keepalive.stop()
-                if self.tunedChannelID == channel.id {
+                // Only the latest generation may tear down shared state: a
+                // superseded task must not stop the keepalive (or reset the
+                // latch) of the tune that replaced it.
+                if self.tuneGeneration == generation {
+                    self.keepalive.stop()
                     self.tunedChannelID = nil
                     self.loadingArtworkURL = nil
+                } else if let resolved, self.tunedChannelID != channel.id {
+                    // A different channel owns the box now: release this tune's
+                    // grab so the server does not hold it for 300s.
+                    PlexLiveTimelineKeepalive.release(resolved, sourceID: channel.sourceId)
                 }
                 return
             }
-            guard self.tunedChannelID == channel.id else {
-                // Replaced by a newer tune while loading.
-                player.stop()
+            guard self.tuneGeneration == generation else {
+                // Replaced by a newer tune while loading. The newer tune owns
+                // the shared player and keepalive: do NOT stop them here (that
+                // was the other half of the black-box latch).
                 return
             }
             player.setMuted(false)
@@ -280,6 +334,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneLoadTask = nil
         futureTuneTask?.cancel()
         futureTuneTask = nil
+        tuneGeneration += 1
         // Only a COMPLETED tune may be handed off: `self.player` is set the
         // moment the load succeeds. Handing off a still-loading engine player
         // would gift the full-screen player a surface that never paints — its
@@ -315,6 +370,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneLoadTask = nil
         futureTuneTask?.cancel()
         futureTuneTask = nil
+        tuneGeneration += 1
         // Only one tuner at a time: whatever was previewing before yields.
         enginePlayer?.stop()
         keepalive.stop()
@@ -339,6 +395,7 @@ final class GuideEmbeddedPreview: ObservableObject {
         tuneLoadTask = nil
         futureTuneTask?.cancel()
         futureTuneTask = nil
+        tuneGeneration += 1
         keepalive.stop()
         enginePlayer?.stop()
         enginePlayer = nil

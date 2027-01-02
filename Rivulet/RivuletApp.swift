@@ -80,6 +80,7 @@ struct RivuletApp: App {
         }
         JellyfinSession.onWillSwitchUser = stopMusicForUserSwitch
         EmbySession.onWillSwitchUser = stopMusicForUserSwitch
+        XtreamVODWiring.install()
         OtherServerKind.installLiveSessionClosers()
         PlexUserProfileManager.onProfileChanged = {
             // The queue reports progress with whichever token is current.

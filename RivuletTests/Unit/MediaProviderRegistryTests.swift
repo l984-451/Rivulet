@@ -170,4 +170,17 @@ final class MediaProviderRegistryTests: XCTestCase {
         XCTAssertFalse(PlexAuthManager.urlBelongs(saved, to: test), "same host, other port: another server")
         XCTAssertTrue(PlexAuthManager.urlBelongs("http://192.168.1.140:32400", to: angel), "raw address of the same connection")
     }
+
+    func test_xtreamVODProvider_registersAsSecondary_andLeavesOnRepopulate() {
+        let registry = MediaProviderRegistry()
+        let provider = StubMediaProvider(id: "xtream:panel", kind: .xtream)
+        registry.populate(plexServerURL: nil, plexToken: nil, plexMachineID: nil, plexName: "Plex",
+                          xtreamVOD: [provider])
+        XCTAssertEqual(registry.provider(for: "xtream:panel")?.id, "xtream:panel")
+        XCTAssertTrue(registry.secondaryProviders.contains { $0.id == "xtream:panel" })
+
+        registry.populate(plexServerURL: nil, plexToken: nil, plexMachineID: nil, plexName: "Plex")
+        XCTAssertNil(registry.provider(for: "xtream:panel"))
+        XCTAssertFalse(registry.secondaryProviders.contains { $0.id == "xtream:panel" })
+    }
 }

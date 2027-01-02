@@ -446,6 +446,10 @@ enum SettingsDescriptorStore {
             icon: "tv.and.mediabox",
             description: "Shows this server's channels in Live TV."
         ),
+        "src_xtreamVOD": SettingDescriptor(
+            icon: "film.stack",
+            description: "The provider's films and series, as Movies and TV Shows libraries in the sidebar and on Home. Off leaves only its channels."
+        ),
         "src_showInLiveTV": SettingDescriptor(
             icon: "tv.and.mediabox",
             description: "Shows this server's channels in Live TV."

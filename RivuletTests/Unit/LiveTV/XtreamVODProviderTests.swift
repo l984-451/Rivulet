@@ -152,7 +152,7 @@ final class XtreamVODProviderTests: XCTestCase {
                               addedAt: nil, containerExtension: "mkv"),
                 of: XtreamSeries(id: "70", name: "S", categoryId: nil, coverURL: nil, backdropURL: nil, plot: nil,
                                  genre: nil, rating: nil, year: nil, updatedAt: nil),
-                provider: source, records: [:])
+                provider: source, state: .init())
             item.userState = MediaUserState(isPlayed: played, viewOffset: offset, isFavorite: false, lastViewedAt: nil)
             return item
         }
@@ -162,6 +162,19 @@ final class XtreamVODProviderTests: XCTestCase {
     }
 
     // MARK: - Cache
+
+    func test_savingAList_removesTheCopiesOlderBuildsLeft() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let safe = String(source.map { $0.isLetter || $0.isNumber ? $0 : "_" })
+        let old = ["movies", "movies-v2", "movies-v3"].map { directory.appending(component: "\(safe)-\($0).json") }
+        for url in old { try Data("old".utf8).write(to: url) }
+        let provider = provider()
+        let movies = try await provider.libraries()[0]
+        _ = try await provider.items(in: movies, sort: .titleAsc, page: Page(offset: 0, limit: 5))
+        for url in old { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), url.lastPathComponent) }
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertTrue(names.contains("\(safe)-movies-v4.json"))
+    }
 
     func test_lists_areFetchedOnce_thenReadFromDisk_andAStaleCopyOutlivesAFailure() async throws {
         let first = provider()
@@ -182,7 +195,7 @@ final class XtreamVODProviderTests: XCTestCase {
         XCTAssertTrue(XtreamVODCatalog.isFresh(Date().addingTimeInterval(-3600)))
         XCTAssertFalse(XtreamVODCatalog.isFresh(Date().addingTimeInterval(-2 * 86400)))
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .first { $0.lastPathComponent.hasSuffix("-movies.json") })
+            .first { $0.lastPathComponent.contains("-movies") })
         var stale = try JSONDecoder().decode(XtreamVODLists<XtreamMovie>.self, from: Data(contentsOf: file))
         stale.fetchedAt = Date().addingTimeInterval(-2 * 86400)
         try JSONEncoder().encode(stale).write(to: file)
@@ -240,6 +253,11 @@ final class XtreamVODProviderTests: XCTestCase {
         let episode = try await provider.resolveStream(for: ref(.episode(seriesID: "70", episodeID: "702")),
                                                        sourceID: nil, maxBitrate: nil)
         XCTAssertEqual(episode.source.streamURL?.absoluteString, "http://panel.example:8080/series/user/pass/702.mkv")
+
+        // Once played, a listed film knows its length (Continue Watching's progress bar).
+        try await provider.updateProgress(ref(.movie("10")), position: 600)
+        let listed = try await provider.continueWatching(limit: 5).first { $0.title == "Heat" }
+        XCTAssertEqual(listed?.runtime, 10200)
     }
 
     func test_watchState_continueWatching_andMarkingASeries() async throws {
@@ -255,12 +273,65 @@ final class XtreamVODProviderTests: XCTestCase {
         let continuing = try await provider.continueWatching(limit: 10)
         XCTAssertEqual(Set(continuing.map(\.title)), ["The Target", "Up"])
         XCTAssertEqual(continuing.first { $0.title == "The Target" }?.userState.viewOffset, 1200)
+        XCTAssertEqual(continuing.first { $0.title == "The Target" }?.runtime, 3600)
 
         try await provider.markPlayed(ref(.series("70")))
         let episodes = try await provider.allEpisodes(of: ref(.series("70")))
         XCTAssertTrue(episodes.allSatisfy(\.userState.isPlayed))
         let after = try await provider.continueWatching(limit: 10)
         XCTAssertEqual(after.map(\.title), ["Up"])
+    }
+
+    func test_continueWatching_oneEpisodePerSeries_andRemovingTakesTheSeriesOff() async throws {
+        let provider = provider()
+        try await provider.updateProgress(ref(.episode(seriesID: "70", episodeID: "701")), position: 600)
+        try await Task.sleep(for: .milliseconds(10))
+        try await provider.updateProgress(ref(.episode(seriesID: "70", episodeID: "702")), position: 700)
+        try await provider.updateProgress(ref(.movie("11")), position: 600)
+
+        let continuing = try await provider.continueWatching(limit: 10)
+        // The episode watched last stands for its series.
+        XCTAssertEqual(Set(continuing.map(\.title)), ["The Detail", "Up"])
+        let episode = try XCTUnwrap(continuing.first { $0.kind == .episode })
+        XCTAssertTrue(provider.canRemoveFromContinueWatching(episode))
+
+        try await provider.removeFromContinueWatching(episode)
+        // The older episode does not take its place.
+        let afterEpisode = try await provider.continueWatching(limit: 10)
+        XCTAssertEqual(afterEpisode.map(\.title), ["Up"])
+        let film = try XCTUnwrap(continuing.first { $0.kind == .movie })
+        try await provider.removeFromContinueWatching(film)
+        let afterFilm = try await provider.continueWatching(limit: 10)
+        XCTAssertTrue(afterFilm.isEmpty)
+        // Removed, not watched.
+        let records = await MainActor.run { store.records.values.map(\.watched) }
+        XCTAssertFalse(records.contains(true))
+    }
+
+    func test_favorites_markedOnTheDevice_listedByTitle_andRowsOnTheLibraryPage() async throws {
+        let provider = provider()
+        let movies = try await provider.libraries()[0]
+        try await provider.setFavorite(true, for: ref(.movie("11")))
+        try await provider.setFavorite(true, for: ref(.movie("10")))
+        try await provider.setFavorite(true, for: ref(.series("70")))
+        let favorites = try await provider.favorites(in: movies, limit: 10)
+        XCTAssertEqual(favorites.map(\.title), ["Heat", "Up"])
+        XCTAssertTrue(favorites.allSatisfy(\.userState.isFavorite))
+        let detail = try await provider.fullDetail(for: ref(.series("70")))
+        XCTAssertTrue(detail.item.userState.isFavorite)
+
+        try await provider.updateProgress(ref(.movie("12")), position: 600)
+        let rows = try await provider.hubs(in: movies)
+        XCTAssertEqual(rows.map(\.id), ["movies.continueWatching", "movies.favorites", "movies.recentlyAdded"])
+        XCTAssertEqual(rows[0].items.map(\.title), ["1917"])
+
+        try await provider.setFavorite(false, for: ref(.movie("11")))
+        let after = try await provider.favorites(in: movies, limit: 10)
+        XCTAssertEqual(after.map(\.title), ["Heat"])
+        do {
+            try await provider.setFavorite(true, for: ref(.episode(seriesID: "70", episodeID: "701")))
+            XCTFail("an episode is not a favorite")
+        } catch {}
     }
 
     func test_search_findsFilmsAndSeries() async throws {

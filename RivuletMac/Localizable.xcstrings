@@ -25589,6 +25589,7 @@
         }
       }
     },
+    "Movies and TV Shows" : {},
     "Movies, Shows, and Episodes" : {
       "localizations" : {
         "de" : {
@@ -35786,6 +35787,7 @@
         }
       }
     },
+    "The provider's films and series appear as Movies and TV Shows libraries. Off leaves only its channels." : {},
     "The server" : {
       "localizations" : {
         "de" : {

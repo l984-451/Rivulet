@@ -33,6 +33,9 @@ nonisolated struct XtreamMovie: Sendable, Equatable, Codable {
     let year: Int?
     /// The file's container, which is also the stream URL's extension.
     let containerExtension: String
+    /// The tags the panel put before the name ("NL", "FR-4K"): one film is often listed once
+    /// per language, and this tells the copies apart.
+    var tag: String? = nil
 }
 
 /// A film's details from `get_vod_info`.
@@ -61,6 +64,8 @@ nonisolated struct XtreamSeries: Sendable, Equatable, Codable {
     let rating: Double?
     let year: Int?
     let updatedAt: Date?
+    /// As on `XtreamMovie`.
+    var tag: String? = nil
 }
 
 nonisolated struct XtreamSeason: Sendable, Equatable {
@@ -167,15 +172,18 @@ extension XtreamService {
     nonisolated static func movies(from json: Any) -> [XtreamMovie] {
         list(json).compactMap { entry in
             guard let id = string(entry["stream_id"]),
-                  let name = string(entry["name"]), !isSectionHeader(name) else { return nil }
+                  let listed = string(entry["name"]), !isSectionHeader(listed) else { return nil }
+            let (bare, tags) = splitTags(listed)
+            let (name, nameYear) = splitYear(bare)
             return XtreamMovie(
                 id: id, name: name,
                 categoryId: string(entry["category_id"]),
                 posterURL: url(entry["stream_icon"]),
                 rating: rating(entry),
                 addedAt: date(entry["added"]),
-                year: year(entry["year"]) ?? year(entry["releaseDate"]) ?? year(entry["release_date"]),
-                containerExtension: string(entry["container_extension"]) ?? "mp4")
+                year: year(entry["year"]) ?? year(entry["releaseDate"]) ?? year(entry["release_date"]) ?? nameYear,
+                containerExtension: string(entry["container_extension"]) ?? "mp4",
+                tag: tags.isEmpty ? nil : tags.joined(separator: " "))
         }
     }
 
@@ -199,7 +207,9 @@ extension XtreamService {
     nonisolated static func series(from json: Any) -> [XtreamSeries] {
         list(json).compactMap { entry in
             guard let id = string(entry["series_id"]),
-                  let name = string(entry["name"]), !isSectionHeader(name) else { return nil }
+                  let listed = string(entry["name"]), !isSectionHeader(listed) else { return nil }
+            let (bare, tags) = splitTags(listed)
+            let (name, nameYear) = splitYear(bare)
             return XtreamSeries(
                 id: id, name: name,
                 categoryId: string(entry["category_id"]),
@@ -208,8 +218,9 @@ extension XtreamService {
                 plot: string(entry["plot"]),
                 genre: string(entry["genre"]),
                 rating: rating(entry),
-                year: year(entry["year"]) ?? year(entry["releaseDate"]) ?? year(entry["release_date"]),
-                updatedAt: date(entry["last_modified"]))
+                year: year(entry["year"]) ?? year(entry["releaseDate"]) ?? year(entry["release_date"]) ?? nameYear,
+                updatedAt: date(entry["last_modified"]),
+                tag: tags.isEmpty ? nil : tags.joined(separator: " "))
         }
     }
 
@@ -259,6 +270,77 @@ extension XtreamService {
     }
 
     // MARK: Field helpers
+
+    /// The title a viewer reads: without the language or quality tags panels put in front
+    /// ("┃NL┃ ", "┃FR-4K┃", "[EN] ", "NL | ", "┃NL " with its closing bar missing), and with
+    /// single spaces. Never a colon, which titles use ("CSI: Miami"). The category already says
+    /// the language. A name that is only tags keeps them.
+    nonisolated static func cleanName(_ name: String) -> String { splitTags(name).name }
+
+    /// `cleanName` with the tags it left out, each without its bars ("NL", "FR-4K").
+    nonisolated static func splitTags(_ name: String) -> (name: String, tags: [String]) {
+        var rest = Substring(name)
+        var tags: [String] = []
+        let tag = #"^\s*(?:┃[^┃|\n]{1,20}[┃|]|┃[A-Z]{2,5}(?=\s)|\|\s*[A-Z0-9+-]{2,8}\s*[┃|]|\[[A-Z]{2}\]|[A-Z]{2,4}(?:-[A-Z0-9]{2,4})?\s*[┃|])\s*"#
+        while let match = rest.range(of: tag, options: .regularExpression), match.upperBound < rest.endIndex {
+            let text = rest[match].trimmingCharacters(in: CharacterSet(charactersIn: "┃|[]").union(.whitespaces))
+            if !text.isEmpty { tags.append(text) }
+            rest = rest[match.upperBound...]
+        }
+        let single = rest.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return single.isEmpty ? (name, []) : (single, tags)
+    }
+
+    /// A year many panels put at the end of the name instead of in a field ("White Chicks - 2004",
+    /// "Wildschut (1985)"): the name without it, and the year. A name that is only a year keeps it.
+    nonisolated static func splitYear(_ name: String) -> (name: String, year: Int?) {
+        if let release = splitReleaseName(name) { return release }
+        let patterns = [#"\s*[-–|]\s*((?:19|20)\d\d)\s*$"#, #"\s*\(((?:19|20)\d\d)\)(?:\s*\([A-Za-z]{2,8}\))?\s*$"#]
+        for pattern in patterns {
+            guard let match = name.range(of: pattern, options: .regularExpression) else { continue }
+            let rest = name[..<match.lowerBound].trimmingCharacters(in: .whitespaces)
+            let digits = name[match].filter(\.isNumber)
+            guard !rest.isEmpty, let year = Int(digits), year <= Calendar.current.component(.year, from: Date()) + 1 else {
+                continue
+            }
+            return (rest, year)
+        }
+        return (name, nil)
+    }
+
+    /// A raw release file name, which panels list before they fill in the film's details
+    /// ("lights.out.2024.1080p.web.h264-cbfm"): the words up to the year or the first quality
+    /// marker, title-cased ("Lights Out"), and the year. nil for an ordinary name, which has
+    /// spaces, or one with no marker to cut at ("S.W.A.T.").
+    nonisolated static func splitReleaseName(_ name: String) -> (name: String, year: Int?)? {
+        guard !name.contains(where: \.isWhitespace), name.contains(where: { $0 == "." || $0 == "_" }) else { return nil }
+        let words = name.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
+        let latest = Calendar.current.component(.year, from: Date()) + 1
+        func year(_ word: String) -> Int? {
+            guard word.count == 4, let value = Int(word), (1900...latest).contains(value) else { return nil }
+            return value
+        }
+        func isMarker(_ word: String) -> Bool {
+            let head = word.lowercased().split(separator: "-").first.map(String.init) ?? ""
+            return releaseMarkers.contains(head) || head.range(of: #"^\d{3,4}[pi]$"#, options: .regularExpression) != nil
+        }
+        guard let cut = words.indices.dropFirst().first(where: { year(words[$0]) != nil || isMarker(words[$0]) })
+        else { return nil }
+        let title = words[..<cut].enumerated().map { index, word -> String in
+            guard word == word.lowercased() else { return word }
+            if index > 0, releaseSmallWords.contains(word) { return word }
+            return word.prefix(1).uppercased() + word.dropFirst()
+        }
+        return (title.joined(separator: " "), year(words[cut]))
+    }
+
+    private nonisolated static let releaseMarkers: Set<String> = [
+        "4k", "uhd", "hdr", "web", "webrip", "webdl", "web-dl", "bluray", "blu-ray", "brrip", "bdrip", "dvdrip",
+        "hdtv", "hdrip", "x264", "x265", "h264", "h265", "hevc", "remux", "proper", "repack", "internal",
+    ]
+    private nonisolated static let releaseSmallWords: Set<String> = [
+        "a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with",
+    ]
 
     private nonisolated static func list(_ json: Any) -> [[String: Any]] {
         json as? [[String: Any]] ?? []

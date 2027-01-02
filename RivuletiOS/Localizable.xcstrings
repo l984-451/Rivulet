@@ -23605,6 +23605,7 @@
         }
       }
     },
+    "Movies and TV Shows" : {},
     "Movies and episodes you download appear here, ready to watch offline." : {
       "localizations" : {
         "de" : {
@@ -34867,6 +34868,7 @@
         }
       }
     },
+    "The provider's films and series appear as Movies and TV Shows libraries. Off leaves only its channels." : {},
     "The server" : {
       "localizations" : {
         "de" : {

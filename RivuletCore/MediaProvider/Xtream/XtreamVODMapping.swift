@@ -64,13 +64,21 @@ nonisolated enum XtreamVODLibrary: String, Sendable, CaseIterable {
 }
 
 nonisolated enum XtreamVODMapping {
-    /// The watch state a list is mapped with: each title's record, by `XtreamWatchProgressStore` key.
-    typealias Records = [String: XtreamWatchRecord]
+    /// The device's state a list is mapped with: each title's record and the favorites,
+    /// by `XtreamWatchProgressStore` key.
+    struct State: Sendable {
+        var records: [String: XtreamWatchRecord] = [:]
+        var favorites: Set<String> = []
+    }
 
     // MARK: Watch-state keys
 
     static func movieKey(source: String, movieID: String) -> String {
         XtreamWatchProgressStore.key(source: source, kind: .movie, id: movieID)
+    }
+
+    static func seriesKey(source: String, seriesID: String) -> String {
+        XtreamWatchProgressStore.key(source: source, kind: .series, id: seriesID)
     }
 
     /// An episode's id is unique on the panel, but its series is what Continue Watching needs.
@@ -98,35 +106,41 @@ nonisolated enum XtreamVODMapping {
         }
     }
 
-    static func userState(_ record: XtreamWatchRecord?) -> MediaUserState {
+    static func userState(_ record: XtreamWatchRecord?, favorite: Bool = false) -> MediaUserState {
         MediaUserState(isPlayed: record?.watched ?? false, viewOffset: record?.position ?? 0,
-                       isFavorite: false, lastViewedAt: record?.updatedAt)
+                       isFavorite: favorite, lastViewedAt: record?.updatedAt)
     }
 
     // MARK: Items
 
-    static func item(_ movie: XtreamMovie, provider: String, records: Records) -> MediaItem {
-        MediaItem(
+    static func item(_ movie: XtreamMovie, provider: String, state: State) -> MediaItem {
+        let key = movieKey(source: provider, movieID: movie.id)
+        return MediaItem(
             ref: MediaItemRef(providerID: provider, itemID: XtreamVODID.movie(movie.id).itemID),
             kind: .movie, title: movie.name, sortTitle: nil, overview: nil, year: movie.year,
-            runtime: nil,
+            // Lists carry no length; the player noted it on the device once the film played,
+            // which is what a progress bar and the time left need.
+            runtime: state.records[key]?.duration,
             parentRef: nil, grandparentRef: nil, episodeNumber: nil, seasonNumber: nil, childProgress: nil,
-            userState: userState(records[movieKey(source: provider, movieID: movie.id)]),
+            userState: userState(state.records[key], favorite: state.favorites.contains(key)),
             artwork: MediaArtwork(poster: movie.posterURL, backdrop: nil, thumbnail: movie.posterURL, logo: nil),
             parentArtwork: nil, grandparentArtwork: nil,
+            // The poster's edition badge tells a film's language copies apart.
+            editionTitle: movie.tag,
             libraryID: XtreamVODLibrary.movies.rawValue)
     }
 
-    static func item(_ series: XtreamSeries, provider: String) -> MediaItem {
+    static func item(_ series: XtreamSeries, provider: String, state: State = State()) -> MediaItem {
         MediaItem(
             ref: MediaItemRef(providerID: provider, itemID: XtreamVODID.series(series.id).itemID),
             kind: .show, title: series.name, sortTitle: nil, overview: series.plot, year: series.year,
             runtime: nil,
             parentRef: nil, grandparentRef: nil, episodeNumber: nil, seasonNumber: nil, childProgress: nil,
-            userState: userState(nil),
+            userState: userState(nil, favorite: state.favorites.contains(seriesKey(source: provider, seriesID: series.id))),
             artwork: MediaArtwork(poster: series.coverURL, backdrop: series.backdropURL,
                                   thumbnail: series.coverURL, logo: nil),
             parentArtwork: nil, grandparentArtwork: nil,
+            editionTitle: series.tag,
             genres: genres(series.genre),
             libraryID: XtreamVODLibrary.series.rawValue)
     }
@@ -149,14 +163,27 @@ nonisolated enum XtreamVODMapping {
             libraryID: XtreamVODLibrary.series.rawValue)
     }
 
+    /// An episode's own title, as panels send it ("| LINGO | Breaking Bad - S01E01 - Pilot"):
+    /// without the tags in front and the show and number before it ("Pilot"). nil when nothing
+    /// else is left, so the row reads "Episode 1".
+    static func episodeTitle(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        var title = XtreamService.cleanName(raw)
+        let numbered = #"^(?:.*?[\s\-–|:.]+)?S\d{1,3}\s*[\.\-]?\s*E\d{1,4}(?:\s*[\-–|:.]\s*|\s+|$)"#
+        if let match = title.range(of: numbered, options: [.regularExpression, .caseInsensitive]) {
+            title = String(title[match.upperBound...]).trimmingCharacters(in: .whitespaces)
+        }
+        return title.isEmpty ? nil : title
+    }
+
     static func item(_ episode: XtreamEpisode, of series: XtreamSeries, provider: String,
-                     records: Records) -> MediaItem {
+                     state: State) -> MediaItem {
         let showRef = MediaItemRef(providerID: provider, itemID: XtreamVODID.series(series.id).itemID)
         let seasonRef = MediaItemRef(providerID: provider,
                                      itemID: XtreamVODID.season(seriesID: series.id, number: episode.season).itemID)
         let seriesArt = MediaArtwork(poster: series.coverURL, backdrop: series.backdropURL,
                                      thumbnail: series.coverURL, logo: nil)
-        let title = episode.title.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Episode \(episode.number)")
+        let title = episodeTitle(episode.title) ?? String(localized: "Episode \(episode.number)")
         return MediaItem(
             ref: MediaItemRef(providerID: provider,
                               itemID: XtreamVODID.episode(seriesID: series.id, episodeID: episode.id).itemID),
@@ -164,7 +191,7 @@ nonisolated enum XtreamVODMapping {
             runtime: episode.duration,
             parentRef: seasonRef, grandparentRef: showRef, seriesTitle: series.name,
             episodeNumber: episode.number, seasonNumber: episode.season, childProgress: nil,
-            userState: userState(records[episodeKey(source: provider, seriesID: series.id, episodeID: episode.id)]),
+            userState: userState(state.records[episodeKey(source: provider, seriesID: series.id, episodeID: episode.id)]),
             artwork: MediaArtwork(poster: series.coverURL, backdrop: series.backdropURL,
                                   thumbnail: episode.imageURL ?? series.backdropURL ?? series.coverURL, logo: nil),
             parentArtwork: seriesArt, grandparentArtwork: seriesArt,
@@ -268,19 +295,25 @@ nonisolated enum XtreamVODMapping {
 
     /// Titles whose every query word starts a word of the name, or appears in it; word starts first.
     static func search<T>(_ query: String, in values: [T], name: (T) -> String, limit: Int) -> [T] {
+        search(query, in: values.map { LiveChannelSearch.normalized(name($0)) }, limit: limit).map { values[$0] }
+    }
+
+    /// The same over names already normalized (`LiveChannelSearch.normalized`), as positions:
+    /// a large panel keeps them, rather than folding every name on every keystroke.
+    static func search(_ query: String, in normalized: [String], limit: Int) -> [Int] {
         let tokens = LiveChannelSearch.normalized(query).split(separator: " ")
         guard !tokens.isEmpty else { return [] }
-        var starts: [T] = []
-        var anywhere: [T] = []
-        for value in values {
-            let normalized = LiveChannelSearch.normalized(name(value))
-            let words = normalized.split(separator: " ")
+        var starts: [Int] = []
+        var anywhere: [Int] = []
+        for (index, name) in normalized.enumerated() {
+            guard tokens.allSatisfy({ name.contains($0) }) else { continue }
+            let words = name.split(separator: " ")
             if tokens.allSatisfy({ token in words.contains { $0.hasPrefix(token) } }) {
-                starts.append(value)
-            } else if tokens.allSatisfy({ normalized.contains($0) }) {
-                anywhere.append(value)
+                starts.append(index)
+                if starts.count >= limit { break }
+            } else if anywhere.count < limit {
+                anywhere.append(index)
             }
-            if starts.count >= limit { break }
         }
         return Array((starts + anywhere).prefix(limit))
     }

@@ -51,6 +51,13 @@ struct IOSAccountView: View {
                     } label: {
                         Label("Playback", systemImage: "play.rectangle")
                     }
+                    if XtreamVODSources.offersLanguages() {
+                        NavigationLink {
+                            IOSContentLanguagesView()
+                        } label: {
+                            Label("Content Languages", systemImage: "globe")
+                        }
+                    }
                     NavigationLink {
                         IOSMusicSettingsView()
                     } label: {

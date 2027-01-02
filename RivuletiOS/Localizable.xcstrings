@@ -955,6 +955,7 @@
         }
       }
     },
+    "Africa" : {},
     "Album" : {
       "localizations" : {
         "de" : {
@@ -1193,6 +1194,7 @@
         }
       }
     },
+    "All Languages" : {},
     "All Time" : {
       "localizations" : {
         "de" : {
@@ -1433,6 +1435,7 @@
         }
       }
     },
+    "Asia" : {},
     "Aspect Ratio" : {
       "localizations" : {
         "de" : {
@@ -2513,6 +2516,7 @@
         }
       }
     },
+    "Content Languages" : {},
     "Converting for Your TV" : {
       "localizations" : {
         "de" : {
@@ -3699,6 +3703,8 @@
         }
       }
     },
+    "Every copy of every title, as the provider lists them." : {},
+    "Ex-Yugoslav" : {},
     "Favorite Albums" : {
       "localizations" : {
         "de" : {
@@ -3925,6 +3931,7 @@
         }
       }
     },
+    "For IPTV films and series listed once per language. Each title shows once, in the first of your languages it has. Plex, Jellyfin and Emby follow Audio Language." : {},
     "Format" : {
       "localizations" : {
         "de" : {
@@ -4119,6 +4126,7 @@
         }
       }
     },
+    "International" : {},
     "Languages" : {
       "localizations" : {
         "de" : {
@@ -4399,6 +4407,7 @@
         }
       }
     },
+    "Loading Languages…" : {},
     "Map" : {
       "localizations" : {
         "de" : {
@@ -4707,6 +4716,9 @@
         }
       }
     },
+    "Multi" : {},
+    "Multi first, then your device's languages, then English." : {},
+    "Multilingual" : {},
     "Muxed" : {
       "localizations" : {
         "de" : {
@@ -4969,6 +4981,7 @@
         }
       }
     },
+    "Original Version" : {},
     "Partially Available" : {
       "localizations" : {
         "de" : {
@@ -6007,6 +6020,7 @@
         }
       }
     },
+    "Restore Defaults" : {},
     "Rivulet couldn't find this title on your servers." : {
       "localizations" : {
         "de" : {
@@ -9121,6 +9135,7 @@
         }
       }
     },
+    "Your IPTV provider lists films and series once per language. Each title shows once, in the first of your languages it has. Plex, Jellyfin and Emby list a title once with all its languages: Audio Language and Subtitle Language choose there." : {},
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {

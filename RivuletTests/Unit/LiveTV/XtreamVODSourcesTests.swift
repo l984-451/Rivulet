@@ -27,4 +27,23 @@ final class XtreamVODSourcesTests: XCTestCase {
         XCTAssertEqual(changes, 2)
         XCTAssertEqual(defaults.stringArray(forKey: XtreamVODSources.disabledKey), [])
     }
+
+    func test_contentLanguagesAreCentral_andPersist() {
+        let suite = "XtreamVODSourcesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            XtreamVODSources.onChanged = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        var changes = 0
+        XtreamVODSources.onChanged = { changes += 1 }
+        let chosen = XtreamVODLanguages(origins: ["MULTI", "NL", "GB"])
+        XtreamVODSources.setLanguages(chosen, defaults: defaults)
+        XCTAssertEqual(XtreamVODSources.languages(defaults: defaults), chosen)
+        XCTAssertEqual(XtreamVODSources.shownLanguages(defaults: defaults), chosen)
+        XCTAssertEqual(changes, 1)
+        XtreamVODSources.setLanguages(.everything, defaults: defaults)
+        XCTAssertTrue(XtreamVODSources.languages(defaults: defaults).showsEverything)
+        XCTAssertEqual(changes, 2)
+    }
 }

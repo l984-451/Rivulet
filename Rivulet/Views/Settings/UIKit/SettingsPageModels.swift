@@ -214,6 +214,7 @@ enum SettingsContent {
         case .iptv:        return iptv
         case .liveTVSourceDetail: return liveTVSourceDetail
         case .liveTVFavorites: return liveTVFavorites
+        case .xtreamLanguages: return xtreamLanguages
         case .addLiveTVSource:  return addLiveTVSource
         case .addXtream:        return addXtream
         case .addDispatcharr:   return addDispatcharr
@@ -446,9 +447,15 @@ enum SettingsContent {
     // MARK: Root
 
     private static var root: [SettingsRowItem] {
-        [
+        var rows = [
             SettingsRowItem(id: "cat_appearance", title: "Appearance", kind: .navigation(.appearance)),
             SettingsRowItem(id: "cat_playback",   title: "Playback",   kind: .navigation(.playback)),
+        ]
+        if XtreamVODSources.offersLanguages() {
+            rows.append(SettingsRowItem(id: "src_vodLanguages", title: "Content Languages", kind: .navigationValue(
+                .xtreamLanguages, value: { XtreamVODSources.languages().summary })))
+        }
+        return rows + [
             SettingsRowItem(id: "cat_servers",    title: "Servers",    kind: .navigation(.servers)),
             SettingsRowItem(id: "cat_liveTV",     title: "Live TV",    kind: .navigation(.liveTV)),
             SettingsRowItem(id: "cat_music",      title: "Music",      kind: .navigation(.music)),
@@ -809,6 +816,40 @@ enum SettingsContent {
             toggle("liveTVSearchDescriptions", "Search Descriptions",
                    key: LiveProgramSearch.Fields.descriptionsKey, default: false),
         ]
+    }
+
+    /// The film and series languages of every Xtream source. The chosen languages
+    /// are ordered by preference; the first one a title has supplies its copy.
+    private static var xtreamLanguages: [SettingsRowItem] {
+        let current = XtreamVODSources.languages()
+        let available = XtreamVODSources.allAvailableOrigins
+        let counts = Dictionary(XtreamVODLanguages.languageCounts(available).map { ($0.language, $0.count) },
+                                uniquingKeysWith: { first, _ in first })
+        var rows = [SettingsRowItem(id: "lang_all", title: "All Languages", kind: .selectable(
+            isSelected: { XtreamVODSources.languages().showsEverything },
+            value: { nil },
+            handler: { vc in
+                XtreamVODSources.setLanguages(.everything)
+                (vc as? SettingsPageViewController)?.reloadRows()
+            }))]
+        if available.isEmpty {
+            rows.append(SettingsRowItem(id: "lang_loading", title: "Loading Languages…", kind: .info(value: { "" })))
+        }
+        for language in current.order(available: available) {
+            rows.append(SettingsRowItem(id: "lang_\(language)", verbatim: XtreamVODLanguages.name(ofLanguage: language), kind: .selectable(
+                isSelected: { XtreamVODSources.languages().languages.contains(language) },
+                value: { counts[language].map { $0.formatted() } },
+                handler: { vc in
+                    XtreamVODSources.setLanguages(XtreamVODSources.languages()
+                        .toggling(language, available: available.map(\.origin)))
+                    (vc as? SettingsPageViewController)?.reloadRows()
+                })))
+        }
+        rows.append(SettingsRowItem(id: "lang_defaults", title: "Restore Defaults", kind: .action(destructive: false, handler: { vc in
+            XtreamVODSources.setLanguages(.defaults())
+            (vc as? SettingsPageViewController)?.reloadRows()
+        })))
+        return rows
     }
 
     /// Rivulet's favourite channels in order: hold Select to move one, Select
@@ -1701,6 +1742,11 @@ enum SettingsContent {
             measureStorage(reload: reload)
         case .plex where PlexAuthManager.shared.isAuthenticated:
             loadPlexServers(reload: reload)
+        case .xtreamLanguages where XtreamVODSources.allAvailableOrigins.isEmpty:
+            Task { @MainActor in
+                await XtreamVODSources.loadAvailableOrigins()
+                reload()
+            }
         case .liveTVFavorites where LiveTVDataStore.shared.channels.isEmpty:
             // Settings can open before Live TV has loaded its channels.
             Task { @MainActor in

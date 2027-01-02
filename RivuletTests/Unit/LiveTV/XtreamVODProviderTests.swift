@@ -90,6 +90,12 @@ final class XtreamVODProviderTests: XCTestCase {
                                  session: session(), watchStore: { store })
     }
 
+    private func provider(languages: XtreamVODLanguages) -> XtreamVODProvider {
+        let store = store!
+        return XtreamVODProvider(sourceID: source, displayName: "IPTV", account: account, cacheDirectory: directory,
+                                 session: session(), watchStore: { store }, languages: { languages })
+    }
+
     private func ref(_ id: XtreamVODID) -> MediaItemRef { MediaItemRef(providerID: source, itemID: id.itemID) }
 
     // MARK: - Ids and keys
@@ -339,5 +345,61 @@ final class XtreamVODProviderTests: XCTestCase {
         XCTAssertEqual(found.map(\.title), ["The Wire"])
         let up = try await provider().search("up")
         XCTAssertEqual(up.map(\.kind), [.movie])
+    }
+
+    // MARK: - Content languages
+
+    private func installLanguageCopies() {
+        FakePanel.replies["get_vod_streams"] = #"""
+            [{"stream_id": 10, "name": "┃FR┃ Heat", "category_id": "1", "added": "1000", "year": "1995"},
+             {"stream_id": 11, "name": "┃NL┃ Heat", "category_id": "1", "added": "2000", "year": "1995"},
+             {"stream_id": 12, "name": "┃MULTI┃ Heat", "category_id": "1", "added": "3000", "year": "1995"},
+             {"stream_id": 13, "name": "┃FR┃ Only French", "category_id": "2", "added": "4000", "year": "2020"},
+             {"stream_id": 14, "name": "Untagged", "category_id": "1", "added": "5000", "year": "2021"}]
+            """#
+    }
+
+    func test_contentLanguages_chooseOneCopy_acrossListingsSearchAndCategories() async throws {
+        installLanguageCopies()
+        let provider = provider(languages: XtreamVODLanguages(origins: ["NL", "MULTI"]))
+        let movies = try await provider.libraries()[0]
+        let page = try await provider.items(in: movies, sort: .titleAsc, page: Page(offset: 0, limit: 20))
+        XCTAssertEqual(page.items.map(\.title), ["Heat", "Untagged"])
+        XCTAssertEqual(page.total, 2)
+        XCTAssertEqual(page.items.first?.ref.itemID, XtreamVODID.movie("11").itemID)
+
+        let collections = try await provider.collections(in: movies)
+        XCTAssertEqual(collections.map(\.title), ["Action"], "a category left without a shown title disappears")
+        let children = try await provider.children(of: collections[0].ref)
+        XCTAssertEqual(children.map(\.title), ["Heat", "Untagged"])
+        let heat = try await provider.search("Heat")
+        let french = try await provider.search("Only French")
+        let letters = try await provider.letterCounts(in: movies)
+        XCTAssertEqual(heat.map(\.title), ["Heat"])
+        XCTAssertTrue(french.isEmpty)
+        XCTAssertEqual(letters.map(\.title), ["H", "U"])
+    }
+
+    func test_contentLanguages_changedSelection_invalidatesDerivedOrdersAndSearch() async throws {
+        installLanguageCopies()
+        let provider = provider(languages: .everything)
+        let catalog = provider.catalog
+        await catalog.setLanguages(.everything)
+        let all = try await catalog.moviePage(sort: .titleAsc, page: Page(offset: 0, limit: 20))
+        XCTAssertEqual(all.total, 5)
+        _ = try await catalog.searchMovies("Heat", limit: 20)
+
+        await catalog.setLanguages(XtreamVODLanguages(origins: ["NL", "MULTI"]))
+        let narrowed = try await catalog.moviePage(sort: .titleAsc, page: Page(offset: 0, limit: 20))
+        XCTAssertEqual(narrowed.items.map(\.id), ["11", "14"])
+        XCTAssertEqual(narrowed.total, 2)
+        let heat = try await catalog.searchMovies("Heat", limit: 20)
+        let french = try await catalog.searchMovies("Only French", limit: 20)
+        XCTAssertEqual(heat.map(\.id), ["11"])
+        XCTAssertTrue(french.isEmpty)
+
+        await catalog.setLanguages(.everything)
+        let restored = try await catalog.moviePage(sort: .titleAsc, page: Page(offset: 0, limit: 20))
+        XCTAssertEqual(restored.total, 5)
     }
 }

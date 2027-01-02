@@ -31,6 +31,58 @@ enum XtreamVODSources {
         onChanged?()
     }
 
+    // MARK: - Content languages
+
+    /// The viewer's film and series languages for every Xtream source. Unset follows the
+    /// device's languages, with Multi first and English as a fallback.
+    static let languagesKey = "xtreamVODContentLanguages"
+
+    static func languages(defaults: UserDefaults = .standard) -> XtreamVODLanguages {
+        guard let saved = defaults.stringArray(forKey: languagesKey) else { return .defaults() }
+        return XtreamVODLanguages(origins: saved)
+    }
+
+    static func setLanguages(_ languages: XtreamVODLanguages, defaults: UserDefaults = .standard) {
+        defaults.set(languages.origins, forKey: languagesKey)
+        changed()
+    }
+
+    /// The languages used by every catalog listing. Keeping this as a separate read makes
+    /// the provider's filtering explicit and leaves room for another presentation choice.
+    static func shownLanguages(defaults: UserDefaults = .standard) -> XtreamVODLanguages {
+        languages(defaults: defaults)
+    }
+
+    /// Posted when the central language selection changes, for screens listing titles.
+    static let languagesChanged = Notification.Name("XtreamVODSources.languagesChanged")
+
+    private static func changed() {
+        onChanged?()
+        NotificationCenter.default.post(name: languagesChanged, object: nil)
+    }
+
+    /// The origins each source's unfiltered titles carry, once its lists have loaded.
+    static var availableOrigins: [String: [(origin: String, count: Int)]] = [:]
+
+    /// Every source's origins together, most common first.
+    static var allAvailableOrigins: [(origin: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in availableOrigins.values.joined() { counts[entry.origin, default: 0] += entry.count }
+        return counts.map { ($0.key, $0.value) }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+    }
+
+    /// Whether any enabled Xtream source can offer films and series.
+    static func offersLanguages(store: LiveTVDataStore? = nil) -> Bool {
+        (store ?? .shared).xtreamSources.contains { isEnabled($0.id) }
+    }
+
+    /// Loads each source's lists once so Settings can offer the languages actually present.
+    static func loadAvailableOrigins() async {
+        for provider in providers() where availableOrigins[provider.id] == nil {
+            _ = try? await provider.libraries()
+        }
+    }
+
     private static var built: [String: (account: XtreamAccount, name: String, provider: XtreamVODProvider)] = [:]
 
     /// A provider for each switched-on Xtream source in Live TV.

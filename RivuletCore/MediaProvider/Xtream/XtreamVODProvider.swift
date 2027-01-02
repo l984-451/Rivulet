@@ -30,17 +30,21 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
 
     /// Where watch state is kept; tests pass their own.
     private let watchStore: @MainActor @Sendable () -> XtreamWatchProgressStore
+    /// The central language selection; tests pass a fixed value.
+    private let languagePreference: @MainActor @Sendable () -> XtreamVODLanguages
 
     /// `sourceID` is the Live TV source's ("xtream:<hash>"), which is also a valid provider id.
     init(sourceID: String, displayName: String, account: XtreamAccount,
          cacheDirectory: URL? = XtreamVODCatalog.defaultDirectory, session: URLSession? = nil,
-         watchStore: @escaping @MainActor @Sendable () -> XtreamWatchProgressStore = { .shared }) {
+         watchStore: @escaping @MainActor @Sendable () -> XtreamWatchProgressStore = { .shared },
+         languages: @escaping @MainActor @Sendable () -> XtreamVODLanguages = { XtreamVODSources.shownLanguages() }) {
         self.id = sourceID
         self.displayName = displayName
         let service = XtreamService(account: account, session: session)
         self.service = service
         self.catalog = XtreamVODCatalog(service: service, sourceID: sourceID, directory: cacheDirectory)
         self.watchStore = watchStore
+        self.languagePreference = languages
     }
 
     // MARK: - Watch state
@@ -127,10 +131,21 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
         async let series = catalog.seriesLists()
         let movies = try await catalog.movieLists()
         let shows = (try? await series)?.titles ?? []
+        // Settings offers the languages in the unfiltered panel lists, once per source.
+        if await MainActor.run(body: { XtreamVODSources.availableOrigins[id] == nil }) {
+            let origins = await catalog.availableOrigins()
+            await MainActor.run { XtreamVODSources.availableOrigins[id] = origins }
+        }
         var libraries: [MediaLibrary] = []
         if !movies.titles.isEmpty { libraries.append(library(.movies)) }
         if !shows.isEmpty { libraries.append(library(.series)) }
         return libraries
+    }
+
+    /// Brings this catalog to the central language selection; unchanged selections cost nothing.
+    private func applyLanguages() async {
+        let languages = await MainActor.run { languagePreference() }
+        await catalog.setLanguages(languages)
     }
 
     private func library(_ library: XtreamVODLibrary) -> MediaLibrary {
@@ -138,6 +153,7 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
     }
 
     func items(in library: MediaLibrary, sort: SortOption, page: Page) async throws -> PagedResult<MediaItem> {
+        await applyLanguages()
         let state = await state()
         let result: (items: [MediaItem], total: Int)
         switch XtreamVODLibrary(rawValue: library.id) {
@@ -163,7 +179,8 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
     }
 
     func letterCounts(in library: MediaLibrary) async throws -> [PlexFirstCharacter] {
-        switch XtreamVODLibrary(rawValue: library.id) {
+        await applyLanguages()
+        return switch XtreamVODLibrary(rawValue: library.id) {
         case .movies: try await catalog.letterCounts(.movies)
         case .series: try await catalog.letterCounts(.series)
         case nil: []
@@ -172,15 +189,16 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
 
     /// The panel's categories that hold a title, in the panel's order.
     func collections(in library: MediaLibrary) async throws -> [MediaItem] {
+        await applyLanguages()
         switch XtreamVODLibrary(rawValue: library.id) {
         case .movies:
-            let lists = try await catalog.movieLists()
+            let lists = try await catalog.shownMovieLists()
             let posters = Dictionary(lists.titles.compactMap { movie in movie.categoryId.map { ($0, movie.posterURL) } },
                                      uniquingKeysWith: { first, _ in first })
             return lists.categories.filter { posters[$0.id] != nil }
                 .map { XtreamVODMapping.item($0, library: .movies, poster: posters[$0.id] ?? nil, provider: id) }
         case .series:
-            let lists = try await catalog.seriesLists()
+            let lists = try await catalog.shownSeriesLists()
             let posters = Dictionary(lists.titles.compactMap { show in show.categoryId.map { ($0, show.coverURL) } },
                                      uniquingKeysWith: { first, _ in first })
             return lists.categories.filter { posters[$0.id] != nil }
@@ -194,10 +212,12 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
         let state = await state()
         switch XtreamVODID(itemID: itemRef.itemID) {
         case .category(.movies, let category):
-            return try await catalog.movieLists().titles.filter { $0.categoryId == category }
+            await applyLanguages()
+            return try await catalog.shownMovieLists().titles.filter { $0.categoryId == category }
                 .map { XtreamVODMapping.item($0, provider: id, state: state) }
         case .category(.series, let category):
-            return try await catalog.seriesLists().titles.filter { $0.categoryId == category }
+            await applyLanguages()
+            return try await catalog.shownSeriesLists().titles.filter { $0.categoryId == category }
                 .map { XtreamVODMapping.item($0, provider: id, state: state) }
         case .series(let seriesID):
             let (series, info) = try await seriesAndInfo(seriesID)
@@ -242,6 +262,7 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
     // MARK: - Search
 
     func search(_ query: String) async throws -> [MediaItem] {
+        await applyLanguages()
         let state = await state()
         let movies = try await catalog.searchMovies(query, limit: 50)
             .map { XtreamVODMapping.item($0, provider: id, state: state) }
@@ -252,16 +273,18 @@ final class XtreamVODProvider: MediaProvider, @unchecked Sendable {
 
     /// Other titles in the same panel category.
     func related(for ref: MediaItemRef, kind: MediaKind) async throws -> RelatedContent {
+        await applyLanguages()
         let state = await state()
         switch XtreamVODID(itemID: ref.itemID) {
         case .movie(let movieID):
-            let titles = try await catalog.movieLists().titles
-            guard let category = titles.first(where: { $0.id == movieID })?.categoryId else { break }
+            // The opened copy may be hidden by the language choice; its category still is not.
+            guard let category = try await catalog.movieLists().titles.first(where: { $0.id == movieID })?.categoryId else { break }
+            let titles = try await catalog.shownMovieLists().titles
             return RelatedContent(items: titles.filter { $0.categoryId == category && $0.id != movieID }.prefix(20)
                 .map { XtreamVODMapping.item($0, provider: id, state: state) }, collection: nil)
         case .series(let seriesID):
-            let titles = try await catalog.seriesLists().titles
-            guard let category = titles.first(where: { $0.id == seriesID })?.categoryId else { break }
+            guard let category = try await catalog.seriesLists().titles.first(where: { $0.id == seriesID })?.categoryId else { break }
+            let titles = try await catalog.shownSeriesLists().titles
             return RelatedContent(items: titles.filter { $0.categoryId == category && $0.id != seriesID }.prefix(20)
                 .map { XtreamVODMapping.item($0, provider: id, state: state) }, collection: nil)
         default:

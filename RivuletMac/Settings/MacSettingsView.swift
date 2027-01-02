@@ -19,6 +19,10 @@ struct MacSettingsView: View {
                 .tabItem { Label("Library", systemImage: "rectangle.stack") }
             MacPlaybackSettingsView()
                 .tabItem { Label("Playback", systemImage: "play.rectangle") }
+            if XtreamVODSources.offersLanguages() {
+                MacContentLanguagesView()
+                    .tabItem { Label("Content Languages", systemImage: "globe") }
+            }
             MacDownloadSettingsView()
                 .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
             MacPhotoSettingsView()

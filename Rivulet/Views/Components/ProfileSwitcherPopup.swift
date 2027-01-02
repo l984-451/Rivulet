@@ -54,6 +54,9 @@ struct ProfileSwitcherPopup: View {
             .padding(.leading, panelOrigin.x)
         }
         .ignoresSafeArea()
+        .background(ProfilePinMenuCatcher { [profileManager, focusedUserId] in
+            profileManager.homeUsers.first { $0.id == focusedUserId }
+        })
         .onAppear {
             focusedUserId = profileManager.selectedUser?.id ?? profileManager.homeUsers.first?.id
         }
@@ -188,6 +191,9 @@ struct ProfileSwitcherPopup: View {
     // MARK: - Profile Selection
 
     private func selectProfile(_ user: PlexHomeUser) {
+        // The release of a hold that opened the Forget PIN menu.
+        guard !ProfilePinMenu.isOpen else { return }
+
         // Already selected
         if profileManager.selectedUser?.id == user.id {
             isPresented = false

@@ -10,7 +10,7 @@
 
 import Foundation
 
-struct MusicArtist: Identifiable, Hashable, Sendable {
+nonisolated struct MusicArtist: Identifiable, Hashable, Sendable {
     var id: MediaItemRef { ref }
     let ref: MediaItemRef
     let name: String

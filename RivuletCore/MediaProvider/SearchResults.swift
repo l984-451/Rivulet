@@ -50,7 +50,12 @@ nonisolated enum SearchResults {
         let answers = await withTaskGroup(of: (Int, Result<SearchHits, Error>).self) { group in
             for (index, provider) in providers.enumerated() {
                 group.addTask {
-                    do { return (index, .success(try await provider.searchHits(query, inLibraries: nil))) } catch { return (index, .failure(error)) }
+                    async let music = music(query, on: provider)
+                    do {
+                        var hits = try await provider.searchHits(query, inLibraries: nil)
+                        if let found = await music { hits.music = found }
+                        return (index, .success(hits))
+                    } catch { return (index, .failure(error)) }
                 }
             }
             return await group.reduce(into: [Int: Result<SearchHits, Error>]()) { $0[$1.0] = $1.1 }
@@ -63,6 +68,7 @@ nonisolated enum SearchResults {
                 merged.titles += hits.titles
                 merged.people += hits.people
                 merged.shelves += hits.shelves
+                merged.music += hits.music
             case .failure(let error): failures.append(error)
             case nil: break
             }
@@ -70,7 +76,14 @@ nonisolated enum SearchResults {
         if failures.count == providers.count, let first = failures.first { throw first }
         var seen = Set<MediaItemRef>()
         merged.titles = merged.titles.filter { kinds.contains($0.kind) && seen.insert($0.ref).inserted }
+        merged.music = SearchRank.ranked(merged.music, query: query)
         return merged
+    }
+
+    /// Jellyfin and Emby answer music through a search of its own; nil for Plex, whose hits carry it.
+    @MainActor private static func music(_ query: String, on provider: any MediaProvider) async -> [MusicItem]? {
+        guard provider.kind != .plex else { return nil }
+        return try? await MusicProviderRegistry.shared.provider(for: provider.id)?.search(query)
     }
 
     /// Per server: Movies, TV Shows, each collection and genre shelf, People, Episodes. With

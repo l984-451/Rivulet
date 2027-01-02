@@ -3,7 +3,7 @@
 
 import Foundation
 
-struct MusicPlaylist: Identifiable, Hashable, Sendable {
+nonisolated struct MusicPlaylist: Identifiable, Hashable, Sendable {
     var id: MediaItemRef { ref }
     let ref: MediaItemRef
     let title: String

@@ -60,7 +60,13 @@ protocol MusicProvider: Sendable, Identifiable {
     func lyrics(for trackRef: MediaItemRef) async throws -> [MusicLyricLine]?
 
     // MARK: - Home rails
-    func recentlyPlayed(limit: Int) async throws -> [MusicItem]
+    /// Albums, the one played last first.
+    func recentlyPlayed(in library: MediaLibrary, limit: Int) async throws -> [MusicAlbum]
+    /// The user's most played albums in `period`. Servers without `countsPlaysByPeriod` answer all time.
+    func mostPlayed(in library: MediaLibrary, period: MusicPeriod, limit: Int) async throws -> [MusicAlbum]
+    var countsPlaysByPeriod: Bool { get }
+    /// The rows the server makes up itself: mixes, stations, suggestions.
+    func shelves(in library: MediaLibrary) async throws -> [MusicShelf]
 
     // MARK: - Playback
     func resolveStream(for trackRef: MediaItemRef) async throws -> StreamInfo
@@ -74,4 +80,13 @@ protocol MusicProvider: Sendable, Identifiable {
 
 extension MusicProvider {
     func letterCounts(in library: MediaLibrary, kind: MusicKind) async throws -> [PlexFirstCharacter] { [] }
+
+    var countsPlaysByPeriod: Bool { false }
+    func shelves(in library: MediaLibrary) async throws -> [MusicShelf] { [] }
+
+    /// Without a play history: the albums of the songs with the highest play counts.
+    func mostPlayed(in library: MediaLibrary, period: MusicPeriod, limit: Int) async throws -> [MusicAlbum] {
+        let tracks = try await tracks(in: library, sort: .mostPlayed, filter: MusicFilter(), page: Page(offset: 0, limit: 100))
+        return MusicHomeModel.albums(of: tracks.items, limit: limit)
+    }
 }

@@ -43,6 +43,12 @@ too, so the title rows filter both.
 transcode session with 400 (measured on 1.43.5). `directPlay=0&directStream=1` copies the
 video, Dolby Vision included, after a `/decision` with the same parameters.
 
+**Music rows** (measured on 1.43.6). `/hubs/sections/{id}` sends mixes and stations only with `includeMyMixes=1` and
+`includeStations=1`. Neither has a ratingKey. A mix's `key` is a section filter: add `type=10` for its songs, which come grouped by artist.
+A station plays through `POST /playQueues?type=audio&uri=server://{machineID}/com.plexapp.plugins.library{key}`, which answers
+21 songs whatever `window` says; `GET /playQueues/{id}?window=200` answers the rest. `/library/all/top?type=9&librarySectionID=`
+counts plays between `viewedAt>=` and `viewedAt<=`; an owner's token counts every user's without `accountID=1`.
+
 **Hub items are not full metadata.** `/hubs/continueWatching` sends the `Guid`
 array only with `includeGuids=1` (which `continueWatchingURL` sends), and only three `Role` entries. Anything keyed on external
 ids or the full cast reads `getFullMetadata` first, as Insights does

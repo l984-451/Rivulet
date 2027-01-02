@@ -12,7 +12,7 @@
 
 import Foundation
 
-enum MusicItem: Identifiable, Hashable, Sendable {
+nonisolated enum MusicItem: Identifiable, Hashable, Sendable {
     case artist(MusicArtist)
     case album(MusicAlbum)
     case track(MusicTrack)

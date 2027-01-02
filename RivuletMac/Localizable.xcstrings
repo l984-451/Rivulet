@@ -4545,6 +4545,46 @@
         }
       }
     },
+    "Find movies, TV shows, music, people, collections, and genres." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finde Filme, TV-Sendungen, Musik, Personen, Sammlungen und Genres."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Βρείτε ταινίες, σειρές, μουσική, πρόσωπα, συλλογές και είδη."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trouvez des films, séries, musiques, personnes, collections et genres."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ищите фильмы, сериалы, музыку, людей, коллекции и жанры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找电影、电视剧、音乐、人物、合集和类型。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尋找電影、電視節目、音樂、人物、合集和類型。"
+          }
+        }
+      }
+    },
     "Find Versions" : {
       "localizations" : {
         "de" : {
@@ -5599,6 +5639,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你下載的電影和單集會顯示在這裡，可離線觀看。"
+          }
+        }
+      }
+    },
+    "Movies, Shows, Music, and More" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filme, Serien, Musik und mehr"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ταινίες, σειρές, μουσική και άλλα"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Films, séries, musique et plus"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фильмы, сериалы, музыка и другое"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电影、剧集、音乐等"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電影、影集、音樂等"
           }
         }
       }
@@ -8463,6 +8543,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "照片"
+          }
+        }
+      }
+    },
+    "Song" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titel"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Τραγούδι"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Morceau"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Песня"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌曲"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌曲"
           }
         }
       }
@@ -40966,74 +41086,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法關閉"
-          }
-        }
-      }
-    },
-    "Find movies, TV shows, episodes, people, collections, and genres." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Finde Filme, TV-Sendungen, Folgen, Personen, Sammlungen und Genres."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trouvez des films, séries, épisodes, personnes, collections et genres."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ищите фильмы, сериалы, серии, людей, коллекции и жанры."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查找电影、剧集、单集、人物、合集和类型。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尋找電影、影集、單集、人物、系列收藏和類型。"
-          }
-        }
-      }
-    },
-    "Movies, Shows, People, and More" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Filme, Serien, Personen und mehr"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Films, séries, personnes et plus"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Фильмы, телешоу, люди и другое"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "电影、剧集、人物等"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "電影、影集、人物等"
           }
         }
       }

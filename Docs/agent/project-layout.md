@@ -121,6 +121,9 @@ Standing exceptions:
 - Delete is offered on an episode in a show or season page's episode list, which animates it out. A detail page never deletes its own title (an episode's page included): it would be left showing what it deleted.
 - The pause screen is tvOS only: iOS and the Mac app keep their controls up while paused, as the system player does.
 - CarPlay and Apple HomeView are iPhone only, and video only: Apple allows one CarPlay category per app, so music is not offered there.
+- The Music page's rows (`MusicHomeModel`: recently played, playlists, most played, mixes, stations) are iOS only so far. Mixes, stations,
+  suggestions and Most Played by period are Plex only: Jellyfin and Emby keep a play count and no history, so theirs is all time.
+- Music in Search leaves out Jellyfin and Emby on tvOS, which has no pages for their music.
 - Start from Beginning on Live TV is Plex only: Jellyfin, Emby and IPTV have no recorder session to join.
 - Year in Review on Jellyfin and Emby needs the Playback Reporting plugin (`PlaybackReporting`)
   holding the whole year, and an admin account: the plugin answers 403 to anyone else, and by

@@ -397,13 +397,14 @@ final class EmbyMusicTests: XCTestCase {
         XCTAssertEqual(reporter.itemID, "966")
     }
 
-    func test_recentlyPlayed_isPlayedTracksByDatePlayed() async throws {
+    func test_recentlyPlayed_isAlbumsOfPlayedTracksByDatePlayed() async throws {
         server.respond("/Users/\(uid)/Items", body: Fixtures.trackList)
-        let items = try await provider().recentlyPlayed(limit: 12)
-        XCTAssertEqual(items.count, 1)
-        guard case .track = items[0] else { return XCTFail("a track") }
+        let library = MediaLibrary(id: "lib", providerID: pid, title: "Music", kind: .music)
+        let albums = try await provider().recentlyPlayed(in: library, limit: 12)
+        XCTAssertEqual(albums.count, 1)
         let sent = query(server.requests[0])
-        XCTAssertEqual([sent["Filters"], sent["SortBy"], sent["SortOrder"], sent["Limit"]], ["IsPlayed", "DatePlayed", "Descending", "12"])
+        XCTAssertEqual([sent["ParentId"], sent["Filters"], sent["SortBy"], sent["SortOrder"], sent["Limit"]],
+                       ["lib", "IsPlayed", "DatePlayed", "Descending", "120"])
         XCTAssertTrue(sent["Fields"]?.contains("UserDataLastPlayedDate") == true)
     }
 

@@ -11,7 +11,7 @@
 
 import Foundation
 
-enum PlexMusicMapper {
+nonisolated enum PlexMusicMapper {
 
     // MARK: - User state
 
@@ -151,6 +151,38 @@ enum PlexMusicMapper {
             lastPlayedAt: date(playlist.lastViewedAt),
             updatedAt: date(playlist.updatedAt)
         )
+    }
+
+    // MARK: - Shelves
+
+    /// The hubs the Music page shows, in the server's order. Recently played, added and playlists have rows of their own.
+    private static let shelfKinds: [(hub: String, kind: MusicShelf.Kind)] = [
+        ("music.mixes.", .mixes), ("music.stations.", .stations),
+        ("music.vault.", .suggestion), ("music.anniversary.releases.", .suggestion),
+        ("music.recent.artist.", .suggestion), ("music.recent.genre.", .suggestion)
+    ]
+
+    static func shelves(_ hubs: [PlexMusicHub], providerID: String, serverURL: String, authToken: String) -> [MusicShelf] {
+        hubs.compactMap { hub in
+            guard let id = hub.hubIdentifier, let title = hub.title,
+                  let kind = shelfKinds.first(where: { id.hasPrefix($0.hub) })?.kind else { return nil }
+            let items = (hub.Metadata ?? []).compactMap { entry -> MusicLibraryEntry? in
+                switch entry.meta.type {
+                case "playlist":
+                    // No ratingKey: the path stands in for it (`PlexMusicProvider.generatedTracks`).
+                    guard let key = entry.key, key.hasPrefix("/") else { return nil }
+                    return .playlist(MusicPlaylist(
+                        ref: MediaItemRef(providerID: providerID, itemID: key), title: entry.meta.title ?? "",
+                        artworkURL: PlexMediaMapper.artworkURL(entry.covers.lazy.compactMap(\.thumb).first,
+                                                               serverURL: serverURL, authToken: authToken),
+                        trackCount: 0, duration: 0, isSmart: true))
+                case "artist": return .artist(artist(entry.meta, providerID: providerID, serverURL: serverURL, authToken: authToken))
+                case "album": return .album(album(entry.meta, providerID: providerID, serverURL: serverURL, authToken: authToken))
+                default: return nil
+                }
+            }
+            return items.isEmpty ? nil : MusicShelf(id: id, kind: kind, title: title, items: items)
+        }
     }
 
     // MARK: - Lyrics

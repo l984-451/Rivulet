@@ -14,7 +14,10 @@ nonisolated struct SearchHits: Sendable {
     /// Collections first, then genres.
     var shelves: [SearchShelf] = []
 
-    var isEmpty: Bool { titles.isEmpty && people.isEmpty && shelves.isEmpty }
+    /// Artists, albums and songs, best match first.
+    var music: [MusicItem] = []
+
+    var isEmpty: Bool { titles.isEmpty && people.isEmpty && shelves.isEmpty && music.isEmpty }
 
     /// Most of each kind a server returns, and how many shelves it fills.
     static let peopleLimit = 20
@@ -107,6 +110,13 @@ nonisolated enum SearchRank: Int, Comparable, Sendable {
             return ranks[index] > .none || (kind != .episode && kind != .season)
         }
         return stableBest(kept, ranks: ranks).map { titles[$0] }
+    }
+
+    /// `items` best match first; equal matches go artists, albums, songs, each in the server's order.
+    static func ranked(_ items: [MusicItem], query: String) -> [MusicItem] {
+        let order: [MusicKind] = [.artist, .album, .track]
+        let byKind = order.flatMap { kind in items.filter { $0.kind == kind } }
+        return stableBest(Array(byKind.indices), ranks: byKind.map { of($0.title, query: query) }).map { byKind[$0] }
     }
 
     /// Indices by rank, best first, ascending index within a rank.

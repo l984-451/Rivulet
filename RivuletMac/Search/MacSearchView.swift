@@ -54,7 +54,7 @@ struct MacSearchView: View {
     var body: some View {
         content
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Movies, Shows, People, and More")
+            .searchable(text: $query, prompt: "Movies, Shows, Music, and More")
             .searchFocused($fieldFocused)
             .searchScopes($scope) {
                 ForEach(Scope.allCases) { Text($0.title).tag($0) }
@@ -83,7 +83,7 @@ struct MacSearchView: View {
             }
             // Opening a result pushes over this view; that is when the query counts as a recent search.
             .onDisappear {
-                if !groups.isEmpty || !shownGuesses.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) }
+                if !groups.isEmpty || !shownMusic.isEmpty || !shownGuesses.isEmpty || !shownRequestable.isEmpty { remember(trimmedQuery) }
                 Task { await DescriptionSearch.shared.pause() }
             }
     }
@@ -94,7 +94,7 @@ struct MacSearchView: View {
             recentSearches
         } else if let error {
             MacErrorView(title: "Couldn’t Search", message: error) { await search() }
-        } else if groups.isEmpty, shownGuesses.isEmpty, shownRequestable.isEmpty {
+        } else if groups.isEmpty, shownMusic.isEmpty, shownGuesses.isEmpty, shownRequestable.isEmpty {
             if isSearching || isGuessing {
                 ProgressView()
             } else {
@@ -125,6 +125,13 @@ struct MacSearchView: View {
                             }
                         } header: {
                             header(Text(verbatim: title(of: group)))
+                        }
+                    }
+                    if !shownMusic.isEmpty {
+                        Section {
+                            ForEach(shownMusic) { MacMusicSearchRow(item: $0) }
+                        } header: {
+                            header(Text("Music"))
                         }
                     }
                     if !shownRequestable.isEmpty {
@@ -159,7 +166,7 @@ struct MacSearchView: View {
             ContentUnavailableView(
                 "Search Your Libraries",
                 systemImage: "magnifyingglass",
-                description: Text("Find movies, TV shows, episodes, people, collections, and genres.")
+                description: Text("Find movies, TV shows, music, people, collections, and genres.")
             )
         } else {
             List {
@@ -190,6 +197,9 @@ struct MacSearchView: View {
     }
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Artists, albums and songs found by name, best match first; All only.
+    private var shownMusic: [MusicItem] { scope == .all ? Array(results.music.prefix(24)) : [] }
 
     /// The best guesses in the chosen scope.
     private var shownGuesses: [MediaItem] { guesses.filter { scope.scope.includes($0.kind) } }
@@ -288,6 +298,56 @@ struct MacSearchView: View {
             isGuessing = false
         }
         if !found, !Task.isCancelled { guesses = [] }
+    }
+}
+
+/// A music result: an artist or album opens its page, a song plays.
+private struct MacMusicSearchRow: View {
+    @Environment(\.macOpen) private var open
+    let item: MusicItem
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            switch item {
+            case .artist(let artist): open(.artist(artist))
+            case .album(let album): open(.album(album))
+            case .track(let track): MusicActions.play(tracks: [track])
+            }
+        } label: {
+            HStack(spacing: 12) {
+                MacMusicArt(url: item.artwork.poster, providerID: item.ref.providerID, size: 54, circular: item.kind == .artist)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.title).lineLimit(2)
+                    Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .background(.quaternary.opacity(hovering ? 0.6 : 0), in: .rect(cornerRadius: 8))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu { MacMusicPlayMenu(entry: entry) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var entry: MusicLibraryEntry {
+        switch item {
+        case .artist(let artist): .artist(artist)
+        case .album(let album): .album(album)
+        case .track(let track): .track(track)
+        }
+    }
+
+    private var detail: String {
+        switch item {
+        case .artist: String(localized: "Artist")
+        case .album(let album): [String(localized: "Album"), album.artistName].compactMap { $0 }.joined(separator: " · ")
+        case .track(let track): [String(localized: "Song"), track.artistName].compactMap { $0 }.joined(separator: " · ")
+        }
     }
 }
 

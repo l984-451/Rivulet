@@ -55,6 +55,7 @@ struct IOSPlaylistPage: View {
                 .padding(.bottom, 10)
             Text(playlist.title).font(.title2.weight(.bold)).multilineTextAlignment(.center)
             Text("\(total ?? playlist.trackCount) songs").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .opacity(total == nil && playlist.trackCount == 0 ? 0 : 1)  // a mix has no count until its songs load
             IOSMusicPageControls(play: { play(shuffled: false) }, shuffle: { play(shuffled: true) }, isEmpty: tracks.isEmpty) {
                 IOSMusicDownloadButton(tracks: tracks, playlist: playlist, source: { [tracks, playlist, more = next != nil] in
                     more ? try await MusicActions.playlistTracks(playlist) : tracks

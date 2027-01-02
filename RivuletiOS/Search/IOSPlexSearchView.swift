@@ -21,6 +21,7 @@ struct IOSPlexSearchView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var liveSearcher = LiveProgramSearcher()
     @ObservedObject private var liveStore = LiveTVDataStore.shared
+    @ObservedObject private var musicLibraries = MusicLibraries.shared
     @StateObject private var recorder = LiveRecorder()
     @State private var liveSelection: LiveProgrammeSelection?
     @State private var pendingPlay: UnifiedChannel?
@@ -42,7 +43,7 @@ struct IOSPlexSearchView: View {
         content
             .navigationTitle("Search")
             .searchable(text: $query, prompt: browse.hasServers
-                        ? String(localized: "Movies, Shows, People, and More")
+                        ? String(localized: "Movies, Shows, Music, and More")
                         : String(localized: "Search Live TV"))
             .safeAreaBar(edge: .top) {
                 if !trimmedQuery.isEmpty, !scopes.isEmpty { tabBar }
@@ -111,10 +112,16 @@ struct IOSPlexSearchView: View {
     }
 
     /// The search tabs, always all of them (an empty one says No Results); Live TV
-    /// only with a source. With the guide alone there is nothing to narrow.
+    /// only with a source, Music only with a library. With the guide alone there is nothing to narrow.
     private var scopes: [SearchTab] {
         guard browse.hasServers else { return [] }
-        return SearchTab.allCases.filter { $0 != .liveTV || hasLiveTV }
+        return SearchTab.allCases.filter {
+            switch $0 {
+            case .liveTV: hasLiveTV
+            case .music: !musicLibraries.libraries.isEmpty
+            default: true
+            }
+        }
     }
 
     /// The tab shown. With Live TV alone there are no tabs, and the page is all guide.
@@ -127,7 +134,7 @@ struct IOSPlexSearchView: View {
     private var hasLiveTV: Bool { !liveStore.sources.isEmpty }
 
     private var hasResults: Bool {
-        !topPicks.isEmpty || !shownGuesses.isEmpty || !groups.isEmpty || !shownLiveResults.isEmpty || !shownChannels.isEmpty || !shownRequestable.isEmpty
+        !topPicks.isEmpty || !shownGuesses.isEmpty || !groups.isEmpty || !shownLiveResults.isEmpty || !shownChannels.isEmpty || !shownRequestable.isEmpty || !shownMusic.isEmpty
     }
 
     @ViewBuilder
@@ -161,6 +168,7 @@ struct IOSPlexSearchView: View {
                             }
                         }
                     }
+                    musicSections
                     ForEach(groups) { group($0) }
                     if tab == .liveTV { liveSections(now: now) }
                     if !shownRequestable.isEmpty {
@@ -184,6 +192,33 @@ struct IOSPlexSearchView: View {
             ForEach(group.people) { person in
                 NavigationLink(value: person) { IOSPlexSearchPersonRow(person: person) }
             }
+        }
+    }
+
+    /// Music found by name: the best few under Top Results, all of it by kind under Music.
+    private var shownMusic: [MusicItem] {
+        switch tab {
+        case .topResults: Array(results.music.prefix(6))
+        case .music: results.music
+        default: []
+        }
+    }
+
+    @ViewBuilder
+    private var musicSections: some View {
+        if tab == .topResults {
+            musicSection("Music", shownMusic)
+        } else {
+            musicSection("Artists", shownMusic.filter { $0.kind == .artist })
+            musicSection("Albums", shownMusic.filter { $0.kind == .album })
+            musicSection("Songs", shownMusic.filter { $0.kind == .track })
+        }
+    }
+
+    @ViewBuilder
+    private func musicSection(_ title: LocalizedStringKey, _ items: [MusicItem]) -> some View {
+        if !items.isEmpty {
+            Section(title) { ForEach(items) { IOSMusicSearchRow(item: $0) } }
         }
     }
 
@@ -319,7 +354,7 @@ struct IOSPlexSearchView: View {
             ContentUnavailableView(
                 "Search Your Libraries",
                 systemImage: "magnifyingglass",
-                description: Text("Find movies, TV shows, episodes, people, collections, and genres.")
+                description: Text("Find movies, TV shows, music, people, collections, and genres.")
             )
         } else {
             List {
@@ -359,7 +394,7 @@ struct IOSPlexSearchView: View {
         case .topResults: requestable
         case .movies: requestable.filter { $0.kind == .movie }
         case .shows: requestable.filter { $0.kind == .tv }
-        case .liveTV, .episodes: []
+        case .music, .liveTV, .episodes: []
         }
     }
 
@@ -474,6 +509,39 @@ struct IOSPlexSearchView: View {
             isGuessing = false
         }
         if !found, !Task.isCancelled { guesses = [] }
+    }
+}
+
+/// A music result: an artist or album opens its page, a song plays.
+private struct IOSMusicSearchRow: View {
+    let item: MusicItem
+
+    var body: some View {
+        switch item {
+        case .artist(let artist):
+            NavigationLink(value: IOSMusicRoute.artist(artist)) { label(String(localized: "Artist")) }
+                .contextMenu { IOSMusicArtistMenu(artist: artist) }
+        case .album(let album):
+            NavigationLink(value: IOSMusicRoute.album(album)) {
+                label([String(localized: "Album"), album.artistName].compactMap { $0 }.joined(separator: " · "))
+            }
+            .contextMenu { IOSMusicAlbumMenu(album: album) }
+        case .track(let track):
+            IOSMusicTrackRow(track: track, showsArt: true) { MusicActions.play(tracks: [track]) }
+        }
+    }
+
+    private func label(_ detail: String) -> some View {
+        HStack(spacing: 12) {
+            IOSMusicArt(url: item.artwork.poster, pixels: 180, symbol: item.kind == .artist ? "music.mic" : "music.note")
+                .frame(width: 54, height: 54)
+                .clipShape(item.kind == .artist ? AnyShape(Circle()) : AnyShape(.rect(cornerRadius: 6)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: item.title).lineLimit(2)
+                Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

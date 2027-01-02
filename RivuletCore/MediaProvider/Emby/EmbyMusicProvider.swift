@@ -255,17 +255,20 @@ final class EmbyMusicProvider: MusicProvider, @unchecked Sendable {
 
     // MARK: - Home rails
 
-    func recentlyPlayed(limit: Int) async throws -> [MusicItem] {
+    func recentlyPlayed(in library: MediaLibrary, limit: Int) async throws -> [MusicAlbum] {
         let result = try await query([
+            URLQueryItem(name: "ParentId", value: library.id),
             URLQueryItem(name: "Recursive", value: "true"),
             URLQueryItem(name: "IncludeItemTypes", value: "Audio"),
             URLQueryItem(name: "Filters", value: "IsPlayed"),
             URLQueryItem(name: "SortBy", value: "DatePlayed"),
             URLQueryItem(name: "SortOrder", value: "Descending"),
-            URLQueryItem(name: "Limit", value: "\(limit)"),
+            // Songs, as an album carries no play date: an album played through fills a dozen of them.
+            URLQueryItem(name: "Limit", value: "\(limit * 10)"),
             Self.trackFields
         ])
-        return (result.items ?? []).map { .track(EmbyMusicMapper.track($0, providerID: id, baseURL: baseURL)) }
+        return MusicHomeModel.albums(of: (result.items ?? []).map { EmbyMusicMapper.track($0, providerID: id, baseURL: baseURL) },
+                                     limit: limit)
     }
 
     // MARK: - Playback

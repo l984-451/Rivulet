@@ -1523,7 +1523,7 @@ final class PlexHomeViewController: UIViewController {
             // A collection keeps the titles Top Results had no room for.
             let shown = Set(picked.compactMap { if case .title(let item) = $0 { item.ref } else { nil } })
             return bar + [.searchTopResults(picked)] + otherResultSections(results, besides: shown)
-        case .movies, .shows, .episodes, .liveTV:
+        case .movies, .shows, .music, .episodes, .liveTV:
             let kind: MediaKind? = searchTab == .movies ? .movie : searchTab == .shows ? .show : nil
             return bar + categorySections(searchTab, results)
                 + (kind.map { shelfRows(results, besides: Set(results.named.map(\.ref)), of: $0) + seerr.sections(of: $0 == .movie ? .movie : .tv) } ?? [])
@@ -1558,7 +1558,7 @@ final class PlexHomeViewController: UIViewController {
             let channels = liveSearchChannels.isEmpty ? []
                 : [HomeSectionData.searchChannels(liveSearchChannels, showsAll: showsAllSearchChannels)]
             return channels + liveRows(results.live, besides: channels.first?.channels ?? [])
-        case .topResults:
+        case .topResults, .music:
             return []
         }
     }

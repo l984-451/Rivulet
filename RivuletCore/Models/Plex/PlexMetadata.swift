@@ -826,12 +826,12 @@ extension PlexMetadata {
     }
 
     /// Best thumbnail URL (falls back through parent/grandparent)
-    var bestThumb: String? {
+    nonisolated var bestThumb: String? {
         thumb ?? parentThumb ?? grandparentThumb
     }
 
     /// Best art URL (falls back through parent/grandparent)
-    var bestArt: String? {
+    nonisolated var bestArt: String? {
         art ?? grandparentArt
     }
 

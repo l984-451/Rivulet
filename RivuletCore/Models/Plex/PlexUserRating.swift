@@ -29,7 +29,7 @@ enum PlexUserRating {
     }
 
     /// A favorite is a rating above three stars, so a one-star pan isn't one.
-    static func isFavorite(_ userRating: Double?) -> Bool {
+    nonisolated static func isFavorite(_ userRating: Double?) -> Bool {
         (stars(userRating) ?? 0) > favoriteStarThreshold
     }
 }

@@ -40,7 +40,10 @@ nonisolated enum PlexHubSearch {
             people: parsed.people.map { personTag in
                 person(personTag, serverURL: serverURL, token: token, providerID: providerID)
             },
-            shelves: parsed.shelves.indices.compactMap { shelves[$0] })
+            shelves: parsed.shelves.indices.compactMap { shelves[$0] },
+            music: SearchRank.ranked(parsed.music.compactMap {
+                PlexMusicMapper.item($0, providerID: providerID, serverURL: serverURL, authToken: token)
+            }, query: query))
         return Answer(hits: hits, music: parsed.music)
     }
 

@@ -71,7 +71,7 @@ enum PlexMediaMapper {
     /// absolute (CDN) and relative (server-path) thumbs in the same response, so
     /// pass absolute URLs through unchanged — concatenating serverURL onto them
     /// yields an invalid string that URL(string:) rejects.
-    static func artworkURL(_ path: String?, serverURL: String, authToken: String) -> URL? {
+    nonisolated static func artworkURL(_ path: String?, serverURL: String, authToken: String) -> URL? {
         guard let path, !path.isEmpty else { return nil }
         if path.hasPrefix("http://") || path.hasPrefix("https://") {
             return URL(string: path)

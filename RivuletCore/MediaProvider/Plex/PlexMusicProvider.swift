@@ -108,14 +108,12 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
     }
 
     func search(_ query: String) async throws -> [MusicItem] {
-        // Parallels PlexProvider.search — routes through /hubs/search which
-        // isn't typed yet.
-        //
-        // TODO(post-wave-1): wire Plex music search once PlexNetworkManager
-        // has a typed search helper.
-        throw MediaProviderError.backendSpecific(
-            underlying: "Plex music search not implemented in Wave 1"
-        )
+        try await plexCall {
+            let hubs = try await PlexHubSearch.fetch(query, serverURL: serverURL, token: authToken, network: networkManager)
+            return PlexHubSearch.parse(hubs, query: query, visibleSections: nil).music.compactMap {
+                PlexMusicMapper.item($0, providerID: id, serverURL: serverURL, authToken: authToken)
+            }
+        }
     }
 
     // MARK: - Hierarchy
@@ -185,6 +183,10 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
         page: Page
     ) async throws -> PagedResult<MusicTrack> {
         try await plexCall {
+            // A station or a mix has no playlist id: its ref carries the server path (`PlexMusicMapper.shelves`).
+            if playlistRef.itemID.hasPrefix("/") {
+                return try await generatedTracks(path: playlistRef.itemID)
+            }
             let result = try await networkManager.getPlaylistItemsWithTotal(
                 serverURL: serverURL, authToken: authToken,
                 ratingKey: playlistRef.itemID, start: page.offset, size: page.limit
@@ -194,6 +196,40 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
             }
             return Self.paged(tracks, total: result.totalSize, page: page)
         }
+    }
+
+    /// A mix is a filtered song list the server groups by artist, so it is read whole (about 100 songs) and
+    /// mixed here. A station is a play queue the server draws
+    /// afresh each time.
+    // ponytail: a station plays the 200 songs of one window, about 12 hours, then ends.
+    private func generatedTracks(path: String) async throws -> PagedResult<MusicTrack> {
+        let map = { [id, serverURL, authToken] (meta: PlexMetadata) in
+            PlexMusicMapper.track(meta, providerID: id, serverURL: serverURL, authToken: authToken)
+        }
+        if path.contains("/stations/") {
+            let machineID = try await networkManager.getMachineIdentifier(serverURL: serverURL, authToken: authToken)
+            let tracks = try await networkManager.getStationTracks(
+                serverURL: serverURL, authToken: authToken, machineIdentifier: machineID, path: path)
+            return PagedResult(items: tracks.map(map), total: tracks.count, nextPage: nil)
+        }
+        let songs = try await networkManager.getMixTracks(
+            serverURL: serverURL, authToken: authToken, path: path, start: 0, size: 500).items.map(map)
+        return PagedResult(items: Self.mixed(songs), total: songs.count, nextPage: nil)
+    }
+
+    /// Random order with each artist's songs spread evenly over the whole list.
+    nonisolated static func mixed(_ tracks: [MusicTrack]) -> [MusicTrack] {
+        let byArtist = Dictionary(grouping: tracks) { (track: MusicTrack) -> String in
+            track.artistRef?.itemID ?? track.artistName ?? ""
+        }
+        var placed: [(at: Double, song: MusicTrack)] = []
+        for songs in byArtist.values {
+            let start = Double.random(in: 0..<1)
+            for (index, song) in songs.shuffled().enumerated() {
+                placed.append((at: (Double(index) + start) / Double(songs.count), song: song))
+            }
+        }
+        return placed.sorted { $0.at < $1.at }.map(\.song)
     }
 
     func addToPlaylist(_ playlistRef: MediaItemRef, tracks: [MediaItemRef]) async throws {
@@ -282,9 +318,43 @@ final class PlexMusicProvider: MusicProvider, @unchecked Sendable {
 
     // MARK: - Home rails
 
-    func recentlyPlayed(limit: Int) async throws -> [MusicItem] {
-        // TODO(post-wave-1): wire music recently-played hub.
-        return []
+    func recentlyPlayed(in library: MediaLibrary, limit: Int) async throws -> [MusicAlbum] {
+        try await plexCall {
+            try await networkManager.getLibraryItemsWithTotal(
+                serverURL: serverURL, authToken: authToken, sectionId: library.id, size: limit,
+                sort: "lastViewedAt:desc", type: 9, filters: [URLQueryItem(name: "viewCount>", value: "1")]
+            ).items.map(album)
+        }
+    }
+
+    var countsPlaysByPeriod: Bool { true }
+
+    func mostPlayed(in library: MediaLibrary, period: MusicPeriod, limit: Int) async throws -> [MusicAlbum] {
+        try await plexCall {
+            try await networkManager.getTopAlbums(
+                serverURL: serverURL, authToken: authToken, sectionId: library.id, interval: period.interval(),
+                accountID: await historyAccountID(), limit: limit
+            ).map(album)
+        }
+    }
+
+    /// The owner's token counts everyone's plays unless told the owner's id. The server scopes any other token itself.
+    private func historyAccountID() async -> Int? {
+        let accounts = try? await networkManager.getDailyMediaStatistics(
+            serverURL: serverURL, authToken: authToken, since: Date()).accountIDs
+        return (accounts?.count ?? 0) > 1 ? YearInReviewStore.ownerAccountID : nil
+    }
+
+    func shelves(in library: MediaLibrary) async throws -> [MusicShelf] {
+        try await plexCall {
+            let hubs = try await networkManager.getMusicHubs(
+                serverURL: serverURL, authToken: authToken, sectionId: library.id, count: MusicHomeModel.rowLimit)
+            return PlexMusicMapper.shelves(hubs, providerID: id, serverURL: serverURL, authToken: authToken)
+        }
+    }
+
+    private func album(_ meta: PlexMetadata) -> MusicAlbum {
+        PlexMusicMapper.album(meta, providerID: id, serverURL: serverURL, authToken: authToken)
     }
 
     // MARK: - Playback

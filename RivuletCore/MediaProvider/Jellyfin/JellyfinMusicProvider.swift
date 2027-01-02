@@ -340,7 +340,21 @@ final class JellyfinMusicProvider: MusicProvider, @unchecked Sendable {
 
     // MARK: - Home rails
 
-    func recentlyPlayed(limit: Int) async throws -> [MusicItem] { [] }
+    func recentlyPlayed(in library: MediaLibrary, limit: Int) async throws -> [MusicAlbum] {
+        // Songs, as an album carries no play date: an album played through fills a dozen of them.
+        let result: JFQueryResult = try await client.get("Items", [
+            URLQueryItem(name: "parentId", value: library.id),
+            URLQueryItem(name: "recursive", value: "true"),
+            URLQueryItem(name: "includeItemTypes", value: "Audio"),
+            URLQueryItem(name: "filters", value: "IsPlayed"),
+            URLQueryItem(name: "sortBy", value: "DatePlayed"),
+            URLQueryItem(name: "sortOrder", value: "Descending"),
+            URLQueryItem(name: "limit", value: "\(limit * 10)"),
+            Self.trackFields
+        ])
+        return MusicHomeModel.albums(of: (result.items ?? []).map { JellyfinMusicMapper.track($0, providerID: id, baseURL: baseURL) },
+                                     limit: limit)
+    }
 
     // MARK: - Playback
 

@@ -69,7 +69,7 @@ final class StubMusicProvider: MusicProvider, @unchecked Sendable {
                          tracks: [], genres: [], contributors: [])
     }
     func lyrics(for trackRef: MediaItemRef) async throws -> [MusicLyricLine]? { lyricLines }
-    func recentlyPlayed(limit: Int) async throws -> [MusicItem] { [] }
+    func recentlyPlayed(in library: MediaLibrary, limit: Int) async throws -> [MusicAlbum] { [] }
     func resolveStream(for trackRef: MediaItemRef) async throws -> StreamInfo {
         if let streamHandler { return await streamHandler(trackRef) }
         return StreamInfo(source: MediaSource(id: "", container: nil, duration: 0, bitrate: nil, fileSize: nil,

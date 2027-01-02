@@ -96,11 +96,13 @@ nonisolated enum MusicListFilter: Hashable, Sendable {
 }
 
 /// One row of a Music list.
-enum MusicLibraryEntry {
+nonisolated enum MusicLibraryEntry: Identifiable, Sendable {
     case album(MusicAlbum)
     case artist(MusicArtist)
     case playlist(MusicPlaylist)
     case track(MusicTrack)
+
+    var id: MediaItemRef { ref }
 
     var ref: MediaItemRef {
         switch self {

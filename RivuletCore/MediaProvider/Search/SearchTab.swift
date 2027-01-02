@@ -7,7 +7,8 @@
 import Foundation
 
 nonisolated enum SearchTab: String, CaseIterable, Identifiable, Sendable {
-    case topResults, movies, shows, liveTV, episodes
+    /// `music` is shown by iOS; tvOS lists its music under Top Results.
+    case topResults, movies, shows, music, liveTV, episodes
 
     var id: Self { self }
 
@@ -16,19 +17,20 @@ nonisolated enum SearchTab: String, CaseIterable, Identifiable, Sendable {
         case .topResults: String(localized: "Top Results")
         case .movies: String(localized: "Movies")
         case .shows: String(localized: "TV Shows")
+        case .music: String(localized: "Music")
         case .liveTV: String(localized: "Live TV")
         case .episodes: String(localized: "Episodes & Seasons")
         }
     }
 
-    /// The library results the tab shows; nil for Live TV, which is the guide's alone.
+    /// The library results the tab shows; nil for Music (`SearchHits.music`) and Live TV (the guide).
     var libraryScope: SearchResults.Scope? {
         switch self {
         case .topResults: .all
         case .movies: .movies
         case .shows: .series
         case .episodes: .episodes
-        case .liveTV: nil
+        case .music, .liveTV: nil
         }
     }
 

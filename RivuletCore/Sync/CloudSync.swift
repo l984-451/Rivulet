@@ -37,6 +37,10 @@ final class CloudSync: ObservableObject {
     private var accountDebounce: Task<Void, Never>?
     private var accountsRunning = false
     private var accountsAgain = false
+    /// Waits before the next tries at a sign-in whose server did not answer. The next cycle would otherwise
+    /// only come when the app is opened again.
+    private static let retryDelays: [Duration] = [.seconds(30), .seconds(120), .seconds(600)]
+    private var retries = 0
     private var loggedUnreadableVault = false
     /// CloudKit named the signed-in account since the last look. Until then nothing goes to the vault:
     /// a switch of account can't be noticed without the name.
@@ -132,6 +136,7 @@ final class CloudSync: ObservableObject {
     }
 
     private func refreshAccountSoon() {
+        retries = 0
         identityKnown = false
         accountCheck += 1
         let check = accountCheck
@@ -244,6 +249,9 @@ final class CloudSync: ObservableObject {
         if accountsAgain {
             accountsAgain = false
             scheduleAccountSync()
+        } else if coordinator.hasUncheckedSignIn, retries < Self.retryDelays.count {
+            scheduleAccountSync(after: Self.retryDelays[retries])
+            retries += 1
         }
     }
 

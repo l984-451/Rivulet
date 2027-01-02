@@ -196,6 +196,8 @@ final class AccountSyncCoordinator {
     private let now: () -> Date
     private(set) var state: AccountSyncState
     private(set) var blocked: Set<String> = []
+    /// The last cycle left a sign-in it could not check (its server did not answer): worth another cycle soon.
+    private(set) var hasUncheckedSignIn = false
     /// Entries a sign-in refused, by the record they came in. Not retried until the record changes (or on relaunch).
     private var refused: [String: String] = [:]
 
@@ -220,6 +222,7 @@ final class AccountSyncCoordinator {
     @discardableResult
     func sync(isCurrent: () -> Bool = { true }) async throws -> Bool {
         var changed = false
+        hasUncheckedSignIn = false
         for _ in 0..<3 {
             let snapshot = try await vault.fetch()
             // The Apple account may have changed while this was out: its vault is not this one's.
@@ -244,6 +247,7 @@ final class AccountSyncCoordinator {
                 state.ledger[entry.id] = nil
                 changed = true
             }
+            hasUncheckedSignIn = false
             for entry in plan.apply {
                 // A removal just above may have signed this out here too.
                 guard !state.suppressed.contains(entry.id),
@@ -260,7 +264,8 @@ final class AccountSyncCoordinator {
                     refused[entry.id] = record
                     DiagLog.notice(.sync, "Sign-in from iCloud refused: \(entry.kind)")
                 case .unavailable:
-                    break
+                    hasUncheckedSignIn = true
+                    DiagLog.notice(.sync, "Sign-in from iCloud not checked yet: \(entry.kind)")
                 }
             }
             save()

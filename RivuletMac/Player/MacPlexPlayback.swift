@@ -230,6 +230,11 @@ final class MacPlexPlayback: ObservableObject {
                 chosenSubtitle = start.subtitle
             }
         }
+        // A TV known to refuse this format gets the conversion at once.
+        if startsItem, convertForTV() {
+            awaitsTVConversion = true
+            return
+        }
         // A transcode's text subtitle arrives as a WebVTT rendition nothing selects; the file
         // opens on its default tracks, so picks made on a transcode carry back.
         pendingEngineAudio = isTranscoding ? nil : chosenAudioID
@@ -312,7 +317,7 @@ final class MacPlexPlayback: ObservableObject {
         isFallback: Bool = false
     ) {
         reloadTask?.cancel()
-        if isFallback { isFallingBack = true }
+        if isFallback { isFallingBack = true } else { resetTVAnswers() }
         longStallTask?.cancel()
         let previous = request
         let time = time ?? player.pendingSeekTarget ?? player.currentTime
@@ -321,12 +326,13 @@ final class MacPlexPlayback: ObservableObject {
         let picks = streams ?? (previous.plan == .original && !player.audioTracks.isEmpty ? enginePicksAsPlexIDs() : nil)
         reloadTask = Task { [weak self] in
             guard let self else { return }
-            defer { if isFallback { isFallingBack = false } }
+            defer { if isFallback { fallbackFinished() } }
             guard let next = try? await plex.preparePlayback(replacing: previous, while: { self.canLoad }, operation: {
-                try await plex.reloadedPlayback(of: previous, quality: quality, plan: plan, at: time, streams: picks)
+                try await plex.reloadedPlayback(of: previous, quality: quality, plan: plan, at: time, streams: picks,
+                                                forAirPlay: self.player.airPlay.receiver != nil)
             }) else { return }
             // Same plan from a menu change: only the choice moves.
-            if plan == nil, streams == nil, next.plan == previous.plan {
+            if plan == nil, streams == nil, next.plan == previous.plan, next.isForAirPlay == previous.isForAirPlay {
                 var kept = previous
                 kept.quality = next.quality
                 kept.measuredKbps = next.measuredKbps
@@ -350,7 +356,10 @@ final class MacPlexPlayback: ObservableObject {
                 await plex.stopTranscode(previous)
             }
             request = next
-            await load(keepingTransport: true)
+            // In place of the title's own load, this is what starts it.
+            let startsItem = awaitsTVConversion
+            awaitsTVConversion = false
+            await load(keepingTransport: !startsItem)
         }
     }
 
@@ -446,6 +455,130 @@ final class MacPlexPlayback: ObservableObject {
         reload(quality: request.quality, plan: .original, at: time, isFallback: true)
         return true
     }
+
+    // MARK: - AirPlay
+
+    /// The TV took neither the file nor the server's conversion, or there is nothing to convert.
+    @Published private(set) var tvCannotPlay = false
+    /// A file a TV refused. Its conversion starting on that TV proves the format was the reason.
+    private var refusedByTV: (format: String, receiver: AirPlayReceiver)?
+    /// One conversion per title and quality pick.
+    private var triedTVConversion = false
+    /// The title's own load gave way to a conversion that is still being asked for.
+    private var awaitsTVConversion = false
+    private var isReturningFromTV = false
+
+    private func observeAirPlay() {
+        player.airPlay.$receiver
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] receiver in
+                if receiver == nil { self?.pictureCameBack() } else { self?.convertForTV() }
+            }
+            .store(in: &cancellables)
+        player.airPlay.$isRefused
+            .filter { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.tvRefusedStream() }
+            .store(in: &cancellables)
+        player.airPlay.$hasStarted
+            .filter { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.tvStartedStream() }
+            .store(in: &cancellables)
+    }
+
+    /// Plays the server's conversion on the TV when this TV refused the file, now or before, or when a
+    /// transcode made for this device is playing. False when the stream can stay.
+    @discardableResult
+    private func convertForTV(refused: Bool = false) -> Bool {
+        guard !ended, serverStopReason == nil, !isFallingBack, !triedTVConversion, !isPlayingCinemaExtra,
+              let receiver = player.airPlay.receiver else { return false }
+        let format = airPlayFormat
+        guard RouteFallback.convertsForAirPlay(
+            plan: request.plan, isForAirPlay: request.isForAirPlay,
+            refusesFile: refused || AirPlayReceivers.shared.refuses(format, on: receiver),
+            isLocal: request.isLocal, isStacked: request.isStacked) else { return false }
+        let step = request.plan.step
+            ?? QualityDecision.fallbackStep(setting: request.quality, measuredKbps: request.measuredKbps)
+            ?? QualityStep.ladder[0]
+        triedTVConversion = true
+        if refused { refusedByTV = (format, receiver) }
+        if request.plan == .original { notice = .convertingForTV }
+        needsStartingTracks = false
+        reload(quality: request.quality, plan: .transcode(step), at: player.pendingSeekTarget ?? resumeAfterFailure,
+               streams: playingPicks, isFallback: true)
+        return true
+    }
+
+    private func tvRefusedStream() {
+        guard player.airPlay.isRefused, !isFallingBack else { return }
+        // A trailer is optional: on to the next one or the movie.
+        if isPlayingCinemaExtra { return advanceCinemaExtras() }
+        guard !convertForTV(refused: true) else { return }
+        refusedByTV = nil
+        tvCannotPlay = true
+    }
+
+    private func tvStartedStream() {
+        guard !isPlayingCinemaExtra, let receiver = player.airPlay.receiver else { return }
+        if request.isForAirPlay {
+            if let refusedByTV, refusedByTV.receiver == receiver {
+                AirPlayReceivers.shared.noteRefusal(of: refusedByTV.format, by: receiver)
+            }
+            refusedByTV = nil
+        } else if request.plan == .original {
+            AirPlayReceivers.shared.noteStart(of: airPlayFormat, on: receiver)
+        }
+    }
+
+    /// Back on this device: the file again in place of the TV's conversion, unless it failed here too.
+    private func pictureCameBack() {
+        resetTVAnswers()
+        guard !ended, serverStopReason == nil else { return }
+        if request.isForAirPlay {
+            isReturningFromTV = true
+            reload(quality: request.quality, plan: didFallBack ? request.plan : nil,
+                   at: player.pendingSeekTarget ?? resumeAfterFailure, streams: playingPicks, isFallback: true)
+        } else if case .failed = player.state {
+            retry()
+        }
+    }
+
+    private func resetTVAnswers() {
+        tvCannotPlay = false
+        refusedByTV = nil
+        triedTVConversion = false
+    }
+
+    /// A fallback reload is over: act on what the TV did meanwhile.
+    private func fallbackFinished() {
+        isFallingBack = false
+        let returned = isReturningFromTV
+        isReturningFromTV = false
+        guard canLoad else { return }
+        if awaitsTVConversion {
+            // The server made no conversion, so the TV gets the file after all.
+            awaitsTVConversion = false
+            needsStartingTracks = !isTranscoding
+            Task { await load() }
+        } else if player.airPlay.receiver == nil {
+            if request.isForAirPlay, !returned { pictureCameBack() }
+        } else if player.airPlay.isRefused {
+            tvRefusedStream()
+        } else {
+            convertForTV()
+        }
+    }
+
+    /// The tracks playing now as server ids, or the ones a title would start on before its file has listed any.
+    private var playingPicks: TrackPicks {
+        if isTranscoding { return TrackPicks(audio: selectedAudioID, subtitle: selectedSubtitleID.map(SubtitlePick.track) ?? .off) }
+        return player.audioTracks.isEmpty ? TrackIntentResolver.startingPlexSelection(streams: plexStreams) : enginePicksAsPlexIDs()
+    }
+
+    private var airPlayFormat: String { AirPlayMemory.format(streams: plexStreams, audioID: playingPicks.audio) }
 
     // MARK: - Tracks
 
@@ -715,6 +848,7 @@ final class MacPlexPlayback: ObservableObject {
 
     /// Feeds the timeline every transport change and playhead tick; `.ended` reports stopped and scrobbles.
     private func observePlayer() {
+        observeAirPlay()
         player.$state
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -793,6 +927,8 @@ final class MacPlexPlayback: ObservableObject {
             }
         case .failed:
             timeline.transportChanged(.other)
+            // On a TV the failure is the TV's answer (`tvRefusedStream`).
+            if player.airPlay.receiver != nil { return }
             if isPlayingCinemaExtra {
                 if !switchingItem { advanceCinemaExtras() }
             } else {
@@ -1046,6 +1182,8 @@ final class MacPlexPlayback: ObservableObject {
             chosenSubtitle = nil
             didFallBack = false
             stallTracker = StallTracker()
+            resetTVAnswers()
+            awaitsTVConversion = false
             nextEpisode = nil
             upNextDismissed = false
             skippedMarkerIDs = []

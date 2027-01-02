@@ -41,7 +41,7 @@ enum IOSDiagnostics {
                 "audio_outputs": route.outputs.map(\.rawValue),
                 "audio_latency_ms": Int(route.outputLatency * 1000),
             ]) { _, new in new }
-        if let screen = UIApplication.shared.connectedScenes.lazy.compactMap({ ($0 as? UIWindowScene)?.screen }).first {
+        if let screen = UIApplication.shared.appScenes.first?.screen {
             result["screen"] = "\(Int(screen.nativeBounds.width))x\(Int(screen.nativeBounds.height)) @\(screen.maximumFramesPerSecond)Hz"
         }
         return result
@@ -53,6 +53,7 @@ enum IOSDiagnostics {
             "player_open": playback.session != nil,
             "player_state": playback.session.map { playerState($0.player.state) } ?? "none",
             "pip_active": playback.isPictureInPictureActive,
+            "external_screen": playback.isOnExternalScreen,
             "app_state": UIApplication.shared.applicationState == .active ? "active" : "inactive",
         ]
     }

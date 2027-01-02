@@ -10,8 +10,13 @@ nonisolated enum AudioRouteCache {
     nonisolated struct Snapshot: Sendable {
         var outputs: [AVAudioSession.Port] = []
         var outputLatency: TimeInterval = 0
+        /// The AirPlay output, a TV or a speaker: nothing says which.
+        var airPlay: AirPlayReceiver?
         var isAirPlay: Bool { outputs.contains(.airPlay) }
     }
+
+    /// Posted off main when the outputs change.
+    static let changedNotification = Notification.Name("rivulet.audioRouteCacheChanged")
 
     private static let state = NSLock()
     nonisolated(unsafe) private static var stored = Snapshot()
@@ -38,9 +43,12 @@ nonisolated enum AudioRouteCache {
     static func refresh(again: Bool = true) {
         queue.async {
             let session = AVAudioSession.sharedInstance()
-            let snap = Snapshot(outputs: session.currentRoute.outputs.map(\.portType),
-                                outputLatency: session.outputLatency)
-            state.lock(); stored = snap; state.unlock()
+            let outputs = session.currentRoute.outputs
+            let snap = Snapshot(outputs: outputs.map(\.portType), outputLatency: session.outputLatency,
+                                airPlay: outputs.first { $0.portType == .airPlay }
+                                    .map { AirPlayReceiver(id: $0.uid, name: $0.portName) })
+            state.lock(); let changed = stored.airPlay != snap.airPlay; stored = snap; state.unlock()
+            if changed { NotificationCenter.default.post(name: changedNotification, object: nil) }
             if again, snap.isAirPlay {
                 queue.asyncAfter(deadline: .now() + 1) { refresh(again: false) }
             }

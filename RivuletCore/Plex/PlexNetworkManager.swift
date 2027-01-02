@@ -1945,6 +1945,8 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
     /// - Parameter useDolbyVision: false gets the HDR10 base layer only.
     /// - Parameter forceVideoTranscode: a real video transcode for Apple codec tags (MKV+DV).
     /// - Parameter allowAudioDirectStream: false forces AAC for DTS and TrueHD.
+    /// - Parameter forAirPlay: what any TV plays (stereo AAC, subtitles burned in), and the sign-in in
+    ///   the URL: the TV fetches the playlist itself and never gets our headers.
     func buildHLSDirectPlayURL(
         serverURL: String,
         authToken: String,
@@ -1957,7 +1959,8 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         allowAudioDirectStream: Bool = true,
         step: QualityStep? = nil,
         clientRendersTextSubtitles: Bool = false,
-        sessionIdentifier: String? = nil
+        sessionIdentifier: String? = nil,
+        forAirPlay: Bool = false
     ) -> (url: URL, headers: [String: String])? {
         // Request an HLS remux that keeps the HEVC/Dolby Vision bitstream intact
         // tvOS requires fMP4/CMAF segments for Dolby Vision profiles 5/8
@@ -1982,7 +1985,8 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         let effectiveForceTranscode = forceVideoTranscode || cap != nil
         // Audio is transcoded only on low steps, where a passed-through track would eat the budget.
         let lowCap = cap.map { $0.kbps < 4000 } ?? false
-        let transcodeAudio = !allowAudioDirectStream || lowCap
+        let transcodeAudio = !allowAudioDirectStream || lowCap || forAirPlay
+        let audioChannels = forAirPlay ? 2 : 8
 
          // Match official Plex tvOS behavior for DV by using the "Plex Apple TV" profile name.
          // Stick with "Generic" for non-DV to keep our custom extra profile.
@@ -2003,7 +2007,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             // Transcode targets - tells server how to transcode incompatible content
             // IMPORTANT: exclude flac here so Plex transcodes audio to AAC/AC3/EAC3 for DV HLS
             // segmentContainer=mp4 forces CMAF/fMP4 segments instead of TS (required for DV on tvOS)
-            "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4&segmentContainer=mp4&videoCodec=h264,hevc&audioCodec=aac,ac3,eac3&replace=true)",
+            "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4&segmentContainer=mp4&videoCodec=h264,hevc&audioCodec=\(forAirPlay ? "aac" : "aac,ac3,eac3")&replace=true)",
             // Text subtitles either ride the HLS as WebVTT or, when the client
             // draws them, come from `transcodeSubtitlesURL` as one ASS document.
             clientRendersTextSubtitles
@@ -2012,7 +2016,7 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             "add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=mpegts&audioCodec=aac)",
 
             // Limitations - tells server about codec/format restrictions
-            "add-limitation(scope=videoAudioCodec&scopeName=*&type=upperBound&name=audio.channels&value=8&replace=true)",
+            "add-limitation(scope=videoAudioCodec&scopeName=*&type=upperBound&name=audio.channels&value=\(audioChannels)&replace=true)",
             // Block dvhe/hev1 for direct play only - forces server to remux to dvh1/hvc1 for HLS
             // With onlyDirectPlay=true: Server remuxes dvhe→dvh1 (preserves DV)
             // Without it: Server may transcode HEVC→H.264 (loses DV)
@@ -2067,10 +2071,10 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
             URLQueryItem(name: "videoQuality", value: "100"),
             URLQueryItem(name: "segmentDuration", value: "6"),
             // EAC3 preferred for surround (HomePod compatible), AAC for stereo fallback
-            URLQueryItem(name: "audioCodec", value: transcodeAudio ? "eac3,ac3,aac" : "aac,eac3,ac3"),
+            URLQueryItem(name: "audioCodec", value: forAirPlay ? "aac" : transcodeAudio ? "eac3,ac3,aac" : "aac,eac3,ac3"),
             URLQueryItem(name: "audioBitrate", value: lowCap ? "320" : "1024"),
-            URLQueryItem(name: "audioChannels", value: "8"),
-            URLQueryItem(name: "subtitles", value: "auto"),
+            URLQueryItem(name: "audioChannels", value: "\(audioChannels)"),
+            URLQueryItem(name: "subtitles", value: forAirPlay ? "burn" : "auto"),
             URLQueryItem(name: "subtitleSize", value: "100"),
             URLQueryItem(name: "context", value: "streaming"),
             URLQueryItem(name: "location", value: "lan"),
@@ -2098,6 +2102,9 @@ class PlexNetworkManager: NSObject, @unchecked Sendable {
         }
 
         items.append(URLQueryItem(name: "X-Plex-Client-Profile-Extra", value: clientProfile))
+        if forAirPlay {
+            items += plexHeaders(authToken: authToken).sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
 
         components.queryItems = items
 

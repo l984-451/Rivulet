@@ -710,14 +710,20 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
 
     func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval,
                          maxBitrate: Int?, audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> StreamInfo {
+        try await transcodeStream(for: itemRef, sourceID: sourceID, startTime: startTime, maxBitrate: maxBitrate,
+                                  audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, forAirPlay: false)
+    }
+
+    func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval, maxBitrate: Int?,
+                         audioStreamIndex: Int?, subtitleStreamIndex: Int?, forAirPlay: Bool) async throws -> StreamInfo {
         try await playbackInfo(itemRef, sourceID: sourceID, allowDirectPlay: false, startTime: startTime,
                                maxBitrate: maxBitrate, audioStreamIndex: audioStreamIndex,
-                               subtitleStreamIndex: subtitleStreamIndex)
+                               subtitleStreamIndex: subtitleStreamIndex, forAirPlay: forAirPlay)
     }
 
     private func playbackInfo(
         _ itemRef: MediaItemRef, sourceID: String?, allowDirectPlay: Bool, startTime: TimeInterval, maxBitrate: Int?,
-        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil
+        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, forAirPlay: Bool = false
     ) async throws -> StreamInfo {
         let response: JFPlaybackInfoResponse = try await client.post(
             "Items/\(itemRef.itemID)/PlaybackInfo",
@@ -725,7 +731,7 @@ final class JellyfinProvider: MediaProvider, @unchecked Sendable {
                 userId: userID, mediaSourceId: sourceID, allowDirectPlay: allowDirectPlay,
                 startTimeTicks: startTime > 0 ? JellyfinTicks.ticks(startTime) : nil,
                 maxStreamingBitrate: maxBitrate,
-                audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex
+                audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, forAirPlay: forAirPlay
             )
         )
         let sources = response.mediaSources ?? []

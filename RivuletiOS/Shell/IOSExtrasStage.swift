@@ -11,7 +11,7 @@ final class IOSExtrasStage: NSObject, UIGestureRecognizerDelegate {
     private weak var window: UIWindow?
 
     private static var keyWindow: UIWindow? {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        UIApplication.shared.appScenes
             .flatMap(\.windows).first(where: \.isKeyWindow)
     }
 

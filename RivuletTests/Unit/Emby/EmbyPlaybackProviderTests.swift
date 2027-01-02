@@ -159,6 +159,22 @@ final class EmbyPlaybackProviderTests: XCTestCase {
         XCTAssertEqual(transcoding["MaxAudioChannels"] as? String, "6")
     }
 
+    /// Both asks for a source that is not H.264 carry it.
+    func test_transcodeStream_forAirPlay_asksForStereoAAC() async throws {
+        server.respond(playbackInfo, method: "POST", body: EmbyPlaybackFixtures.forcedTranscode4_10_2)
+        _ = try await provider().transcodeStream(for: ref("857"), sourceID: nil, startTime: 0, maxBitrate: nil,
+                                                 audioStreamIndex: nil, subtitleStreamIndex: nil, forAirPlay: true)
+        let sent = bodies("POST", playbackInfo)
+        XCTAssertEqual(sent.count, 2)
+        for body in sent {
+            let profile = try XCTUnwrap(body["DeviceProfile"] as? [String: Any])
+            let transcoding = try XCTUnwrap((profile["TranscodingProfiles"] as? [[String: Any]])?.first)
+            XCTAssertEqual(transcoding["VideoCodec"] as? String, "h264")
+            XCTAssertEqual(transcoding["AudioCodec"] as? String, "aac")
+            XCTAssertEqual(transcoding["MaxAudioChannels"] as? String, "2")
+        }
+    }
+
     func test_transcodeStream_aSourceThatIsNotH264_asksAgainWithTheCopyOff() async throws {
         server.respond(playbackInfo, method: "POST", body: EmbyPlaybackFixtures.forcedTranscode4_10_2)
         let info = try await provider().transcodeStream(

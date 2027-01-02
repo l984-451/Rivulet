@@ -377,17 +377,21 @@ nonisolated struct EmbyPlaybackInfoRequest: Encodable, Sendable {
 
     /// The one transcode Rivulet asks for: H.264 in TS over HLS. fMP4 re-encodes restart their
     /// timestamps at 0 on every fragment, and HEVC in TS was never seen on AVPlayer.
-    static let transcodingProfile = Transcoding(
-        container: "ts", type: "Video", videoCodec: "h264", audioCodec: "aac,ac3,eac3",
-        protocol: "hls", context: "Streaming", maxAudioChannels: "6", breakOnNonKeyFrames: true
-    )
+    static let transcodingProfile = transcoding(audioCodec: "aac,ac3,eac3", channels: "6")
+    /// The same with the one sound every AirPlay TV plays.
+    static let airPlayProfile = transcoding(audioCodec: "aac", channels: "2")
+
+    private static func transcoding(audioCodec: String, channels: String) -> Transcoding {
+        Transcoding(container: "ts", type: "Video", videoCodec: "h264", audioCodec: audioCodec,
+                    protocol: "hls", context: "Streaming", maxAudioChannels: channels, breakOnNonKeyFrames: true)
+    }
 
     /// Uncapped is 400 Mbps, above any UHD remux. A forced transcode declares no subtitle profiles,
     /// so the server burns the chosen subtitle in: the hls route draws no captions of its own.
     static func playback(
         userId: String, mediaSourceId: String?, allowDirectPlay: Bool, startTimeTicks: Int64? = nil,
         maxStreamingBitrate: Int? = nil, audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil,
-        allowVideoStreamCopy: Bool? = nil
+        allowVideoStreamCopy: Bool? = nil, forAirPlay: Bool = false
     ) -> Self {
         let bitrate = maxStreamingBitrate ?? 400_000_000
         return Self(
@@ -399,7 +403,7 @@ nonisolated struct EmbyPlaybackInfoRequest: Encodable, Sendable {
             deviceProfile: Profile(
                 maxStreamingBitrate: bitrate,
                 directPlayProfiles: [DirectPlay(type: "Video"), DirectPlay(type: "Audio")],
-                transcodingProfiles: [transcodingProfile],
+                transcodingProfiles: [forAirPlay ? airPlayProfile : transcodingProfile],
                 subtitleProfiles: allowDirectPlay ? subtitleProfiles : []
             )
         )

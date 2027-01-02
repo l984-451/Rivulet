@@ -290,7 +290,8 @@ final class PlexSession: ObservableObject {
         reloading request: PlexPlaybackRequest,
         quality: StreamingQuality,
         plan: StreamPlan? = nil,
-        at time: TimeInterval
+        at time: TimeInterval,
+        forAirPlay: Bool = false
     ) async throws -> PlexPlaybackRequest {
         // `item.Media` leads with the playing version; the transcoder wants its server index.
         var item = request.item
@@ -307,7 +308,8 @@ final class PlexSession: ObservableObject {
             quality: quality,
             plan: plan,
             measurement: request.freshMeasurement,
-            startTime: time > 1 ? time : nil
+            startTime: time > 1 ? time : nil,
+            forAirPlay: forAirPlay
         )
     }
 
@@ -321,7 +323,8 @@ final class PlexSession: ObservableObject {
         quality: StreamingQuality?,
         plan forced: StreamPlan?,
         measurement: (kbps: Int?, at: Date)?,
-        startTime: TimeInterval?
+        startTime: TimeInterval?,
+        forAirPlay: Bool = false
     ) async throws -> PlexPlaybackRequest {
         let isRelay = PlexRelay.isRelayURL(serverURL)
         let quality = quality ?? StreamingQuality.setting(home: StreamingQuality.isHome(serverURL: serverURL))
@@ -369,7 +372,8 @@ final class PlexSession: ObservableObject {
                     offsetMs: Int((startTime ?? 0) * 1000),
                     useDolbyVision: false,
                     forceVideoTranscode: true,
-                    step: step
+                    step: step,
+                    forAirPlay: forAirPlay
                   ) else {
                 throw PlexSessionError.noPlayableURL
             }
@@ -394,7 +398,8 @@ final class PlexSession: ObservableObject {
             measuredKbps: measurement?.kbps,
             measuredAt: measurement?.at,
             startTime: startTime,
-            directPlaySessionID: sessionID == nil ? directPlaySession : nil
+            directPlaySessionID: sessionID == nil ? directPlaySession : nil,
+            isForAirPlay: forAirPlay && sessionID != nil
         )
     }
 
@@ -509,6 +514,8 @@ nonisolated struct PlexPlaybackRequest: Identifiable, Sendable {
     var downloadProviderID: String? = nil
     /// Set for a Jellyfin or Emby item: `item` is then a display shim and this is the real stream.
     var providerPlayback: ProviderPlayback? = nil
+    /// A transcode made for a TV over AirPlay (`forAirPlay`).
+    var isForAirPlay = false
 
     /// A throughput reading young enough for Up Next and reloads to reuse.
     var freshMeasurement: (kbps: Int?, at: Date)? {

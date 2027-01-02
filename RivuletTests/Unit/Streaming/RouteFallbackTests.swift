@@ -27,6 +27,18 @@ final class RouteFallbackTests: XCTestCase {
         XCTAssertFalse(RouteFallback.playsOriginalAfterTranscodeFailure(plan: .original, hasSwitched: false, isRelay: false))
     }
 
+    func test_airPlay_convertsARefusedFileOrATranscodeMadeForThisDevice() {
+        func converts(_ plan: StreamPlan, made: Bool = false, refused: Bool = false, local: Bool = false, stacked: Bool = false) -> Bool {
+            RouteFallback.convertsForAirPlay(plan: plan, isForAirPlay: made, refusesFile: refused, isLocal: local, isStacked: stacked)
+        }
+        XCTAssertFalse(converts(.original), "the file goes to the TV first")
+        XCTAssertTrue(converts(.original, refused: true))
+        XCTAssertTrue(converts(.transcode(step)))
+        XCTAssertFalse(converts(.transcode(step), made: true, refused: true), "converted once already")
+        XCTAssertFalse(converts(.original, refused: true, local: true))
+        XCTAssertFalse(converts(.original, refused: true, stacked: true))
+    }
+
     /// Whichever route fails first hands over; the one it hands to cannot hand back.
     func test_oneSwitchPerItem_cannotPingPong() {
         var switched = false

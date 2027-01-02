@@ -63,10 +63,10 @@ final class ProviderBackend: PlayerBackend {
     }
 
     func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?,
-                          at time: TimeInterval, streams: TrackPicks?) async throws -> PlexPlaybackRequest {
+                          at time: TimeInterval, streams: TrackPicks?, forAirPlay: Bool) async throws -> PlexPlaybackRequest {
         guard let playback = request.providerPlayback else { throw MediaProviderError.notFound }
-        let next = try await playback.reloaded(quality: quality, plan: plan, at: time, tracks: streams)
-        return try await self.request(from: next, startTime: time > 1 ? time : nil, picks: streams)
+        let next = try await playback.reloaded(quality: quality, plan: plan, at: time, tracks: streams, forAirPlay: forAirPlay)
+        return try await self.request(from: next, startTime: time > 1 ? time : nil, picks: streams, forAirPlay: forAirPlay)
     }
 
     func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>,
@@ -84,7 +84,7 @@ final class ProviderBackend: PlayerBackend {
     /// The player's request for `playback`. A transcode starts on the tracks the saved intents pick
     /// (`picks` when the player made a choice), since a provider burns or selects them at session start.
     private func request(from playback: ProviderPlayback, startTime: TimeInterval?,
-                         picks: TrackPicks?) async throws -> PlexPlaybackRequest {
+                         picks: TrackPicks?, forAirPlay: Bool = false) async throws -> PlexPlaybackRequest {
         var playback = playback
         var source = playback.stream.source
         var picks = picks
@@ -98,7 +98,7 @@ final class ProviderBackend: PlayerBackend {
                 let subtitle = SubtitlePick(streams.first { $0.isSubtitle && $0.selected == true }?.id)
                 if wanted.audio != audio || wanted.subtitle != subtitle {
                     playback = try await playback.reloaded(quality: playback.quality.choice, plan: plan,
-                                                           at: startTime ?? 0, tracks: wanted)
+                                                           at: startTime ?? 0, tracks: wanted, forAirPlay: forAirPlay)
                     source = playback.stream.source
                     picks = wanted
                 }
@@ -127,7 +127,8 @@ final class ProviderBackend: PlayerBackend {
             measuredAt: playback.quality.throughput?.at,
             startTime: startTime,
             directPlaySessionID: isTranscode ? nil : sessionID,
-            providerPlayback: playback
+            providerPlayback: playback,
+            isForAirPlay: forAirPlay && isTranscode
         )
     }
 

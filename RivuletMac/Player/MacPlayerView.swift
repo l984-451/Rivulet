@@ -53,6 +53,7 @@ struct MacPlayerView: View {
                 videoSize: player.videoSize,
                 fillsScreen: player.fillsScreen
             )
+            if let receiver = player.airPlay.receiver { MacPlayingOnTVView(receiver: receiver) }
 
             // Click plays or pauses, double-click toggles full screen, pinch fills the window.
             Color.clear
@@ -92,6 +93,10 @@ struct MacPlayerView: View {
             scheduleHide()
         }
         .onChange(of: failure) { _, failure in if failure != nil { chromeVisible = true } }
+        .onChange(of: player.airPlay.receiver) { _, receiver in
+            if receiver != nil { chromeVisible = true }
+            scheduleHide()
+        }
         .onChange(of: contextualAction?.title) { _, title in
             if title == nil { hiddenAction = nil }
         }
@@ -155,6 +160,10 @@ struct MacPlayerView: View {
                                     systemImage: "stop.circle.fill")
         }
         if session.isFallingBack { return nil }
+        if session.tvCannotPlay {
+            let notice = PlaybackNotice.tvCannotPlay
+            return MacPlayerFailure(message: notice.detail ?? "", canRetry: true, title: notice.title, systemImage: notice.symbol)
+        }
         let failed: String? = if case .failed(let message) = player.state { message } else { nil }
         if let refusal = ServerRefusal.shown(decision: session.serverRefusal, fileIsMissing: session.request.playingFileIsMissing,
                                              failed: failed != nil) {
@@ -231,7 +240,9 @@ struct MacPlayerView: View {
                 Text(item.displayTitle).font(.headline).lineLimit(1)
             }
             Spacer(minLength: 0)
-            MacRoutePicker().frame(width: 28, height: 28).help("AirPlay")
+            if let airPlayPlayer = player.airPlayPlayer {
+                MacRoutePicker(player: airPlayPlayer).frame(width: 28, height: 28).help("AirPlay")
+            }
             if controller.isPictureInPicturePossible {
                 iconButton("Picture in Picture", systemImage: "pip.enter", action: controller.startPictureInPicture)
             }
@@ -529,7 +540,7 @@ struct MacPlayerView: View {
     /// the controls keep them up. The cursor goes with them until it moves.
     private func scheduleHide() {
         hideTask?.cancel()
-        guard chromeVisible, isPlaying, failure == nil, !overControls, !showsChapters, !showsPlaylist, !showsDetails, subtitleSearch == nil else { return }
+        guard chromeVisible, isPlaying, failure == nil, player.airPlay.receiver == nil, !overControls, !showsChapters, !showsPlaylist, !showsDetails, subtitleSearch == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, scrubValue == nil else { return }
@@ -636,13 +647,35 @@ struct MacPlayerSurface: NSViewRepresentable {
 
 /// The system AirPlay button.
 struct MacRoutePicker: NSViewRepresentable {
+    /// A Mac sends one player's picture, so the button does nothing without it.
+    let player: AVPlayer
+
     func makeNSView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.isRoutePickerButtonBordered = false
+        picker.player = player
         return picker
     }
 
-    func updateNSView(_ view: AVRoutePickerView, context: Context) {}
+    func updateNSView(_ view: AVRoutePickerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+
+/// Covers the window's picture while a TV has it.
+struct MacPlayingOnTVView: View {
+    let receiver: AirPlayReceiver
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "tv").font(.system(size: 56, weight: .light))
+            Text(receiver.title).font(.headline)
+        }
+        .foregroundStyle(.white.opacity(0.6))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 /// Reads the hosting window: tracks full screen, and hides the toolbar while the player covers it.

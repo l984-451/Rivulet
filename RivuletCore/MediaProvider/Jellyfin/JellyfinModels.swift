@@ -352,10 +352,11 @@ nonisolated struct JFPlaybackInfoRequest: Encodable, Sendable {
     /// the transcode, and `startTimeTicks` starts it at that offset.
     /// `maxStreamingBitrate` (bps) caps the stream; a file above it transcodes.
     /// A forced transcode declares no subtitle profiles, so the server burns the
-    /// chosen subtitle in: the HLS route draws no captions of its own.
+    /// chosen subtitle in: the HLS route draws no captions of its own. `forAirPlay` keeps to what any TV plays.
     static func playback(
         userId: String, mediaSourceId: String?, allowDirectPlay: Bool = true, startTimeTicks: Int64? = nil,
-        maxStreamingBitrate: Int? = nil, audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil
+        maxStreamingBitrate: Int? = nil, audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil,
+        forAirPlay: Bool = false
     ) -> Self {
         // Uncapped is 400 Mbps: above any UHD remux, so the server never
         // declines direct play on bitrate alone.
@@ -374,8 +375,9 @@ nonisolated struct JFPlaybackInfoRequest: Encodable, Sendable {
                 maxStreamingBitrate: bitrate,
                 directPlayProfiles: [DirectPlay(type: "Video"), DirectPlay(type: "Audio")],
                 transcodingProfiles: [Transcoding(
-                    container: "ts", type: "Video", videoCodec: "h264,hevc", audioCodec: "aac,ac3,eac3",
-                    protocol: "hls", context: "Streaming", maxAudioChannels: "6", breakOnNonKeyFrames: true
+                    container: "ts", type: "Video", videoCodec: forAirPlay ? "h264" : "h264,hevc",
+                    audioCodec: forAirPlay ? "aac" : "aac,ac3,eac3",
+                    protocol: "hls", context: "Streaming", maxAudioChannels: forAirPlay ? "2" : "6", breakOnNonKeyFrames: true
                 )],
                 subtitleProfiles: allowDirectPlay ? subtitleProfiles : []
             )

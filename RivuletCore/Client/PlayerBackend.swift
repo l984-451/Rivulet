@@ -16,9 +16,10 @@ protocol PlayerBackend: AnyObject {
     func featurePlayback(for item: PlexMetadata, version: VersionChoice,
                          previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest
     /// The playing title again at `time`: a quality change, a step-down, a fallback, a track
-    /// change on a transcode (`streams` are the picks as the player's stream ids).
+    /// change on a transcode (`streams` are the picks as the player's stream ids). `forAirPlay` makes a
+    /// transcode one that any TV plays.
     func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?,
-                          at time: TimeInterval, streams: TrackPicks?) async throws -> PlexPlaybackRequest
+                          at time: TimeInterval, streams: TrackPicks?, forAirPlay: Bool) async throws -> PlexPlaybackRequest
     /// After a subtitle download: the playing title with the server's track list as it is now and
     /// the new subtitle's id, nil if the server never listed one `known` lacks. The player loads it at `time`.
     func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>,
@@ -74,9 +75,9 @@ extension PlexSession: PlayerBackend {
     }
 
     func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?,
-                          at time: TimeInterval, streams: TrackPicks?) async throws -> PlexPlaybackRequest {
+                          at time: TimeInterval, streams: TrackPicks?, forAirPlay: Bool) async throws -> PlexPlaybackRequest {
         // Plex reads the part's picks when the session starts, so the player writes them with `selectStream`.
-        try await playback(reloading: request, quality: quality, plan: plan, at: time)
+        try await playback(reloading: request, quality: quality, plan: plan, at: time, forAirPlay: forAirPlay)
     }
 
     func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>,

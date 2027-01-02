@@ -28,6 +28,7 @@ final class MacLivePlayback: ObservableObject, MacPlaybackSession {
     private var loadTask: Task<Void, Never>?
     private var rolloverTask: Task<Void, Never>?
     private var shownProgramId: String?
+    private var airPlayReturn: AnyCancellable?
     /// Stacked skips land as one seek once they settle; a seek per tap takes a live item down.
     private let windowSeeker = LiveWindowSeekController()
 
@@ -50,6 +51,15 @@ final class MacLivePlayback: ObservableObject, MacPlaybackSession {
             }
         ))
         windowSeeker.onChange = { [weak self] in self?.objectWillChange.send() }
+        // A channel the TV refused plays here once the picture is back.
+        airPlayReturn = player.airPlay.$receiver
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] receiver in
+                guard receiver == nil, let self, case .failed = self.player.state else { return }
+                self.retry()
+            }
     }
 
     var changes: AnyPublisher<Void, Never> { objectWillChange.map { _ in () }.eraseToAnyPublisher() }

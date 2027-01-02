@@ -47,7 +47,7 @@ final class IOSPlexWebSignIn: ObservableObject {
     }
 
     private static var window: UIWindow? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scenes = UIApplication.shared.appScenes
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         return scene?.keyWindow ?? scene?.windows.first
     }

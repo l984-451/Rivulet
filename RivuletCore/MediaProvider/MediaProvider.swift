@@ -157,6 +157,9 @@ protocol MediaProvider: Sendable, Identifiable {
     /// The stream indices are the provider's own track ids; subtitle -1 is off. Default: unsupported.
     func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval,
                          maxBitrate: Int?, audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> StreamInfo
+    /// As above; `forAirPlay` asks for what any TV plays: H.264 with stereo AAC. Default: ignores it.
+    func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval, maxBitrate: Int?,
+                         audioStreamIndex: Int?, subtitleStreamIndex: Int?, forAirPlay: Bool) async throws -> StreamInfo
     /// `sourceID` is the `MediaSource.id` being played. Jellyfin needs it on
     /// every report; without it a multi-version item reports against the
     /// wrong version.
@@ -282,6 +285,11 @@ extension MediaProvider {
     func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval,
                          maxBitrate: Int?, audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> StreamInfo {
         throw MediaProviderError.transcodeRequired
+    }
+    func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval, maxBitrate: Int?,
+                         audioStreamIndex: Int?, subtitleStreamIndex: Int?, forAirPlay: Bool) async throws -> StreamInfo {
+        try await transcodeStream(for: itemRef, sourceID: sourceID, startTime: startTime, maxBitrate: maxBitrate,
+                                  audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex)
     }
     func moreLikeThis(for ref: MediaItemRef, kind: MediaKind) async throws -> [MediaItem] {
         try await related(for: ref, kind: kind).items

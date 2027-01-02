@@ -60,10 +60,17 @@ extension EmbyProvider {
     /// again with video copy off, since AVPlayer never played the HEVC-in-TS the server copies.
     func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval,
                          maxBitrate: Int?, audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> StreamInfo {
+        try await transcodeStream(for: itemRef, sourceID: sourceID, startTime: startTime, maxBitrate: maxBitrate,
+                                  audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, forAirPlay: false)
+    }
+
+    func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval, maxBitrate: Int?,
+                         audioStreamIndex: Int?, subtitleStreamIndex: Int?, forAirPlay: Bool) async throws -> StreamInfo {
         func ask(_ source: String?, copy: Bool?) async throws -> (EmbyPlaybackInfoResponse, EmbyMediaSource) {
             let response = try await playbackInfo(
                 itemRef, sourceID: source, direct: false, startTime: startTime, maxBitrate: maxBitrate,
-                audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, allowVideoStreamCopy: copy
+                audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, allowVideoStreamCopy: copy,
+                forAirPlay: forAirPlay
             )
             return (response, try choose(from: response, itemRef: itemRef, sourceID: source, maxBitrate: maxBitrate))
         }
@@ -86,7 +93,8 @@ extension EmbyProvider {
 
     private func playbackInfo(
         _ itemRef: MediaItemRef, sourceID: String?, direct: Bool, startTime: TimeInterval = 0, maxBitrate: Int?,
-        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, allowVideoStreamCopy: Bool? = nil
+        audioStreamIndex: Int? = nil, subtitleStreamIndex: Int? = nil, allowVideoStreamCopy: Bool? = nil,
+        forAirPlay: Bool = false
     ) async throws -> EmbyPlaybackInfoResponse {
         let response: EmbyPlaybackInfoResponse = try await client.post(
             "Items/\(itemRef.itemID)/PlaybackInfo",
@@ -95,7 +103,7 @@ extension EmbyProvider {
                 startTimeTicks: startTime > 0 ? EmbyTicks.ticks(startTime) : nil,
                 maxStreamingBitrate: maxBitrate,
                 audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex,
-                allowVideoStreamCopy: allowVideoStreamCopy
+                allowVideoStreamCopy: allowVideoStreamCopy, forAirPlay: forAirPlay
             )
         )
         // A bad `MediaSourceId` is a 200 with no sources and `ErrorCode: NoCompatibleStream`.

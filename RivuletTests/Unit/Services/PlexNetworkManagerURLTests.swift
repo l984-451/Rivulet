@@ -18,6 +18,30 @@ final class PlexNetworkManagerURLTests: XCTestCase {
     let testAuthToken = "test-auth-token"
     let testRatingKey = "12345"
 
+    // MARK: - AirPlay
+
+    /// A TV fetches the playlist itself, without our headers, and plays H.264 with stereo AAC.
+    func testAirPlayTranscodeCarriesItsSignInAndStereoAAC() throws {
+        func query(forAirPlay: Bool) throws -> [String: String] {
+            let built = try XCTUnwrap(networkManager.buildHLSDirectPlayURL(
+                serverURL: testServerURL, authToken: testAuthToken, ratingKey: testRatingKey,
+                step: QualityStep.step(kbps: 4000), forAirPlay: forAirPlay))
+            let items = URLComponents(url: built.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(Set(items.map(\.name)).count, items.count, "a repeated name leaves the server to pick one")
+            return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+        }
+        let tv = try query(forAirPlay: true)
+        XCTAssertEqual(tv["X-Plex-Token"], testAuthToken)
+        XCTAssertNotNil(tv["X-Plex-Client-Identifier"])
+        XCTAssertEqual(tv["audioCodec"], "aac")
+        XCTAssertEqual(tv["audioChannels"], "2")
+        XCTAssertEqual(tv["subtitles"], "burn")
+        let here = try query(forAirPlay: false)
+        XCTAssertNil(here["X-Plex-Token"], "the sign-in stays in the headers on this device")
+        XCTAssertEqual(here["audioChannels"], "8")
+        XCTAssertEqual(here["subtitles"], "auto")
+    }
+
     // MARK: - Direct Play URL Tests
 
     func testBuildDirectPlayURLIncludesToken() {

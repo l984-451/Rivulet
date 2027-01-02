@@ -67,6 +67,10 @@ struct IOSPlayerChromeActions {
     var pictureInPicture: () -> Void = {}
     var toggleMute: () -> Void = {}
     var setFillsScreen: (Bool) -> Void = { _ in }
+    /// AirPlay plays only the sound and this sends the picture too; nil hides the button.
+    var showOnTV: (() -> Void)?
+    /// AirPlay plays only the sound on a TV, and the picture can't follow.
+    var pictureCannotReachTV = false
     var retry: () -> Void = {}
     /// Swipe down: into PiP when that is possible, otherwise close.
     var swipeDown: (() -> Void)?
@@ -105,6 +109,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     private let canPictureInPicture: Bool
     /// The host has a sheet of its own over the player.
     private let isCovered: Bool
+    /// A TV has the picture, so the controls stay up on this device.
+    private let isOnTV: Bool
     private let actions: IOSPlayerChromeActions
     private let liveScrub: IOSLiveScrub?
     private let video: (CGFloat?) -> Video
@@ -162,6 +168,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         isMuted: Bool = false,
         canPictureInPicture: Bool = false,
         isCovered: Bool = false,
+        isOnTV: Bool = false,
         actions: IOSPlayerChromeActions,
         liveScrub: IOSLiveScrub? = nil,
         @ViewBuilder video: @escaping (CGFloat?) -> Video,
@@ -175,7 +182,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         self.startupItemID = startupItemID
         self.startsWithControlsHidden = startsWithControlsHidden
         self.showsControlsWhileStopped = showsControlsWhileStopped
-        _chromeVisible = State(initialValue: !startsWithControlsHidden || showsControlsWhileStopped
+        _chromeVisible = State(initialValue: !startsWithControlsHidden || showsControlsWhileStopped || isOnTV
                                || failure != nil || UIAccessibility.isVoiceOverRunning)
         self.rate = rate
         self.quality = quality
@@ -188,6 +195,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         self.isMuted = isMuted
         self.canPictureInPicture = canPictureInPicture
         self.isCovered = isCovered
+        self.isOnTV = isOnTV
         self.actions = actions
         self.liveScrub = liveScrub
         self.video = video
@@ -249,6 +257,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .onAppear(perform: scheduleHide)
         .onDisappear { hideTask?.cancel() }
         .onChange(of: isUnderSheet) { scheduleHide() }
+        .onChange(of: isOnTV) { _, onTV in
+            if onTV { chromeVisible = true }
+            scheduleHide()
+        }
         .onChange(of: isPlaying) { _, playing in
             if !playing, !startsWithControlsHidden { chromeVisible = true }
             scheduleHide()
@@ -354,24 +366,42 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                 }
             }
             Spacer()
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    IOSRoutePicker()
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .contentShape(.hoverEffect, .circle)
-                        .hoverEffect()
-                        .accessibilityLabel("AirPlay")
-                    if let details = actions.details {
-                        glassButton("Details", systemImage: "info.circle", action: details)
+            VStack(alignment: .trailing, spacing: 8) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        IOSRoutePicker()
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                            .contentShape(.hoverEffect, .circle)
+                            .hoverEffect()
+                            .accessibilityLabel("AirPlay")
+                        if let details = actions.details {
+                            glassButton("Details", systemImage: "info.circle", action: details)
+                        }
+                        glassButton(
+                            isMuted ? "Unmute" : "Mute",
+                            systemImage: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            action: actions.toggleMute
+                        )
                     }
-                    glassButton(
-                        isMuted ? "Unmute" : "Mute",
-                        systemImage: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                        action: actions.toggleMute
-                    )
                 }
+                airPlayPicture
             }
+        }
+    }
+
+    /// While AirPlay plays only the sound: a way to send the picture, or why it can't go.
+    @ViewBuilder private var airPlayPicture: some View {
+        if let showOnTV = actions.showOnTV {
+            Button { interact(showOnTV) } label: {
+                Label("Show on TV", systemImage: "tv").font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.glass)
+        } else if actions.pictureCannotReachTV {
+            Text("The picture stays on this device. Use Screen Mirroring to see it on a TV.")
+                .font(.footnote)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 260, alignment: .trailing)
         }
     }
 
@@ -757,11 +787,11 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         }
     }
 
-    /// Hides after 3 s while playing; paused, failed, scrubbing, VoiceOver or a
+    /// Hides after 3 s while playing; paused, failed, scrubbing, VoiceOver, a TV or a
     /// sheet keep the controls up.
     private func scheduleHide() {
         hideTask?.cancel()
-        guard chromeVisible, isPlaying, failure == nil, !voiceOverEnabled, !isUnderSheet else { return }
+        guard chromeVisible, isPlaying, failure == nil, !voiceOverEnabled, !isUnderSheet, !isOnTV else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, scrubValue == nil else { return }

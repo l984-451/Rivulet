@@ -17,4 +17,11 @@ nonisolated enum RouteFallback {
     static func playsOriginalAfterTranscodeFailure(plan: StreamPlan, hasSwitched: Bool, isRelay: Bool) -> Bool {
         plan.step != nil && !hasSwitched && !isRelay
     }
+
+    /// A TV over AirPlay gets the server's H.264 and AAC when it refuses the file, and in place of a
+    /// transcode made for this device, whose sound and sign-in may not work there.
+    static func convertsForAirPlay(plan: StreamPlan, isForAirPlay: Bool, refusesFile: Bool,
+                                   isLocal: Bool, isStacked: Bool) -> Bool {
+        !isForAirPlay && !isLocal && !isStacked && (plan != .original || refusesFile)
+    }
 }

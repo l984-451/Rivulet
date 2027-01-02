@@ -70,6 +70,13 @@ final class ProviderPlaybackReloadTests: XCTestCase {
         XCTAssertEqual(next.quality.choice, .auto)
     }
 
+    func test_reload_forAirPlay_reachesTheServer() async throws {
+        let stub = provider()
+        _ = try await playback(stub).reloaded(quality: .auto, plan: .transcode(step4), at: 0, forAirPlay: true)
+        _ = try await playback(stub).reloaded(quality: .auto, plan: .transcode(step4), at: 0)
+        XCTAssertEqual(stub.transcodesForAirPlay, [true, false])
+    }
+
     func test_reload_subtitleStreamZeroIsATrackNotOff() async throws {
         let stub = provider()
         _ = try await playback(stub).reloaded(quality: .auto, plan: .transcode(step4), at: 0,

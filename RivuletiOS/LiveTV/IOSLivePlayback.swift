@@ -28,6 +28,7 @@ final class IOSLivePlayback: ObservableObject, IOSPlaybackSession {
     private var watchTask: Task<Void, Never>?
     private var rolloverTask: Task<Void, Never>?
     private var shownProgramId: String?
+    private var airPlayReturn: AnyCancellable?
 
     /// Skips stack here and land as one seek once the taps settle: AVPlayer
     /// cancelling its segment loads for every superseded seek is what takes a
@@ -53,6 +54,15 @@ final class IOSLivePlayback: ObservableObject, IOSPlaybackSession {
             }
         ))
         windowSeeker.onChange = { [weak self] in self?.objectWillChange.send() }
+        // A channel the TV refused plays here once the picture is back.
+        airPlayReturn = player.airPlay.$receiver
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] receiver in
+                guard receiver == nil, let self, case .failed = self.player.state else { return }
+                self.retry()
+            }
     }
 
     /// Where stacked skips will land while they settle, on the session axis.
@@ -274,7 +284,6 @@ private struct IOSLivePlayerScreen: View {
     @ObservedObject var controller: IOSPlaybackController
     @ObservedObject private var store = LiveTVDataStore.shared
     @StateObject private var recorder = LiveRecorder()
-    @State private var captionStyle = CaptionAppearance.current()
     @State private var showsChannels = false
     @State private var info: LiveProgrammeSelection?
 
@@ -301,6 +310,7 @@ private struct IOSLivePlayerScreen: View {
                 isMuted: player.isMuted,
                 canPictureInPicture: controller.isPictureInPicturePossible,
                 isCovered: showsChannels || info != nil,
+                isOnTV: controller.isOnExternalScreen || player.airPlay.receiver != nil,
                 actions: IOSPlayerChromeActions(
                     close: controller.close,
                     playPause: player.togglePlayPause,
@@ -313,21 +323,17 @@ private struct IOSLivePlayerScreen: View {
                     pictureInPicture: controller.startPictureInPicture,
                     toggleMute: { player.setMuted(!player.isMuted) },
                     setFillsScreen: { player.fillsScreen = $0 },
+                    showOnTV: player.canShowOnTV ? { player.showOnTV() } : nil,
+                    pictureCannotReachTV: player.pictureCannotReachTV,
                     retry: session.retry,
                     swipeDown: controller.dismissGesture
                 ),
                 liveScrub: liveScrub(now: context.date.addingTimeInterval(-session.liveLag))
             ) { osdTop in
-                ZStack {
-                    IOSPlayerSurface(surface: controller.surface)
-                    IOSAetherSubtitleOverlay(
-                        cues: player.subtitleCues.filter { $0.startTime <= player.sourceTime && $0.endTime >= player.sourceTime },
-                        nativeCues: player.nativeSubtitleCues,
-                        style: captionStyle,
-                        osdTop: osdTop,
-                        videoSize: player.videoSize,
-                        fillsScreen: player.fillsScreen
-                    )
+                if controller.isOnExternalScreen || player.airPlay.receiver != nil {
+                    IOSPlayingOnTVView(receiver: player.airPlay.receiver)
+                } else {
+                    IOSPlayerPicture(player: player, surface: controller.surface, osdTop: osdTop)
                 }
             } trailing: {
                 hostButtons(programme: programme)
@@ -349,9 +355,6 @@ private struct IOSLivePlayerScreen: View {
             Button("Watch Live", role: .cancel) { question.answer(startsFromBeginning: false) }
         } message: { question in
             Text(verbatim: question.recording.title)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: CaptionAppearance.changedNotification)) { _ in
-            captionStyle = CaptionAppearance.current()
         }
     }
 
@@ -389,6 +392,10 @@ private struct IOSLivePlayerScreen: View {
 
     private var failure: IOSPlayerFailure? {
         if let notice = session.notice { return IOSPlayerFailure(message: notice, canRetry: true) }
+        if player.airPlay.isRefused {
+            let notice = PlaybackNotice.tvCannotPlay
+            return IOSPlayerFailure(message: notice.detail ?? "", canRetry: true, title: notice.title, systemImage: notice.symbol)
+        }
         guard case .failed(let message) = player.state else { return nil }
         return IOSPlayerFailure(message: message, canRetry: player.canRetry)
     }

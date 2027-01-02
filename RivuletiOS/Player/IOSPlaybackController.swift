@@ -28,7 +28,13 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     /// One for the app: the phone's screens and the CarPlay scene start the same player.
     static let shared = IOSPlaybackController()
 
-    @Published var isPresented = false
+    @Published var isPresented = false {
+        didSet { updateExternalScreen() }
+    }
+    /// True while an external screen has the picture and the device shows only the controls.
+    @Published private(set) var isOnExternalScreen = false {
+        didSet { session?.player.setScreenMirrored(isOnExternalScreen) }
+    }
     /// The one window showing the player, by scene id. nil while there is none (CarPlay).
     @Published private(set) var playerWindow: String?
     /// The window last touched: the one where Play was pressed.
@@ -57,6 +63,8 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     private let nowPlaying = IOSNowPlaying()
     private var cancellables = Set<AnyCancellable>()
     private var windowClosing: AnyCancellable?
+    private weak var externalScene: UIWindowScene?
+    private var externalWindow: UIWindow?
 
     private override init() {
         super.init()
@@ -110,7 +118,7 @@ final class IOSPlaybackController: NSObject, ObservableObject {
     // MARK: - Windows
 
     private var windowScenes: [UIWindowScene] {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        UIApplication.shared.appScenes
     }
 
     private var playerWindowIsOpen: Bool {
@@ -174,12 +182,44 @@ final class IOSPlaybackController: NSObject, ObservableObject {
         cancellables.removeAll()
         UIApplication.shared.isIdleTimerDisabled = false
         self.session = nil
+        updateExternalScreen()
     }
 
     /// The full-screen cover went away without the close button (PiP start excluded).
     /// A window whose player moved to another window has nothing to end.
     func presentationDismissed(in window: String?) {
         if window == playerWindow, !isPictureInPictureActive { end() }
+    }
+
+    // MARK: - External screen
+
+    func externalScreenConnected(_ scene: UIWindowScene) {
+        externalScene = scene
+        updateExternalScreen()
+    }
+
+    func externalScreenDisconnected(_ scene: UIScene) {
+        guard scene === externalScene else { return }
+        externalScene = nil
+        updateExternalScreen()
+    }
+
+    /// Gives the picture to the external screen while the player is open. With no window there, iOS mirrors.
+    private func updateExternalScreen() {
+        guard let externalScene, let session, let surface, isPresented else {
+            guard externalWindow != nil else { return }
+            externalWindow?.isHidden = true
+            externalWindow = nil
+            isOnExternalScreen = false
+            return
+        }
+        guard externalWindow == nil else { return }
+        isOnExternalScreen = true
+        let window = UIWindow(windowScene: externalScene)
+        window.rootViewController = UIHostingController(
+            rootView: IOSPlayerPicture(player: session.player, surface: surface, isExternal: true).ignoresSafeArea().background(.black))
+        externalWindow = window
+        window.isHidden = false
     }
 
     // MARK: - Observation
@@ -376,6 +416,7 @@ private struct IOSPlaybackHost: ViewModifier {
                     // Only here: a cover on its way out must not take the picture from the new window.
                     if showsPlayer, let session = controller.session {
                         session.screen(controller)
+                            .background(IOSExternalScreenRequest())
                     }
                 })
     }
@@ -384,6 +425,7 @@ private struct IOSPlaybackHost: ViewModifier {
 /// The engine surface, re-parented into whichever screen is showing it.
 struct IOSPlayerSurface: UIViewRepresentable {
     let surface: UIView?
+    var isExternal = false
 
     final class Container: UIView {
         override func layoutSubviews() {
@@ -399,7 +441,9 @@ struct IOSPlayerSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ container: Container, context: Context) {
-        guard let surface, surface.superview !== container else { return }
+        // A screen on its way out updates once more; it must not take the picture back.
+        guard IOSPlaybackController.shared.isOnExternalScreen == isExternal,
+              let surface, surface.superview !== container else { return }
         container.subviews.forEach { $0.removeFromSuperview() }
         container.addSubview(surface)
         container.setNeedsLayout()

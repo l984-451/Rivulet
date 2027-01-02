@@ -147,6 +147,25 @@ final class JellyfinProviderTests: XCTestCase {
         }
     }
 
+    func test_transcodeStream_forAirPlay_asksForH264AndStereoAAC() async throws {
+        server.respond("/Items/m1/PlaybackInfo", body: """
+            {"MediaSources":[{"Id":"m1","SupportsDirectPlay":false,"SupportsTranscoding":true,
+              "TranscodingUrl":"/videos/m1/master.m3u8?ApiKey=tok","MediaStreams":[]}],"PlaySessionId":"ps6"}
+            """)
+        let item = MediaItemRef(providerID: "jellyfin:srv", itemID: "m1")
+        for forAirPlay in [true, false] {
+            _ = try await provider().transcodeStream(for: item, sourceID: "m1", startTime: 0, maxBitrate: nil, audioStreamIndex: nil,
+                                                     subtitleStreamIndex: nil, forAirPlay: forAirPlay)
+        }
+        let sent = try [0, 1].map { index in
+            let profile = try XCTUnwrap(server.jsonBody(index)["DeviceProfile"] as? [String: Any])
+            return try XCTUnwrap((profile["TranscodingProfiles"] as? [[String: Any]])?.first)
+        }
+        XCTAssertEqual(sent.map { $0["VideoCodec"] as? String }, ["h264", "h264,hevc"])
+        XCTAssertEqual(sent.map { $0["AudioCodec"] as? String }, ["aac", "aac,ac3,eac3"])
+        XCTAssertEqual(sent.map { $0["MaxAudioChannels"] as? String }, ["2", "6"])
+    }
+
     /// A transcode carries the picked tracks and burns the subtitle in.
     func test_transcodeStream_sendsTrackIndices() async throws {
         server.respond("/Items/m1/PlaybackInfo", body: """

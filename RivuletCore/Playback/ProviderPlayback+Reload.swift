@@ -29,7 +29,7 @@ extension ProviderPlayback {
     /// starts at `time` on `tracks` (a provider's own stream ids), and a server
     /// that won't transcode plays the file.
     func reloaded(quality choice: StreamingQuality, plan forced: StreamPlan?, at time: TimeInterval,
-                  tracks: TrackPicks? = nil) async throws -> ProviderPlayback {
+                  tracks: TrackPicks? = nil, forAirPlay: Bool = false) async throws -> ProviderPlayback {
         // A split title plays its files as they are.
         guard stack == nil else { return self }
         var next = self
@@ -55,7 +55,8 @@ extension ProviderPlayback {
             do {
                 next.stream = try await provider.transcodeStream(
                     for: item.ref, sourceID: sourceID, startTime: time, maxBitrate: step.kbps * 1000,
-                    audioStreamIndex: tracks?.audio, subtitleStreamIndex: tracks?.subtitle?.providerStreamIndex)
+                    audioStreamIndex: tracks?.audio, subtitleStreamIndex: tracks?.subtitle?.providerStreamIndex,
+                    forAirPlay: forAirPlay)
             } catch MediaProviderError.transcodeRequired {
                 settled.plan = .original
                 next.stream = try await provider.resolveStream(for: item.ref, sourceID: sourceID)

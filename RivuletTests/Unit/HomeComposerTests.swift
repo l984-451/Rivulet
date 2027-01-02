@@ -221,8 +221,15 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     private(set) var transcodeRequests: [(ref: MediaItemRef, sourceID: String?, startTime: TimeInterval)] = []
     private(set) var transcodeBitrates: [Int?] = []
     private(set) var transcodeTracks: [(audio: Int?, subtitle: Int?)] = []
+    private(set) var transcodesForAirPlay: [Bool] = []
     func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval,
                          maxBitrate: Int?, audioStreamIndex: Int?, subtitleStreamIndex: Int?) async throws -> StreamInfo {
+        try await transcodeStream(for: itemRef, sourceID: sourceID, startTime: startTime, maxBitrate: maxBitrate,
+                                  audioStreamIndex: audioStreamIndex, subtitleStreamIndex: subtitleStreamIndex, forAirPlay: false)
+    }
+    func transcodeStream(for itemRef: MediaItemRef, sourceID: String?, startTime: TimeInterval, maxBitrate: Int?,
+                         audioStreamIndex: Int?, subtitleStreamIndex: Int?, forAirPlay: Bool) async throws -> StreamInfo {
+        transcodesForAirPlay.append(forAirPlay)
         transcodeRequests.append((itemRef, sourceID, startTime))
         transcodeBitrates.append(maxBitrate)
         transcodeTracks.append((audioStreamIndex, subtitleStreamIndex))

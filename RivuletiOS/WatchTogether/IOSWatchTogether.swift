@@ -110,7 +110,7 @@ enum IOSWatchTogether {
     }
 
     static var top: UIViewController? {
-        let scene = UIApplication.shared.connectedScenes.first { $0.activationState == .foregroundActive } as? UIWindowScene
+        let scene = UIApplication.shared.appScenes.first { $0.activationState == .foregroundActive }
         var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top

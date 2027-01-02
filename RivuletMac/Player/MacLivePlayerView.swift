@@ -41,6 +41,7 @@ struct MacLivePlayerView: View {
                 videoSize: player.videoSize,
                 fillsScreen: player.fillsScreen
             )
+            if let receiver = player.airPlay.receiver { MacPlayingOnTVView(receiver: receiver) }
 
             Color.clear
                 .contentShape(Rectangle())
@@ -78,6 +79,10 @@ struct MacLivePlayerView: View {
             scheduleHide()
         }
         .onChange(of: failure) { _, failure in if failure != nil { chromeVisible = true } }
+        .onChange(of: player.airPlay.receiver) { _, receiver in
+            if receiver != nil { chromeVisible = true }
+            scheduleHide()
+        }
         .onReceive(NotificationCenter.default.publisher(for: CaptionAppearance.changedNotification)) { _ in
             captionStyle = CaptionAppearance.current()
         }
@@ -105,6 +110,10 @@ struct MacLivePlayerView: View {
 
     private var failure: MacPlayerFailure? {
         if let notice = session.notice { return MacPlayerFailure(message: notice, canRetry: true) }
+        if player.airPlay.isRefused {
+            let notice = PlaybackNotice.tvCannotPlay
+            return MacPlayerFailure(message: notice.detail ?? "", canRetry: true, title: notice.title, systemImage: notice.symbol)
+        }
         guard case .failed(let message) = player.state else { return nil }
         return MacPlayerFailure(message: message, canRetry: player.canRetry)
     }
@@ -167,7 +176,9 @@ struct MacLivePlayerView: View {
                 Text(programme?.displayTitle ?? session.channel.name).font(.headline).lineLimit(1)
             }
             Spacer(minLength: 0)
-            MacRoutePicker().frame(width: 28, height: 28).help("AirPlay")
+            if let airPlayPlayer = player.airPlayPlayer {
+                MacRoutePicker(player: airPlayPlayer).frame(width: 28, height: 28).help("AirPlay")
+            }
             if controller.isPictureInPicturePossible {
                 iconButton("Picture in Picture", systemImage: "pip.enter", action: controller.startPictureInPicture)
             }
@@ -411,7 +422,7 @@ struct MacLivePlayerView: View {
     /// the controls keep them up.
     private func scheduleHide() {
         hideTask?.cancel()
-        guard chromeVisible, isPlaying, failure == nil, !overControls, !showsChannels, info == nil else { return }
+        guard chromeVisible, isPlaying, failure == nil, player.airPlay.receiver == nil, !overControls, !showsChannels, info == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, scrubValue == nil else { return }

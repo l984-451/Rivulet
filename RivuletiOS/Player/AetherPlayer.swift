@@ -123,7 +123,9 @@ final class AetherPlayer: ObservableObject {
     private var lastNativeLegibleLines: [NativeStyledLine] = []
     private let softwarePiPBridge = SoftwarePiPBridge()
 
-    @Published private(set) var state: State = .idle
+    @Published private(set) var state: State = .idle {
+        didSet { if case .failed = state { airPlay.streamFailed() } }
+    }
     @Published private(set) var isBuffering = false
     /// Playback starving for data; never a seek or the startup load.
     @Published private(set) var isStalled = false
@@ -214,6 +216,7 @@ final class AetherPlayer: ObservableObject {
         softwarePiPBridge.player = self
         wirePublishers()
         observeAppLifecycle()
+        observeAirPlay()
     }
 
     private func wirePublishers() {
@@ -364,6 +367,7 @@ final class AetherPlayer: ObservableObject {
             .sink { [weak self] avPlayer in
                 guard let self else { return }
                 self.nativeItemObservation = nil
+                self.observeExternalPlayback(of: avPlayer)
                 self.observeTimeControlStatus(of: avPlayer)
                 self.refreshPictureInPictureSource()
                 guard let avPlayer else {
@@ -470,6 +474,7 @@ final class AetherPlayer: ObservableObject {
     private func performLiveLoad(url: URL, headers: [String: String], forceEngineDemux: Bool,
                                  joinsAtRecordingStart: Bool = false) async throws {
         beginLoad()
+        airPlay.streamChanged(isConversion: false)
         let isNativeHLS = Self.isHLSURL(url) && !forceEngineDemux
         // Forced onto the engine demuxer AND a playlist: the Plex direct-play grant.
         let usesHLSIngest = !isNativeHLS && Self.isHLSURL(url)
@@ -623,6 +628,7 @@ final class AetherPlayer: ObservableObject {
         audioStreamIndex: Int? = nil
     ) async throws {
         beginLoad(keepingTransport: keepingTransport)
+        airPlay.streamChanged(isConversion: Self.isHLSURL(url))
         pendingSeekTarget = startTime.map { $0 + partStart }
         isStarting = true
         var options = LoadOptions(
@@ -654,6 +660,8 @@ final class AetherPlayer: ObservableObject {
             teletextPage: Self.regionTeletextPage()
         )
         options.sourceOpenPolicy = SourceOpenBudget.policy
+        // A TV can't show our overlay, so it gets the subtitles as part of the stream.
+        options.prepareNativeSubtitles = true
         options.autoplay = userIntendsToPlay
         options.audioDelaySeconds = AudioSync.seconds()
         options.audioShaping = Self.audioShaping()
@@ -662,6 +670,8 @@ final class AetherPlayer: ObservableObject {
         options.sessionCacheByteBudget = PlaybackDiskBudget.sessionCacheBytes
         // Reopening the same title within the session plays from the segments already fetched.
         options.retainsSessionCacheAfterStop = true
+        // What a TV can't decode, this device converts while a TV has the picture.
+        options.transcodesVideoForAirPlayReceiver = true
         // Engine takes it only for SDR below the screen's size and switches it off if it can't keep up.
         options.upscalesLowResolutionVideo = UserDefaults.standard.bool(forKey: Self.upscaleKey)
         // Settings > Playback > Dolby Vision (#811).
@@ -922,7 +932,9 @@ final class AetherPlayer: ObservableObject {
             if let item = nativeMediaItem {
                 ensureNativeLegibleOutput(on: item)
             }
+            let changes = id != engine.activeSubtitleTrackIndex
             engine.selectSubtitleTrack(index: id)
+            if changes { remountForTVSubtitle() }
         } else {
             engine.clearSubtitle()
             subtitleCues = []
@@ -930,7 +942,22 @@ final class AetherPlayer: ObservableObject {
         }
     }
 
+    private var subtitleRemount: Task<Void, Never>?
+
+    /// A TV draws a subtitle only when it was on as the stream was handed over, so a new pick hands it over again.
+    private func remountForTVSubtitle() {
+        guard airPlay.receiver != nil, engine.videoRoute == .loopback else { return }
+        subtitleRemount?.cancel()
+        subtitleRemount = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, !Task.isCancelled, self.airPlay.receiver != nil else { return }
+            try? await self.engine.reloadAtCurrentPosition()
+        }
+    }
+
     func stop() {
+        subtitleRemount?.cancel()
+        airPlay.stop()
         foregroundReloadTask?.cancel()
         foregroundReloadTask = nil
         tornDownAt = nil
@@ -1172,6 +1199,82 @@ final class AetherPlayer: ObservableObject {
         }
     }
 
+    // MARK: - AirPlay
+
+    /// The TV that has the picture, and whether it took the stream.
+    private(set) lazy var airPlay = AirPlayMonitor { [weak self] in self?.airPlayReading ?? AirPlayReading() }
+    private var externalPlaybackObservation: AnyCancellable?
+
+    private func observeExternalPlayback(of player: AVPlayer?) {
+        externalPlaybackObservation = player?
+            .publisher(for: \.isExternalPlaybackActive)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.airPlay.update() }
+        if player == nil { airPlay.update() }
+    }
+
+    /// AirPlay plays this title's sound alone, and `showOnTV()` would send the picture too.
+    @Published private(set) var canShowOnTV = false
+    /// AirPlay plays this title's sound alone on a known TV, and nothing but Screen Mirroring shows it there.
+    @Published private(set) var pictureCannotReachTV = false
+    /// The output the viewer said is a TV, by id.
+    private var chosenTV: String?
+
+    private var airPlayReading: AirPlayReading {
+        AirPlayReading(isExternal: engine.currentAVPlayer?.isExternalPlaybackActive ?? false,
+                       readsOutput: true, output: AudioRouteCache.current.airPlay,
+                       pictureStaysHere: engine.airPlayPictureStaysLocal,
+                       isSettled: state == .playing || state == .paused,
+                       wantsToPlay: userIntendsToPlay, position: currentTime)
+    }
+
+    private func observeAirPlay() {
+        airPlay.objectWillChange
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: AudioRouteCache.changedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.airPlayOutputChanged() }
+            .store(in: &cancellables)
+        airPlay.$receiver
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] receiver in
+                guard let self else { return }
+                if let receiver, receiver.id != nil { AirPlayReceivers.shared.noteTV(receiver) }
+                self.airPlayOutputChanged()
+                self.updateNativeLegibleOutput(onTV: receiver != nil)
+            }
+            .store(in: &cancellables)
+        engine.$airPlayPictureStaysLocal.combineLatest(engine.$airPlayPictureCanMoveToReceiver)
+            .removeDuplicates { $0 == $1 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] staysHere, canMove in
+                guard let self else { return }
+                self.canShowOnTV = canMove
+                self.pictureCannotReachTV = staysHere && !canMove && AirPlayReceivers.shared.isTV(AudioRouteCache.current.airPlay)
+                self.airPlay.update()
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Nothing tells a TV from a speaker until it has shown a picture, so the engine hears what earlier
+    /// plays and the viewer said about this output.
+    private func airPlayOutputChanged() {
+        let output = AudioRouteCache.current.airPlay
+        if output?.id != chosenTV { chosenTV = nil }
+        engine.setAirPlayReceiverShowsVideo(output != nil && (output?.id == chosenTV || AirPlayReceivers.shared.isTV(output)))
+        airPlay.update()
+    }
+
+    func showOnTV() {
+        chosenTV = AudioRouteCache.current.airPlay?.id
+        airPlayOutputChanged()
+    }
+
+    /// An external screen or Screen Mirroring has the picture, so the engine's own drawing reaches the TV.
+    func setScreenMirrored(_ mirrored: Bool) { engine.setScreenMirrored(mirrored) }
+
     // MARK: - Buffering
 
     /// The engine's flag goes stale after a far seek that lands while AVPlayer
@@ -1223,6 +1326,8 @@ final class AetherPlayer: ObservableObject {
             return String(localized: "The server's security certificate was not accepted.")
         case .liveSourceUnavailable:
             return String(localized: "This channel is not responding right now.")
+        case .airPlayReceiverRefused:
+            return PlaybackNotice.tvCannotPlay.title
         case .dolbyVisionRequiresHardware:
             return String(localized: "This Dolby Vision file has no fallback layer this device can decode.")
         default:
@@ -1301,7 +1406,7 @@ final class AetherPlayer: ObservableObject {
     private func prepareNativeMediaSelection(for item: AVPlayerItem?) {
         guard nativeMediaItem !== item else { return }
         clearNativeMediaSelection()
-        guard let item, Self.isRemoteItem(item) else { return }
+        guard let item, isRemoteItem(item) else { return }
         nativeMediaItem = item
         ensureNativeLegibleOutput(on: item)
 
@@ -1337,11 +1442,13 @@ final class AetherPlayer: ObservableObject {
     /// information only and ignores `selectAudioTrack`; AVMediaSelection owns them.
     private var engineAudioTracksAreSelectable: Bool { engine.videoRoute != .remoteBypass }
 
-    private static func isRemoteItem(_ item: AVPlayerItem) -> Bool {
+    /// An item AVPlayer plays from the source itself. The engine serves its own from this device, on a
+    /// loopback address or, for a TV, on the network one.
+    private func isRemoteItem(_ item: AVPlayerItem) -> Bool {
         guard let asset = item.asset as? AVURLAsset else { return false }
         switch asset.url.host?.lowercased() {
         case "127.0.0.1", "localhost", "::1", nil: return false
-        default: return true
+        default: return airPlay.receiver == nil || engine.videoRoute != .loopback
         }
     }
 
@@ -1355,7 +1462,21 @@ final class AetherPlayer: ObservableObject {
             .sink { [weak self] size in self?.videoSize = size }
     }
 
+    /// A TV draws the stream's own captions; the output that hands them to our overlay would hide them there.
+    private func updateNativeLegibleOutput(onTV: Bool) {
+        guard let item = nativeMediaItem else { return }
+        if onTV, let output = nativeLegibleOutput {
+            item.remove(output)
+            nativeLegibleOutput = nil
+            nativeLegibleBridge = nil
+            clearNativeSubtitleText()
+        } else if !onTV {
+            ensureNativeLegibleOutput(on: item)
+        }
+    }
+
     private func ensureNativeLegibleOutput(on item: AVPlayerItem) {
+        guard airPlay.receiver == nil else { return }
         guard nativeLegibleOutput == nil || nativeMediaItem !== item else { return }
         if let oldItem = nativeMediaItem, let output = nativeLegibleOutput {
             oldItem.remove(output)

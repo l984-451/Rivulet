@@ -84,7 +84,7 @@ xcodebuild -project Rivulet.xcodeproj -scheme "Rivulet Mac" \
 swiftlint lint --strict
 ```
 
-- There is no CI test run, and the build checks are manual. A change to `RivuletCore/**` or the project file must be built locally for all three apps before it merges.
+- There is no CI test run, and the build checks are manual. A change to `RivuletCore/**` or the project file must be built locally for all three apps before it merges. A changed `PlayerBackend` or other shared protocol also needs `xcodebuild test` on "Rivulet iOS" and "Rivulet Mac": their test stand-ins break without failing an app build.
 - SwiftLint has every stock rule off, only project rules. Do not add stock rules.
 - Local Xcode must match `.xcode-version`; bump the pin in the same commit as an Xcode upgrade.
 - **No `.metal` files**: ship shader source and compile at runtime with `makeLibrary(source:)`.

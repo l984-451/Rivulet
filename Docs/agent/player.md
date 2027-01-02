@@ -78,6 +78,10 @@ let episodes = try await networkManager.getChildren(
 let next = episodes.first(where: { $0.index == currentEpisodeIndex + 1 })
 ```
 
+### AirPlay and Up Next on iOS and Mac
+- `RivuletCore/Playback/AirPlayReceiver.swift` decides when a TV has refused a file (many say nothing, so it watches the clock) and when to switch to a server conversion. Live TV, downloads and split titles have no conversion. `RivuletiOS/Player/IOSExternalScreen.swift` draws the mirrored screen.
+- `RivuletCore/Playback/UpNextFlow.swift` holds the card's rules; `IOSUpNextCard` and `MacUpNextCard` only draw it. tvOS has its own flow. In Picture in Picture or the background, the next episode waits for the end of the file.
+
 ## Troubleshooting
 
 ### Post-Video Not Triggering

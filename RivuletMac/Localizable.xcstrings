@@ -1049,6 +1049,7 @@
         }
       }
     },
+    "Africa" : {},
     "Album" : {
       "localizations" : {
         "de" : {
@@ -1339,6 +1340,8 @@
         }
       }
     },
+    "All Languages" : {},
+    "Asia" : {},
     "Audio Bitrate" : {
       "localizations" : {
         "de" : {
@@ -2515,6 +2518,7 @@
         }
       }
     },
+    "Content Languages" : {},
     "Converting for Your TV" : {
       "localizations" : {
         "de" : {
@@ -4359,6 +4363,7 @@
         }
       }
     },
+    "Every copy of every title, as the provider lists them." : {},
     "Every download on this device is removed, for every profile." : {
       "localizations" : {
         "de" : {
@@ -4399,6 +4404,7 @@
         }
       }
     },
+    "Ex-Yugoslav" : {},
     "Failed: %@" : {
       "localizations" : {
         "de" : {
@@ -4665,6 +4671,7 @@
         }
       }
     },
+    "For IPTV films and series listed once per language. Each title shows once, in the first of your languages it has. Plex, Jellyfin and Emby follow Audio Language." : {},
     "Format" : {
       "localizations" : {
         "de" : {
@@ -4955,6 +4962,14 @@
         }
       }
     },
+    "International" : {},
+    "Loading Languages…" : {},
+    "Multi" : {},
+    "Multi first, then your device's languages, then English." : {},
+    "Multilingual" : {},
+    "Original Version" : {},
+    "Restore Defaults" : {},
+    "Your IPTV provider lists films and series once per language. Each title shows once, in the first of your languages it has. Plex, Jellyfin and Emby list a title once with all its languages: Audio Language and Subtitle Language choose there." : {},
     "hours of movies" : {
       "localizations" : {
         "de" : {
@@ -25589,6 +25604,7 @@
         }
       }
     },
+    "Movies and TV Shows" : {},
     "Movies, Shows, and Episodes" : {
       "localizations" : {
         "de" : {
@@ -35786,6 +35802,7 @@
         }
       }
     },
+    "The provider's films and series appear as Movies and TV Shows libraries. Off leaves only its channels." : {},
     "The server" : {
       "localizations" : {
         "de" : {

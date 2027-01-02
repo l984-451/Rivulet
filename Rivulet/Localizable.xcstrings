@@ -4639,6 +4639,8 @@
         }
       }
     },
+    "Africa" : {},
+    "All Languages" : {},
     "Artwork" : {
       "localizations" : {
         "de" : {
@@ -4679,6 +4681,7 @@
         }
       }
     },
+    "Asia" : {},
     "Asks who is watching when you open Rivulet after being away: on the Home Screen, in another app or on the screensaver. Instant asks every time." : {
       "localizations" : {
         "de" : {
@@ -9183,6 +9186,7 @@
         }
       }
     },
+    "Content Languages" : {},
     "Converting for Your TV" : {
       "localizations" : {
         "de" : {
@@ -9423,6 +9427,15 @@
         }
       }
     },
+    "Every copy of every title, as the provider lists them." : {},
+    "Ex-Yugoslav" : {},
+    "For IPTV films and series listed once per language. Each title shows once, in the first of your languages it has. Plex, Jellyfin and Emby follow Audio Language." : {},
+    "International" : {},
+    "Loading Languages…" : {},
+    "Multi" : {},
+    "Multi first, then your device's languages, then English." : {},
+    "Multilingual" : {},
+    "Original Version" : {},
     "Playing on %@" : {
       "localizations" : {
         "de" : {
@@ -9623,6 +9636,7 @@
         }
       }
     },
+    "Restore Defaults" : {},
     "Seerr didn’t accept those credentials." : {
       "localizations" : {
         "de" : {
@@ -10567,6 +10581,7 @@
         }
       }
     },
+    "Your IPTV provider lists films and series once per language. Each title shows once, in the first of your languages it has. Plex, Jellyfin and Emby list a title once with all its languages: Audio Language and Subtitle Language choose there." : {},
     "iCloud" : {
       "localizations" : {
         "de" : {
@@ -12739,6 +12754,8 @@
         }
       }
     },
+    "Movies and TV Shows" : {},
+    "TV Shows" : {},
     "The Guide lists every channel against the time. What's On shows rows of what is on now, with multiview, like the Apple TV app." : {
       "localizations" : {
         "de" : {
@@ -33210,6 +33227,7 @@
         }
       }
     },
+    "The provider's films and series, as Movies and TV Shows libraries in the sidebar and on Home. Off leaves only its channels." : {},
     "Your Plex server's tuners. Select to see details or remove it." : {
       "localizations" : {
         "de" : {

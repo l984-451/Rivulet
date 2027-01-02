@@ -88,6 +88,9 @@ private struct IOSLiveSourceDetailView: View {
                         LabeledContent("Last Synced", value: lastSync.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
+                if source.sourceType == .xtream {
+                    IOSXtreamVODSection(sourceId: source.id)
+                }
                 Section {
                     Button {
                         isRefreshing = true
@@ -144,6 +147,22 @@ private struct IOSLiveSourceDetailView: View {
             }
         }
         .navigationTitle(source?.displayName ?? String(localized: "Source"))
+    }
+}
+
+/// An Xtream source's films and series as Movies and TV Shows libraries.
+private struct IOSXtreamVODSection: View {
+    let sourceId: String
+    @State private var enabled = true
+
+    var body: some View {
+        Section {
+            Toggle("Movies and TV Shows", isOn: $enabled)
+                .onChange(of: enabled) { _, on in XtreamVODSources.setEnabled(on, for: sourceId) }
+        } footer: {
+            Text("The provider's films and series appear as Movies and TV Shows libraries. Off leaves only its channels.")
+        }
+        .onAppear { enabled = XtreamVODSources.isEnabled(sourceId) }
     }
 }
 

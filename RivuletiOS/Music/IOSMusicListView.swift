@@ -11,6 +11,7 @@ struct IOSMusicListView: View {
     @AppStorage private var layout: String
     @State private var pendingJump: Int?
     @State private var query = ""
+    @State private var letter = MusicScrollLetter()
 
     init(library: MediaLibrary, destination: MusicLibraryDestination, filter: MusicListFilter = .all) {
         _model = StateObject(wrappedValue: MusicListingModel(
@@ -29,10 +30,15 @@ struct IOSMusicListView: View {
             }
             .overlay(alignment: .trailing) {
                 if let index = model.letterIndex, !model.entries.isEmpty {
-                    IOSMusicLetterStrip(index: index) { jump(to: $0, proxy: proxy) }
+                    IOSMusicLetterStrip(index: index, letter: letter) { jump(to: $0, proxy: proxy) }
                         .padding(.trailing, 2)
                 }
             }
+            .overlay { IOSMusicLetterBubble(letter: letter) }
+            .onScrollGeometryChange(for: Double.self) { $0.contentOffset.y } action: { _, offset in
+                letter.scrolled(to: offset, at: ProcessInfo.processInfo.systemUptime, in: model.letterIndex)
+            }
+            .onChange(of: model.isLoading) { if model.isLoading { letter.visible = [] } }
             .onChange(of: model.entries.count) { scrollToPendingJump(proxy) }
         }
         .overlay {
@@ -75,7 +81,9 @@ struct IOSMusicListView: View {
             header.padding(.horizontal, 20).padding(.bottom, 12)
             LazyVGrid(columns: IOSMusicTile.columns, spacing: 18) {
                 ForEach(model.entries.enumerated(), id: \.element.ref) { index, entry in
-                    tile(entry).onAppear { model.loadMoreIfNeeded(displaying: index) }
+                    tile(entry)
+                        .onAppear { appeared(index) }
+                        .onDisappear { letter.visible.remove(index) }
                 }
             }
             .padding(.horizontal, 20)
@@ -106,7 +114,8 @@ struct IOSMusicListView: View {
                 .listRowBackground(Color.clear)
             ForEach(model.entries.enumerated(), id: \.element.ref) { index, entry in
                 row(entry, at: index)
-                    .onAppear { model.loadMoreIfNeeded(displaying: index) }
+                    .onAppear { appeared(index) }
+                    .onDisappear { letter.visible.remove(index) }
             }
         }
         .listStyle(.plain)
@@ -139,6 +148,11 @@ struct IOSMusicListView: View {
             }
             .contextMenu { IOSMusicArtistMenu(artist: artist) }
         }
+    }
+
+    private func appeared(_ index: Int) {
+        letter.visible.insert(index)
+        model.loadMoreIfNeeded(displaying: index)
     }
 
     // MARK: - A to Z

@@ -541,8 +541,11 @@ struct IOSMusicStatus: View {
 /// The A to Z strip on a title-sorted list's trailing edge. A touch or drag jumps to the letter under it.
 struct IOSMusicLetterStrip: View {
     let index: LibraryAlphabetIndex
+    let letter: MusicScrollLetter
     let jump: (_ offset: Int) -> Void
     @State private var picked: Int?
+    /// Resets when the system cancels the drag too, which `onEnded` does not report.
+    @GestureState private var isTouched = false
 
     private static let row: CGFloat = 15
 
@@ -556,12 +559,15 @@ struct IOSMusicLetterStrip: View {
         }
         .foregroundStyle(.pink)
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+        .gesture(DragGesture(minimumDistance: 0).updating($isTouched) { _, touched, _ in touched = true }.onChanged { value in
             let i = min(max(Int(value.location.y / Self.row), 0), index.entries.count - 1)
             guard i != picked else { return }
             picked = i
             jump(index.entries[i].offset)
-        }.onEnded { _ in picked = nil })
+            letter.picked = index.entries[i].title
+        })
+        .onChange(of: isTouched) { if !isTouched { (picked, letter.picked) = (nil, nil) } }
+        .onDisappear { letter.picked = nil }
         .sensoryFeedback(.selection, trigger: picked) { _, new in new != nil }
         .accessibilityElement()
         .accessibilityLabel("Index")
@@ -571,5 +577,25 @@ struct IOSMusicLetterStrip: View {
             picked = i
             jump(index.entries[i].offset)
         }
+    }
+}
+
+/// The letter the list is at, large over its middle, while the strip is touched or the list scrolls fast.
+struct IOSMusicLetterBubble: View {
+    let letter: MusicScrollLetter
+
+    var body: some View {
+        ZStack {
+            if let shown = letter.shown {
+                Text(verbatim: shown)
+                    .font(.system(size: 52, weight: .bold, design: .rounded))
+                    .frame(width: 96, height: 96)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: letter.shown == nil)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

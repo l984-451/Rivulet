@@ -6,6 +6,21 @@ import XCTest
 
 @MainActor
 final class MusicHomeTests: XCTestCase {
+    @MainActor
+    func test_scrollLetter_showsOnAFastScroll_notOnAJumpOrASlowOne() {
+        let index = LibraryAlphabetIndex(characters: [.init(title: "A", size: 10), .init(title: "B", size: 10)], descending: false)
+        let letter = MusicScrollLetter()
+        letter.visible = [11, 12, 13]
+        letter.scrolled(to: 0, at: 0, in: index)
+        letter.scrolled(to: 9000, at: 0.1, in: index)  // a jump
+        for i in 1...5 { letter.scrolled(to: 9000 + Double(i) * 10, at: 0.1 + Double(i) * 0.1, in: index) }
+        XCTAssertNil(letter.shown)
+        for i in 1...3 { letter.scrolled(to: 9050 + Double(i) * 400, at: 0.6 + Double(i) * 0.1, in: index) }
+        XCTAssertEqual(letter.shown, "B")
+        letter.picked = "A"
+        XCTAssertEqual(letter.shown, "A")
+    }
+
     private var calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Chicago")!

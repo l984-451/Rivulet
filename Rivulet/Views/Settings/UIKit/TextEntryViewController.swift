@@ -15,7 +15,8 @@ import UIKit
 @MainActor
 final class TextEntryViewController: UIViewController {
 
-    /// Label + value pair for a suggestion pill.
+    /// Label + value pair for a suggestion pill. A label of two lines (title, newline, subtitle) draws the
+    /// second one smaller, under the first.
     typealias Suggestion = (label: String, value: String)
 
     private let titleText: String
@@ -144,14 +145,19 @@ final class TextEntryViewController: UIViewController {
                     self?.textChanged()
                 }
             }
-            let pillRow = UIStackView(arrangedSubviews: pills)
-            pillRow.axis = .horizontal
-            pillRow.alignment = .center
-            pillRow.distribution = .fillProportionally
-            pillRow.spacing = 16
+            // One per line, centred over Done: a long address stays readable instead of squeezing the
+            // others, and Down walks every pill to Done (a pill pushed to the left had nothing below it).
+            let pillColumn = UIStackView(arrangedSubviews: pills)
+            pillColumn.axis = .vertical
+            pillColumn.alignment = .center
+            pillColumn.spacing = 16
             stack.setCustomSpacing(40, after: textField)
-            stack.addArrangedSubview(pillRow)
-            pillRow.heightAnchor.constraint(equalToConstant: 64).isActive = true
+            stack.addArrangedSubview(pillColumn)
+            for pill in pills {
+                pill.heightAnchor.constraint(equalToConstant: pill.hasSubtitle ? 104 : 64).isActive = true
+                pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 360).isActive = true
+                pill.widthAnchor.constraint(lessThanOrEqualTo: pillColumn.widthAnchor).isActive = true
+            }
         }
 
         submitButton = TextEntryPillButton(title: submitTitle, prominent: true) { [weak self] in
@@ -257,6 +263,8 @@ extension TextEntryViewController: UITextFieldDelegate {
 private final class TextEntryPillButton: UIView {
 
     private let labelView = UILabel()
+    private let subtitleView = UILabel()
+    private(set) var hasSubtitle = false
     private let onPress: () -> Void
     private let prominent: Bool
 
@@ -276,18 +284,33 @@ private final class TextEntryPillButton: UIView {
         layer.borderWidth = 1
         applyUnfocusedStyle()
 
-        labelView.text = title
+        let lines = title.split(separator: "\n", maxSplits: 1).map(String.init)
+        hasSubtitle = lines.count == 2
+        labelView.text = lines.first ?? title
         labelView.font = .systemFont(ofSize: 26, weight: prominent ? .semibold : .medium)
         labelView.textColor = .white
         labelView.textAlignment = .center
-        labelView.lineBreakMode = .byTruncatingTail
+        // An address keeps its scheme and its port in view.
+        labelView.lineBreakMode = .byTruncatingMiddle
         labelView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(labelView)
+        subtitleView.text = hasSubtitle ? lines[1] : nil
+        subtitleView.font = .systemFont(ofSize: 22, weight: .regular)
+        subtitleView.textColor = UIColor.white.withAlphaComponent(0.7)
+        subtitleView.textAlignment = .center
+        subtitleView.lineBreakMode = .byTruncatingMiddle
+        let column = UIStackView(arrangedSubviews: hasSubtitle ? [labelView, subtitleView] : [labelView])
+        column.axis = .vertical
+        column.alignment = .fill
+        column.spacing = 2
+        column.isUserInteractionEnabled = false
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
         NSLayoutConstraint.activate([
-            labelView.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            labelView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-            labelView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
-            labelView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28)
+            column.centerYAnchor.constraint(equalTo: centerYAnchor),
+            column.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 14),
+            column.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -14),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28)
         ])
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(pressed))
@@ -311,11 +334,13 @@ private final class TextEntryPillButton: UIView {
             if focused {
                 self.backgroundColor = .white
                 self.labelView.textColor = .black
+                self.subtitleView.textColor = UIColor.black.withAlphaComponent(0.65)
                 self.layer.borderColor = UIColor.clear.cgColor
                 self.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
             } else {
                 self.applyUnfocusedStyle()
                 self.labelView.textColor = .white
+                self.subtitleView.textColor = UIColor.white.withAlphaComponent(0.7)
                 self.transform = .identity
             }
         })

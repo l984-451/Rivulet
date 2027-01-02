@@ -9,6 +9,7 @@ struct MacDiscoverView: View {
     @State private var discover = DiscoverRows()
     @State private var ownership = DiscoverOwnership()
     @State private var forYou = DiscoverForYou()
+    @State private var traktWatchlist = TraktWatchlist()
     /// The `ownershipKey` the last finished check ran for.
     @State private var checked: [String]?
     @EnvironmentObject private var browse: BrowseStore
@@ -31,6 +32,11 @@ struct MacDiscoverView: View {
                         // Below the curated rows once it resolves, as on tvOS. Its titles are ones you don't have.
                         if !forYou.items.isEmpty {
                             MacRail(title: String(localized: "For You"), kind: .poster, items: forYou.items) { item, width in
+                                MacTileButton(item: item, opens: copies[item.ref]) { MacPosterCard(item: item, width: width) }
+                            }
+                        }
+                        if !traktWatchlist.items.isEmpty {
+                            MacRail(title: String(localized: "Trakt Watchlist"), kind: .poster, items: traktWatchlist.items) { item, width in
                                 MacTileButton(item: item, opens: copies[item.ref]) { MacPosterCard(item: item, width: width) }
                             }
                         }
@@ -65,6 +71,9 @@ struct MacDiscoverView: View {
             await forYou.load(key: forYouKey, libraries: browse.sidebarLibraries, providers: browse.allProviders,
                               ownership: ownership, isShown: browse.isShownOnHome)
         }
+        .task(id: traktKey) {
+            await traktWatchlist.load(providers: browse.allProviders, force: true)
+        }
     }
 
     /// What the answers depend on: the rows (each load, Refresh included), the servers in order, hidden libraries.
@@ -75,5 +84,9 @@ struct MacDiscoverView: View {
     /// For You's also depends on the libraries its watch history reads.
     private var forYouKey: [String] {
         ownershipKey + DiscoverForYou.historyLibraries(browse.sidebarLibraries).map(SidebarLibraryVisibility.key(for:))
+    }
+
+    private var traktKey: [String] {
+        forYouKey + [String(TraktAccount.shared.generation)] + browse.allProviders.map { $0.sessionKey }
     }
 }

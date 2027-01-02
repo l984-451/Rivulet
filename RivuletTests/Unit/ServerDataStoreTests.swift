@@ -155,6 +155,13 @@ final class ServerDataStoreTests: XCTestCase {
 
         XCTAssertTrue(store.homeRows.isEmpty, "the same server id, another user: nothing of the last user's stays")
         XCTAssertTrue(store.libraries.isEmpty)
+        XCTAssertEqual(store.sources.first?.accountID, "u2")
+    }
+
+    func test_sourceEquality_includesTheProviderAccount() {
+        let first = ServerDataStore.Source(providerID: "jellyfin:srv", name: "S", accountID: "u1")
+        let second = ServerDataStore.Source(providerID: "jellyfin:srv", name: "S", accountID: "u2")
+        XCTAssertNotEqual(first, second)
     }
 
     func test_reload_withoutAccount_clearsEverything() async {

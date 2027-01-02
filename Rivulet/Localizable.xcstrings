@@ -9143,6 +9143,7 @@
         }
       }
     },
+    "Code" : {},
     "Composes both layers of Dolby Vision Profile 7 FEL on a Dolby Vision TV. Plays without AirPlay or Picture in Picture, and E-AC3 Atmos loses its objects." : {
       "localizations" : {
         "de" : {
@@ -9183,6 +9184,9 @@
         }
       }
     },
+    "Connect to Trakt" : {},
+    "Connected to Trakt" : {},
+    "Connecting to Trakt…" : {},
     "Converting for Your TV" : {
       "localizations" : {
         "de" : {
@@ -9303,6 +9307,7 @@
         }
       }
     },
+    "Couldn’t reach Trakt. Check your connection and try again." : {},
     "Couldn’t update Seerr settings in Keychain." : {
       "localizations" : {
         "de" : {
@@ -9423,6 +9428,9 @@
         }
       }
     },
+    "Enter the code at %@ and allow Rivulet. This page updates when you’re done." : {},
+    "Open Trakt" : {},
+    "Optional device-local Trakt sign-in, playback scrobbling and your Trakt Watchlist on Discover." : {},
     "Playing on %@" : {
       "localizations" : {
         "de" : {
@@ -9623,6 +9631,8 @@
         }
       }
     },
+    "Rivulet stops sending playback and showing your Trakt Watchlist on this device." : {},
+    "Rivulet tells Trakt what you start and stop, and shows your Trakt Watchlist on Discover. This sign-in stays on this device." : {},
     "Seerr didn’t accept those credentials." : {
       "localizations" : {
         "de" : {
@@ -9703,6 +9713,8 @@
         }
       }
     },
+    "Send What You Watch" : {},
+    "Sign Out of Trakt?" : {},
     "Signs in as Seerr's admin with the key from Settings > General in Seerr. Requests are approved automatically." : {
       "localizations" : {
         "de" : {
@@ -9863,6 +9875,8 @@
         }
       }
     },
+    "The code expired. Try again." : {},
+    "The code was not accepted. Try again." : {},
     "This TV Can't Play It" : {
       "localizations" : {
         "de" : {
@@ -9943,6 +9957,9 @@
         }
       }
     },
+    "Trakt" : {},
+    "Trakt Watchlist" : {},
+    "Turn a source type off if it already reports to Trakt itself, or every play counts twice." : {},
     "Use Password" : {
       "localizations" : {
         "de" : {

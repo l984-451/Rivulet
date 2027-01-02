@@ -996,6 +996,10 @@ final class PlexHomeViewController: UIViewController {
             loadFilterOptions()
         case .discover:
             // Discover page: the 8 TMDB curated sections, For You and the hero.
+            discoverModel.onWatchlistChange = { [weak self] in
+                self?.applySnapshot(animated: false)
+                self?.updateHomeState()
+            }
             Task { @MainActor in
                 isLoadingDiscover = true
                 updateHomeState()
@@ -1016,7 +1020,10 @@ final class PlexHomeViewController: UIViewController {
                 .sink { [weak self] _ in
                     guard let self else { return }
                     Task { @MainActor in
+                        await self.discoverModel.reloadTraktWatchlist()
                         await self.discoverModel.checkOwnership()
+                        self.applySnapshot(animated: false)
+                        self.updateHomeState()
                         self.refreshDiscoverHeroState()
                     }
                 }
@@ -1109,6 +1116,14 @@ final class PlexHomeViewController: UIViewController {
                 items: discoverModel.forYou.map { TMDBMediaMapper.item($0) }
             ))
             discoverListItems[id] = discoverModel.forYou
+        }
+
+        if !discoverModel.watchlistItems.isEmpty {
+            sections.append(.discoverList(
+                id: HomeSectionID(raw: "discover.traktWatchlist"),
+                title: String(localized: "Trakt Watchlist"),
+                items: discoverModel.watchlistItems
+            ))
         }
 
         return sections

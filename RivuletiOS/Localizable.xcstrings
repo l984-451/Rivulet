@@ -2273,6 +2273,7 @@
         }
       }
     },
+    "Code" : {},
     "Codec" : {
       "localizations" : {
         "de" : {
@@ -2433,6 +2434,7 @@
         }
       }
     },
+    "Connect to Trakt" : {},
     "Connect your media and Live TV to get started." : {
       "localizations" : {
         "de" : {
@@ -2473,6 +2475,8 @@
         }
       }
     },
+    "Connected to Trakt" : {},
+    "Connecting to Trakt…" : {},
     "Container" : {
       "localizations" : {
         "de" : {
@@ -2741,6 +2745,7 @@
         }
       }
     },
+    "Couldn’t reach Trakt. Check your connection and try again." : {},
     "Couldn’t update Seerr settings in Keychain." : {
       "localizations" : {
         "de" : {
@@ -3619,6 +3624,7 @@
         }
       }
     },
+    "Enter the code at %@ and allow Rivulet. This page updates when you’re done." : {},
     "Enter the server address, then sign in or add an API key." : {
       "localizations" : {
         "de" : {
@@ -4929,6 +4935,8 @@
         }
       }
     },
+    "Open Trakt" : {},
+    "Optional device-local Trakt sign-in, playback scrobbling and your Trakt Watchlist on Discover." : {},
     "Original Audio" : {
       "localizations" : {
         "de" : {
@@ -6087,6 +6095,8 @@
         }
       }
     },
+    "Rivulet stops sending playback and showing your Trakt Watchlist on this device." : {},
+    "Rivulet tells Trakt what you start and stop, and shows your Trakt Watchlist on Discover. This sign-in stays on this device." : {},
     "Run Time" : {
       "localizations" : {
         "de" : {
@@ -6127,6 +6137,7 @@
         }
       }
     },
+    "Scan with your phone" : {},
     "Search then shows titles you can request, and their pages a Request button." : {
       "localizations" : {
         "de" : {
@@ -6573,6 +6584,7 @@
         }
       }
     },
+    "Send What You Watch" : {},
     "Server Address" : {
       "localizations" : {
         "de" : {
@@ -6973,6 +6985,8 @@
         }
       }
     },
+    "Sign Out of Trakt?" : {},
+    "Signed in as %@" : {},
     "Size" : {
       "localizations" : {
         "de" : {
@@ -7725,6 +7739,8 @@
         }
       }
     },
+    "The code expired. Try again." : {},
+    "The code was not accepted. Try again." : {},
     "The picture stays on this device. Use Screen Mirroring to see it on a TV." : {
       "localizations" : {
         "de" : {
@@ -8559,6 +8575,8 @@
         }
       }
     },
+    "Trakt" : {},
+    "Trakt Watchlist" : {},
     "Transcode" : {
       "localizations" : {
         "de" : {
@@ -8639,6 +8657,7 @@
         }
       }
     },
+    "Turn a source type off if it already reports to Trakt itself, or every play counts twice." : {},
     "Unavailable" : {
       "localizations" : {
         "de" : {
@@ -9065,6 +9084,7 @@
         }
       }
     },
+    "Waiting for you to sign in…" : {},
     "Watch Live" : {
       "localizations" : {
         "de" : {
@@ -9121,6 +9141,8 @@
         }
       }
     },
+    "and enter this code:" : {},
+    "or visit" : {},
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {

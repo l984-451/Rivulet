@@ -51,6 +51,13 @@ struct IOSAccountView: View {
                     } label: {
                         Label("Playback", systemImage: "play.rectangle")
                     }
+                    if TraktConfig.isConfigured {
+                        NavigationLink {
+                            IOSTraktSettingsView()
+                        } label: {
+                            Label("Trakt", systemImage: "person.crop.circle")
+                        }
+                    }
                     NavigationLink {
                         IOSMusicSettingsView()
                     } label: {

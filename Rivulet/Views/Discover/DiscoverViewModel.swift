@@ -16,6 +16,7 @@ import Combine
 final class DiscoverViewModel: ObservableObject {
     @Published private(set) var sectionItems: [TMDBDiscoverSection: [TMDBListItem]] = [:]
     @Published private(set) var forYou: [TMDBListItem] = []
+    @Published private(set) var watchlistItems: [MediaItem] = []
     /// Each title's copy on a signed-in server, by the title's TMDB ref. A title not here isn't owned.
     @Published private(set) var copies: [MediaItemRef: MediaItem] = [:]
     @Published private(set) var heroItems: [TMDBListItem] = []
@@ -25,6 +26,21 @@ final class DiscoverViewModel: ObservableObject {
     private let recommendationService = DiscoverRecommendationService()
     private let libraryIndex = LibraryGUIDIndex.shared
     private let ownership = DiscoverOwnership()
+    private let traktWatchlist = TraktWatchlist()
+    private var watchlistObservation: AnyCancellable?
+    var onWatchlistChange: (@MainActor () -> Void)?
+
+    init() {
+        watchlistObservation = NotificationCenter.default.publisher(for: TraktWatchlist.didChangeNotification)
+            .sink { [weak self] notification in
+                guard let self, let watchlist = notification.object as? TraktWatchlist,
+                      watchlist === self.traktWatchlist else { return }
+                Task { @MainActor [weak self] in
+                    self?.watchlistItems = watchlist.items
+                    self?.onWatchlistChange?()
+                }
+            }
+    }
 
     /// Cap on hero carousel items. Matches the home page's cap.
     private let heroItemCap = 9
@@ -62,6 +78,20 @@ final class DiscoverViewModel: ObservableObject {
         forYou = await DiscoverRecommendationService.row(candidates) { [libraryIndex] item in
             await libraryIndex.lookup(tmdbId: item.id, type: item.mediaType) != nil
         }
+
+        await loadTraktWatchlist(force: true)
+    }
+
+    func reloadTraktWatchlist() async {
+        await loadTraktWatchlist(force: true)
+    }
+
+    private func loadTraktWatchlist(force: Bool = false) async {
+        let registry = MediaProviderRegistry.shared
+        let providers = [registry.plexProvider].compactMap { $0 }
+            + ServerDataStore.shared.sources.compactMap { registry.provider(for: $0.providerID) }
+        await traktWatchlist.load(providers: providers, force: force)
+        watchlistItems = traktWatchlist.items
     }
 
     func items(for section: TMDBDiscoverSection) -> [TMDBListItem] {

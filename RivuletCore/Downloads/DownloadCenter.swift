@@ -240,6 +240,7 @@ final class DownloadCenter: ObservableObject {
         }
         request.localArtworkURL = record.posterFileName.map { Self.directory.appending(path: $0) }
         request.downloadProviderID = record.providerID
+        request.downloadItem = record.item
         return request
     }
 

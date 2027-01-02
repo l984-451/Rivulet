@@ -104,6 +104,10 @@ enum SettingsDescriptorStore {
             icon: "info.circle.fill",
             description: "App version, changelog, and other information about Rivulet."
         ),
+        "cat_trakt": SettingDescriptor(
+            icon: "person.crop.circle",
+            description: "Optional device-local Trakt sign-in, playback scrobbling and your Trakt Watchlist on Discover."
+        ),
 
         // MARK: Appearance
         "libraries": SettingDescriptor(
@@ -804,6 +808,7 @@ enum SettingsDescriptorStore {
         case .photos: return ("photo.on.rectangle", .systemYellow)
         case .servers: return ("server.rack", .systemOrange)
         case .about: return ("info.circle.fill", .systemGray)
+        case .trakt: return ("person.crop.circle", .systemPurple)
         case .plex: return ("server.rack", .systemOrange)
         case .plexServerDetail: return ("server.rack", .systemOrange)
         case .jellyfin: return ("server.rack", .systemPurple)

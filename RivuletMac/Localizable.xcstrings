@@ -2235,6 +2235,7 @@
         }
       }
     },
+    "Code" : {},
     "Codec" : {
       "localizations" : {
         "de" : {
@@ -2435,6 +2436,7 @@
         }
       }
     },
+    "Connect to Trakt" : {},
     "Connect your media and Live TV to get started." : {
       "localizations" : {
         "de" : {
@@ -2475,6 +2477,8 @@
         }
       }
     },
+    "Connected to Trakt" : {},
+    "Connecting to Trakt…" : {},
     "Container" : {
       "localizations" : {
         "de" : {
@@ -2969,6 +2973,7 @@
         }
       }
     },
+    "Couldn’t reach Trakt. Check your connection and try again." : {},
     "Couldn’t update Seerr settings in Keychain." : {
       "localizations" : {
         "de" : {
@@ -4223,6 +4228,7 @@
         }
       }
     },
+    "Enter the code at %@ and allow Rivulet. This page updates when you’re done." : {},
     "Enter the code from the person hosting." : {
       "localizations" : {
         "de" : {
@@ -4955,6 +4961,21 @@
         }
       }
     },
+    "Open Trakt" : {},
+    "Optional device-local Trakt sign-in, playback scrobbling and your Trakt Watchlist on Discover." : {},
+    "Rivulet stops sending playback and showing your Trakt Watchlist on this device." : {},
+    "Rivulet tells Trakt what you start and stop, and shows your Trakt Watchlist on Discover. This sign-in stays on this device." : {},
+    "Scan with your phone" : {},
+    "Send What You Watch" : {},
+    "Sign Out of Trakt?" : {},
+    "Signed in as %@" : {},
+    "The code expired. Try again." : {},
+    "The code was not accepted. Try again." : {},
+    "Trakt" : {},
+    "Trakt Watchlist" : {},
+    "Turn a source type off if it already reports to Trakt itself, or every play counts twice." : {},
+    "Waiting for you to sign in…" : {},
+    "and enter this code:" : {},
     "hours of movies" : {
       "localizations" : {
         "de" : {
@@ -10835,6 +10856,7 @@
         }
       }
     },
+    "or visit" : {},
     "watchTogether.left" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {

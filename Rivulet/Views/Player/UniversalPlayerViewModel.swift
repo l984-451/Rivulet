@@ -4576,6 +4576,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
     }
 
     func stopPlayback() {
+        reportTrakt(.stopped, at: currentTime)
         if case .plex = source, !isPlayingCinemaExtra {
             sendTimeline(time: currentTime, state: "stopped", force: true)
         }
@@ -7565,7 +7566,24 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         timeline.tick(time, force: force)
     }
 
+    private func reportTrakt(_ state: PlaybackTimeline.State, at time: TimeInterval) {
+        switch source {
+        case .provider(let playback):
+            TraktScrobbler.shared.report(playback.item, detail: playback.detail, provider: playback.provider,
+                                         state: state, at: time, duration: duration)
+        case .plex:
+            let serverURL = serverURL, token = authToken, showKey = metadata.grandparentRatingKey
+            let providerID = TraktScrobbler.shared.plexProviderID(for: serverURL)
+            TraktScrobbler.shared.report(metadata, server: .plex, providerID: providerID, state: state, at: time) {
+                guard let showKey, !serverURL.isEmpty, let show = try? await PlexNetworkManager.shared.getMetadata(
+                    serverURL: serverURL, authToken: token, ratingKey: showKey, includeGuids: true) else { return [:] }
+                return TraktScrobbleItem.ids(guids: (show.Guid ?? []).compactMap(\.id) + [show.guid].compactMap { $0 })
+            }
+        }
+    }
+
     private func timelineReport(_ state: PlaybackTimeline.State, at time: TimeInterval) -> @MainActor () async -> ServerSessionChange? {
+        reportTrakt(state, at: time)
         if case .provider = source {
             let reportState: String
             switch state {
@@ -7761,6 +7779,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         guard !isPlayingCinemaExtra, !waitingForCinemaMovieToStart else { return }
         // The server ended the session: nothing to report, but its watch state may have moved.
         guard !serverEndedPlayback else {
+            await TraktScrobbler.shared.drain()
             NotificationCenter.default.post(name: .plexDataNeedsRefresh, object: nil)
             return
         }
@@ -7771,6 +7790,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
                     try await playback.provider.markPlayed(playback.item.ref)
                 }
             }
+            await TraktScrobbler.shared.drain()
             NotificationCenter.default.post(name: .plexDataNeedsRefresh, object: nil)
             return
         }
@@ -7782,6 +7802,7 @@ final class UniversalPlayerViewModel: ObservableObject, WatchTogetherPlayer {
         let stopped = sendTimeline(time: time, state: "stopped", force: true)
         let delivery = plexStopDelivery
         await stopped?.value
+        await TraktScrobbler.shared.drain()
         guard generation == itemGeneration, timeline == plexTimelineGeneration else { return }
         if restoreWatched { await markCurrentAsWatched() }
         if let pending = delivery?.pendingReport, let ratingKey {

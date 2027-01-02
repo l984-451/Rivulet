@@ -406,7 +406,7 @@ private final class DividerView: UIView {
 /// content (red capsule for destructive); unfocused = transparent on the
 /// glass with white (red for destructive) content. Details go under the
 /// title, gray, as the system menu's subtitle does.
-private final class MenuRowButton: UIView {
+final class MenuRowButton: UIView {
 
     static let titleFont = UIFont.systemFont(ofSize: 25, weight: .medium)
     static let detailFont = UIFont.systemFont(ofSize: 21, weight: .regular)

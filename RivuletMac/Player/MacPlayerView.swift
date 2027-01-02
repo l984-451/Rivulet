@@ -49,7 +49,7 @@ struct MacPlayerView: View {
                 cues: player.subtitleCues.filter { $0.startTime <= player.sourceTime && $0.endTime >= player.sourceTime },
                 nativeCues: player.nativeSubtitleCues,
                 style: captionStyle,
-                osdTop: chromeVisible ? bottomBarTop : nil,
+                osdTop: showsControls ? bottomBarTop : nil,
                 videoSize: player.videoSize,
                 fillsScreen: player.fillsScreen
             )
@@ -65,13 +65,22 @@ struct MacPlayerView: View {
                 .gesture(MagnifyGesture().onEnded { player.fillsScreen = $0.magnification > 1 })
 
             controls
-                .opacity(chromeVisible ? 1 : 0)
-                .allowsHitTesting(chromeVisible)
+                .opacity(showsControls ? 1 : 0)
+                .allowsHitTesting(showsControls)
 
             if isBusy, !chromeVisible, failure == nil {
                 ProgressView().controlSize(.large).colorScheme(.dark)
             }
-            if failure == nil { contextualCapsule }
+            if failure == nil {
+                if let upNextCard {
+                    upNextCard
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    contextualCapsule
+                }
+            }
             if let failure { failureCard(failure) }
         }
         .coordinateSpace(name: Self.space)
@@ -84,7 +93,8 @@ struct MacPlayerView: View {
         .foregroundStyle(.white)
         .tint(.white)
         .environment(\.colorScheme, .dark)
-        .animation(.easeInOut(duration: 0.25), value: chromeVisible)
+        .animation(.easeInOut(duration: 0.25), value: showsControls)
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: upNextCard == nil)
         .onAppear(perform: scheduleHide)
         .onDisappear { hideTask?.cancel() }
         .onChange(of: player.state == .playing) { _, playing in
@@ -181,22 +191,25 @@ struct MacPlayerView: View {
         return contextualAction.title
     }
 
+    private var upNextCard: MacUpNextCard? {
+        guard session.upNext.state.stage == .card, let next = session.nextEpisode else { return nil }
+        return MacUpNextCard(caption: UpNextCaption(next), artworkURL: session.nextArtworkURL, state: session.upNext.state,
+                             play: session.playNext, dismiss: session.upNext.dismiss)
+    }
+
+    /// Up Next takes the controls' place.
+    private var showsControls: Bool { chromeVisible && upNextCard == nil }
+
     private var contextualAction: MacPlayerContextualAction? {
-        let isEpisode = session.queue == nil
-        let next = isEpisode ? String(localized: "Next Episode") : String(localized: "Next")
         if session.isPlayingCinemaExtra {
             return MacPlayerContextualAction(title: session.request.item.isCinemaTrailer
                                                  ? String(localized: "Skip Trailer") : String(localized: "Skip Pre-Roll"),
                                              systemImage: "forward.end.fill",
                                              action: session.advanceCinemaExtras, fades: true)
         }
-        if let countdown = session.upNextCountdown {
-            return MacPlayerContextualAction(
-                title: isEpisode ? String(localized: "Next Episode in \(countdown)") : String(localized: "Next in \(countdown)"),
-                systemImage: "forward.end.fill", action: session.playNext, cancel: session.cancelUpNext)
-        }
-        if session.nextEpisode != nil, !session.upNextDismissed, session.isNearEnd {
-            return MacPlayerContextualAction(title: next, systemImage: "forward.end.fill", action: session.playNext)
+        if session.upNext.state.stage == .folded {
+            return MacPlayerContextualAction(title: String(localized: "Up Next"), systemImage: "forward.end.fill",
+                                             action: session.upNext.reopen, fades: true)
         }
         if let marker = session.activeMarker, MarkerSkipMode.current(for: marker.type ?? "") != .off {
             return MacPlayerContextualAction(
@@ -461,14 +474,7 @@ struct MacPlayerView: View {
                 Spacer()
                 HStack(spacing: 8) {
                     Spacer()
-                    if let cancel = item.cancel {
-                        Button(action: cancel) {
-                            Image(systemName: "xmark").frame(width: 22, height: 22)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                        .accessibilityLabel("Cancel")
-                    } else if !chromeVisible {
+                    if !chromeVisible {
                         Button { hiddenAction = item.title } label: {
                             Image(systemName: "xmark").frame(width: 22, height: 22)
                         }
@@ -583,8 +589,6 @@ private struct MacPlayerContextualAction {
     let title: String
     var systemImage: String?
     let action: () -> Void
-    /// Shows a cancel button beside the capsule (the Up Next countdown).
-    var cancel: (() -> Void)?
     /// A Skip leaves the picture after a while; the controls still offer it (#768).
     var fades = false
 }

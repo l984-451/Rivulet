@@ -75,6 +75,7 @@ final class MacPlaybackController: NSObject, ObservableObject {
             self?.playbackError = message
         }
         session.onFinished = { [weak self] in self?.close() }
+        session.isInPictureInPicture = { [weak self] in self?.isPictureInPictureActive ?? false }
         start(session)
     }
 

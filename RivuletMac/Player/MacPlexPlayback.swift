@@ -13,8 +13,6 @@ final class MacPlexPlayback: ObservableObject {
     let player = AetherPlayer()
     @Published private(set) var request: PlexPlaybackRequest
     @Published private(set) var nextEpisode: PlexMetadata?
-    @Published private(set) var upNextCountdown: Int?
-    @Published private(set) var upNextDismissed = false
     /// Server stream ids picked on a transcode.
     @Published private(set) var chosenAudioID: Int?
     @Published private(set) var chosenSubtitle: SubtitlePick?
@@ -41,9 +39,10 @@ final class MacPlexPlayback: ObservableObject {
     private var reportPosition = PlaybackReportPosition()
     /// Set by `end()`: a load or reload still in flight must not start playback afterwards.
     private var ended = false
+    /// Set by the controller: in PiP nobody can answer the Up Next card.
+    var isInPictureInPicture: () -> Bool = { false }
     /// Titles played in a row by the countdown; the Autoplay Limit stops the chain.
     private var episodesInARow = 1
-    private var countdownTask: Task<Void, Never>?
     private var nextLookupTask: Task<Void, Never>?
     private var nextTask: Task<Void, Never>?
     /// The outgoing item has reported stopped and the next one is being prepared: it must not reopen.
@@ -175,7 +174,7 @@ final class MacPlexPlayback: ObservableObject {
         WatchTogetherClient.shared.playbackClosed(self)
         ended = true
         cancellables.removeAll()
-        countdownTask?.cancel()
+        upNext.reset()
         nextLookupTask?.cancel()
         nextTask?.cancel()
         reloadTask?.cancel()
@@ -848,6 +847,9 @@ final class MacPlexPlayback: ObservableObject {
 
     /// Feeds the timeline every transport change and playhead tick; `.ended` reports stopped and scrobbles.
     private func observePlayer() {
+        upNext.objectWillChange
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         observeAirPlay()
         player.$state
             .removeDuplicates()
@@ -921,7 +923,7 @@ final class MacPlexPlayback: ObservableObject {
                 if !switchingItem { advanceCinemaExtras() }
             } else if !WatchTogetherClient.shared.blocksLocalAdvance(self) {
                 // A guest waits on the last frame: the host decides what follows.
-                if upNextCountdown == nil { startUpNextCountdown() }
+                upNext.update()
                 // Nothing next: return to the page instead of the engine's cleared (black) frame.
                 if nextEpisode == nil { onFinished?() }
             }
@@ -953,7 +955,7 @@ final class MacPlexPlayback: ObservableObject {
         if !player.isStarting { evaluateAutoSkip(at: time) }
         guard player.state == .playing, !player.isStalled else { return }
         timeline.tick(time)
-        updateCountdownBeforeEnd()
+        if !player.isStarting { upNext.update() }
     }
 
     private func report(_ state: String) {
@@ -969,12 +971,11 @@ final class MacPlexPlayback: ObservableObject {
     /// The server stopped this stream: stop and show its reason, with nothing to retry.
     private func endForServerTermination(_ reason: String) {
         timeline.close()
-        countdownTask?.cancel()
         reloadTask?.cancel()
         nextTask?.cancel()
         nextLookupTask?.cancel()
         longStallTask?.cancel()
-        upNextCountdown = nil
+        upNext.reset()
         serverStopReason = reason
         player.stop()
     }
@@ -989,8 +990,9 @@ final class MacPlexPlayback: ObservableObject {
         let time = reportPosition.resolve(time, isLoading: player.state == .loading,
                                           isStarting: player.isStarting, hasStarted: playbackStart.streamHasPlayed)
         let runtime = player.duration > 0 ? player.duration : request.item.durationSeconds
+        let credits = PlexPlaybackMarkers.upNextCredits(request.markers, duration: runtime)
         let watched = (WatchProgressPolicy.progress(offsetSeconds: time, runtimeSeconds: runtime) ?? 0)
-            >= WatchProgressPolicy.completionThreshold
+            >= WatchProgressPolicy.completionThreshold || credits.map { time >= $0.startTimeSeconds } ?? false
         guard timeline.stop(at: time) != nil else { return playbackReports.tail }
         return playbackReports.enqueue {
             if watched { await plex.markWatched(request) }
@@ -1052,22 +1054,36 @@ final class MacPlexPlayback: ObservableObject {
 
     // MARK: - Up Next
 
-    /// Near the end: inside the credits marker, or the last 30 s. The other choices play the
-    /// credits out and open it one countdown before the end, so autoplay lands at the end (#592).
-    var isNearEnd: Bool {
-        if player.state == .ended { return true }
+    /// The Up Next card and its countdown.
+    private(set) lazy var upNext = UpNextFlow(
+        read: { [weak self] in self?.upNextReading ?? UpNextReading() },
+        autoplay: { [weak self] in self?.playNext(autoplayed: true) })
+
+    private var upNextReading: UpNextReading {
         let duration = player.duration
-        guard CreditsBehavior.current().showsUpNextAtCredits else {
-            return opensUpNextBeforeEnd
-        }
-        if activeMarker?.type == "credits" { return true }
-        return duration > 60 && player.currentTime >= duration - 30
+        return UpNextReading(
+            time: player.currentTime, duration: duration,
+            creditsStart: PlexPlaybackMarkers.upNextCredits(request.markers, duration: duration)?.startTimeSeconds,
+            // The Credits setting is about episodes: a playlist always moves on at the credits.
+            opensAtCredits: queue != nil || CreditsBehavior.current().showsUpNextAtCredits,
+            countdown: AutoplayCountdown.current.rawValue,
+            autoplays: AutoplayLimit.current.allowsAutoplay(afterEpisodesInARow: episodesInARow),
+            hasNext: nextEpisode != nil && !switchingItem && !isPlayingCinemaExtra && !WatchTogetherClient.shared.blocksLocalAdvance(self),
+            isVisible: !isInPictureInPicture(),
+            isPlaying: player.intendsToPlay, hasEnded: player.state == .ended)
     }
 
-    /// Credits play out and the countdown is on: Up Next and its countdown start before the end.
-    private var opensUpNextBeforeEnd: Bool {
-        let countdown = TimeInterval(AutoplayCountdown.current.rawValue), duration = player.duration
-        return countdown > 0 && duration > 60 && player.currentTime >= duration - countdown
+    /// The next title's still, or its backdrop when it is a movie.
+    var nextArtworkURL: URL? {
+        nextEpisode.flatMap { plex.artworkURL(for: $0, kind: $0.type == "episode" ? .thumb : .backdrop, width: 800, height: 450) }
+    }
+
+    /// The next title failed to prepare: this one plays on, and the card waits for another try.
+    private func nextFailed(isUpNext: Bool) {
+        let message = queue == nil ? String(localized: "Couldn't load the next episode.") : String(localized: "Couldn't load the next item.")
+        notice = PlaybackNotice(title: message, symbol: "exclamationmark.circle")
+        switchingItem = false
+        if isUpNext { upNext.reopen() }
     }
 
     private func lookUpNextEpisode() {
@@ -1086,43 +1102,11 @@ final class MacPlexPlayback: ObservableObject {
         }
     }
 
-    /// Starts the countdown one countdown before the end; a rewind out of that window stops it.
-    private func updateCountdownBeforeEnd() {
-        guard player.state != .ended, !CreditsBehavior.current().showsUpNextAtCredits else { return }
-        if opensUpNextBeforeEnd {
-            if upNextCountdown == nil { startUpNextCountdown() }
-        } else if upNextCountdown != nil {
-            countdownTask?.cancel()
-            upNextCountdown = nil
-        }
-    }
+    func playNext() { playNext(autoplayed: false) }
 
-    private func startUpNextCountdown() {
-        let seconds = AutoplayCountdown.current.rawValue
-        guard nextEpisode != nil, !upNextDismissed, seconds > 0,
-              AutoplayLimit.current.allowsAutoplay(afterEpisodesInARow: episodesInARow) else { return }
-        countdownTask?.cancel()
-        upNextCountdown = seconds
-        countdownTask = Task { [weak self] in
-            while let remaining = self?.upNextCountdown, remaining > 0 {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
-                self?.upNextCountdown = remaining - 1
-            }
-            guard !Task.isCancelled, let self, let next = self.nextEpisode else { return }
-            self.switchItem(to: next, queueIndex: self.queue.map { $0.index + 1 }, autoplayed: true)
-        }
-    }
-
-    func cancelUpNext() {
-        countdownTask?.cancel()
-        upNextCountdown = nil
-        upNextDismissed = true
-    }
-
-    func playNext() {
+    private func playNext(autoplayed: Bool) {
         guard let next = nextEpisode, !WatchTogetherClient.shared.blocksLocalAdvance(self) else { return }
-        switchItem(to: next, queueIndex: queue.map { $0.index + 1 })
+        switchItem(to: next, queueIndex: queue.map { $0.index + 1 }, autoplayed: autoplayed)
     }
 
     /// The Playlist pane's pick, by position: a title can be in the list twice.
@@ -1136,8 +1120,8 @@ final class MacPlexPlayback: ObservableObject {
     private func switchItem(to next: PlexMetadata, queueIndex: Int?, autoplayed: Bool = false,
                             featureVersion: VersionChoice? = nil) {
         episodesInARow = autoplayed ? episodesInARow + 1 : 1
-        countdownTask?.cancel()
-        upNextCountdown = nil
+        let isUpNext = upNext.state.stage == .card
+        upNext.reset()
         timeline.transportChanged(.other)
         finishItem(at: player.currentTime)
         nextTask?.cancel()
@@ -1161,8 +1145,10 @@ final class MacPlexPlayback: ObservableObject {
                 nextRequest = prepared
             } catch {
                 guard !Task.isCancelled, !ended else { return }
-                // A clip the server can't prepare must not hold up the movie.
-                guard featureVersion != nil else { return advanceCinemaExtras() }
+                guard featureVersion != nil else {
+                    // A clip the server can't prepare must not hold up the movie.
+                    return isPlayingCinemaExtra || cinemaFeature != nil ? advanceCinemaExtras() : nextFailed(isUpNext: isUpNext)
+                }
                 cinemaFeature = nil
                 onFailure?(PlaybackFailure.message(for: error))
                 return
@@ -1185,7 +1171,6 @@ final class MacPlexPlayback: ObservableObject {
             resetTVAnswers()
             awaitsTVConversion = false
             nextEpisode = nil
-            upNextDismissed = false
             skippedMarkerIDs = []
             serverStopReason = nil
             serverRefusal = nil

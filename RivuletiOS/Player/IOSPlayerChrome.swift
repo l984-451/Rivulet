@@ -24,13 +24,11 @@ struct IOSLiveScrub {
     let sections: [Double]
 }
 
-/// The capsule at the bottom trailing edge (Skip Intro, Next Episode).
+/// The capsule at the bottom trailing edge (Skip Intro, Up Next).
 struct IOSPlayerContextualAction {
     let title: String
     var systemImage: String?
     let action: () -> Void
-    /// Shows a cancel button beside the capsule (the Up Next countdown).
-    var cancel: (() -> Void)?
     /// A Skip leaves the picture after a while; the controls still offer it (#768).
     var fades = false
     var requiresControls = false
@@ -111,6 +109,9 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
     private let isCovered: Bool
     /// A TV has the picture, so the controls stay up on this device.
     private let isOnTV: Bool
+    /// Up Next, in place of the controls.
+    private let card: IOSUpNextCard?
+    private let dismissCard: () -> Void
     private let actions: IOSPlayerChromeActions
     private let liveScrub: IOSLiveScrub?
     private let video: (CGFloat?) -> Video
@@ -169,6 +170,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         canPictureInPicture: Bool = false,
         isCovered: Bool = false,
         isOnTV: Bool = false,
+        card: IOSUpNextCard? = nil,
+        dismissCard: @escaping () -> Void = {},
         actions: IOSPlayerChromeActions,
         liveScrub: IOSLiveScrub? = nil,
         @ViewBuilder video: @escaping (CGFloat?) -> Video,
@@ -196,6 +199,8 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         self.canPictureInPicture = canPictureInPicture
         self.isCovered = isCovered
         self.isOnTV = isOnTV
+        self.card = card
+        self.dismissCard = dismissCard
         self.actions = actions
         self.liveScrub = liveScrub
         self.video = video
@@ -209,13 +214,13 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
             Color.clear
                 .allowsHitTesting(false)
                 .onGeometryChange(for: ScreenInsets.self) { ScreenInsets($0) } action: { keepControlInsets($0) }
-            video(chromeVisible ? bottomBarTop : nil)
+            video(showsControls ? bottomBarTop : nil)
                 .ignoresSafeArea()
 
             IOSPlayerInputSurface(
                 chromeVisible: chromeVisible,
                 canSkip: canSkip,
-                onTap: toggleChrome,
+                onTap: { if card == nil { toggleChrome() } else { dismissCardForControls() } },
                 onDoubleTap: { leading in skipFromGesture(leading: leading) },
                 onPinch: { fill in actions.setFillsScreen(fill) },
                 onSwipeDown: { (actions.swipeDown ?? actions.close)() },
@@ -227,16 +232,24 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
 
             controls
                 .ignoresSafeArea()
-                .opacity(chromeVisible ? 1 : 0)
-                .allowsHitTesting(chromeVisible)
+                .opacity(showsControls ? 1 : 0)
+                .allowsHitTesting(showsControls)
+                .accessibilityHidden(!showsControls)
 
             if isBusy, !chromeVisible, failure == nil {
                 ProgressView().controlSize(.large)
             }
 
-            if let contextualAction, failure == nil,
+            if let contextualAction, failure == nil, card == nil,
                chromeVisible || !contextualAction.requiresControls && hiddenAction != contextualAction.title {
                 contextualCapsule(contextualAction)
+            }
+
+            if let card, failure == nil {
+                card
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
             if let failure { failureCard(failure) }
@@ -251,9 +264,10 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
-        .statusBarHidden(!chromeVisible && !isUnderSheet)
-        .persistentSystemOverlays(chromeVisible ? .automatic : .hidden)
-        .animation(.easeInOut(duration: 0.25), value: chromeVisible)
+        .statusBarHidden(!showsControls && !isUnderSheet)
+        .persistentSystemOverlays(showsControls ? .automatic : .hidden)
+        .animation(.easeInOut(duration: 0.25), value: showsControls)
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: card == nil)
         .onAppear(perform: scheduleHide)
         .onDisappear { hideTask?.cancel() }
         .onChange(of: isUnderSheet) { scheduleHide() }
@@ -668,9 +682,7 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
                 Spacer()
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
-                        if let cancel = item.cancel {
-                            glassButton("Cancel", systemImage: "xmark", action: cancel)
-                        } else if !chromeVisible {
+                        if !chromeVisible {
                             glassButton("Hide", systemImage: "xmark") { hiddenAction = item.title }
                         }
                         Button {
@@ -756,6 +768,14 @@ struct IOSPlayerChrome<Video: View, Trailing: View>: View {
 
     private func interact(_ action: () -> Void) {
         action()
+        scheduleHide()
+    }
+
+    private var showsControls: Bool { chromeVisible && card == nil }
+
+    private func dismissCardForControls() {
+        dismissCard()
+        chromeVisible = true
         scheduleHide()
     }
 

@@ -182,7 +182,7 @@ enum SettingsContent {
     /// Rows a restricted (managed) Plex profile does not get: other servers,
     /// sources, sign-out, and the parental controls themselves.
     static let ownerOnlyRowIDs: Set<String> = ["cat_servers", "liveTVSources", "hdr_Filtering", "cat_contentFilter",
-                                               "profilePickerOnLaunch", "iCloudSync", HouseholdDefaults.matchKey]
+                                               "profilePickerOnLaunch", "iCloudSync", "combinedLibraries", HouseholdDefaults.matchKey]
 
     static func rows(for page: SettingsPage) -> [SettingsRowItem] {
         let rows = allRows(for: page)
@@ -1459,6 +1459,9 @@ enum SettingsContent {
                                        mgr.moveSidebarRow(key: key, up: up, visible: sidebarSettingsRows().map(\.key))
                                    }, reorderGroup: "sidebar")
         }
+        rows.insert(SettingsRowItem(id: "combinedLibraries", title: "Combined Movies & TV Shows",
+                                    kind: .toggle(get: { CombinedLibrarySettings.isOn() },
+                                                  set: { CombinedLibrarySettings.set($0) })), at: 0)
         guard !rows.isEmpty else {
             return [SettingsRowItem(id: "noLibraries", title: "Connect a server to manage the sidebar",
                                     kind: .info(value: { "" }))]
@@ -1621,6 +1624,12 @@ enum SettingsContent {
             SettingsRowItem(id: "src_channels", title: "Channels",
                             kind: .info(value: { "\(source.channelCount)" }))
         ]
+        // An Xtream panel's films and series, as Movies and TV Shows libraries.
+        if source.sourceType == .xtream {
+            rows.append(SettingsRowItem(id: "src_xtreamVOD", title: "Movies and TV Shows", kind: .toggle(
+                get: { XtreamVODSources.isEnabled(source.id) },
+                set: { XtreamVODSources.setEnabled($0, for: source.id) })))
+        }
         // Only shown when a profile is actually set, so the common all-channels
         // source keeps the page as short as it is today.
         if let profile = source.channelProfile {

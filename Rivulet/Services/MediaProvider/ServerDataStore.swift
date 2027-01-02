@@ -74,6 +74,12 @@ final class ServerDataStore: ObservableObject {
         // server never flashes the signed-out welcome.
         if !PlexUserProfileManager.shared.isRestrictedProfile {
             sources = OtherServerKind.all.compactMap { $0.account().map { Source(providerID: $0.providerID, name: $0.name) } }
+            // Xtream films and series follow their Live TV sources: without them here the
+            // first render sees Live TV alone and opens on it.
+            if MediaProviderRegistry.includesXtreamVOD {
+                sources += LiveTVDataStore.shared.xtreamSources.filter { XtreamVODSources.isEnabled($0.id) }
+                    .map { Source(providerID: $0.id, name: $0.name) }
+            }
         }
         // Watch-state changes (detail page, tile menus, playback) post this.
         refreshObserver = NotificationCenter.default.addObserver(
@@ -143,7 +149,8 @@ final class ServerDataStore: ObservableObject {
         let accountIDs = Dictionary(uniqueKeysWithValues: restricted ? [] : OtherServerKind.all.compactMap { other in
             other.account().map { (other.kind, $0.providerID) }
         })
-        let providers = Self.shown(MediaProviderRegistry.shared.secondaryProviders, accountIDs: accountIDs)
+        let providers = Self.shown(MediaProviderRegistry.shared.secondaryProviders, accountIDs: accountIDs,
+                                   restricted: restricted)
         // Assigned only on change: Plex-only users reach here on every launch,
         // foreground and watch-state change, and each publish redraws Home.
         update(\.sources, providers.map { Source(providerID: $0.id, name: $0.displayName) })
@@ -208,8 +215,9 @@ final class ServerDataStore: ObservableObject {
                               hubIdentifier: id, totalSize: nil, items: items)]
     }
 
-    static func shown(_ providers: [any MediaProvider], accountIDs: [MediaProviderKind: String]) -> [any MediaProvider] {
-        OtherServerKind.shown(providers, accountIDs: accountIDs)
+    static func shown(_ providers: [any MediaProvider], accountIDs: [MediaProviderKind: String],
+                      restricted: Bool = false) -> [any MediaProvider] {
+        OtherServerKind.shown(providers, accountIDs: accountIDs, restricted: restricted)
     }
 
     private func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<ServerDataStore, Value>, _ value: Value) {

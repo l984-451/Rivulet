@@ -23605,6 +23605,10 @@
         }
       }
     },
+    "Combined" : {},
+    "Combined Movies & TV Shows" : {},
+    "Movies and TV Shows" : {},
+    "Show one Movies library and one TV Shows library across your servers, with matching external IDs deduplicated." : {},
     "Movies and episodes you download appear here, ready to watch offline." : {
       "localizations" : {
         "de" : {
@@ -34867,6 +34871,7 @@
         }
       }
     },
+    "The provider's films and series appear as Movies and TV Shows libraries. Off leaves only its channels." : {},
     "The server" : {
       "localizations" : {
         "de" : {

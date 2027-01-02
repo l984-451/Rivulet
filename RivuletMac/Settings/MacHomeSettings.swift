@@ -141,9 +141,19 @@ struct MacLibrarySettingsView: View {
     @ObservedObject private var music = MusicLibraries.shared
     @AppStorage(MacSettingsKeys.showPlaylists) private var showPlaylists = true
     @AppStorage(MacSettingsKeys.showFavorites) private var showFavorites = false
+    @State private var combinedLibraries = CombinedLibrarySettings.isOn()
 
     var body: some View {
         Form {
+            if !PlexUserProfileManager.shared.isRestrictedProfile {
+                Section {
+                    Toggle("Combined Movies & TV Shows", isOn: Binding(
+                        get: { combinedLibraries },
+                        set: { combinedLibraries = $0; CombinedLibrarySettings.set($0) }))
+                } footer: {
+                    Text("Show one Movies library and one TV Shows library across your servers, with matching external IDs deduplicated.")
+                }
+            }
             Section {
                 Toggle("Playlists", isOn: $showPlaylists)
             } footer: {

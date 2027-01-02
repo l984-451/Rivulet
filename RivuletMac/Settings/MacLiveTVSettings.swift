@@ -138,6 +138,9 @@ private struct MacLiveSourceDetailSheet: View {
                             Toggle("Show in Live TV", isOn: shownInLiveTV)
                         }
                     }
+                    if source.sourceType == .xtream {
+                        MacXtreamVODSection(sourceId: source.id)
+                    }
                     Section {
                         Button {
                             isRefreshing = true
@@ -196,6 +199,22 @@ private struct MacLiveSourceDetailSheet: View {
             .padding(12)
         }
         .frame(width: 440, height: 400)
+    }
+}
+
+/// An Xtream source's films and series as Movies and TV Shows libraries.
+private struct MacXtreamVODSection: View {
+    let sourceId: String
+    @State private var enabled = true
+
+    var body: some View {
+        Section {
+            Toggle("Movies and TV Shows", isOn: $enabled)
+                .onChange(of: enabled) { _, on in XtreamVODSources.setEnabled(on, for: sourceId) }
+        } footer: {
+            Text("The provider's films and series appear as Movies and TV Shows libraries. Off leaves only its channels.")
+        }
+        .onAppear { enabled = XtreamVODSources.isEnabled(sourceId) }
     }
 }
 

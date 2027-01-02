@@ -154,7 +154,8 @@ enum TitleCopies {
 
     /// Every server Versions and Watch Together look on: the selected Plex server first, then the rest.
     static func servers(in registry: MediaProviderRegistry) -> [any MediaProvider] {
-        [registry.plexProvider].compactMap { $0 } + registry.secondaryProviders
+        [registry.plexProvider].compactMap { $0 }
+            + registry.secondaryProviders.filter { $0.kind != .combined }
     }
 
     /// The servers that can hold another copy: the shown item's own needs a second library of its

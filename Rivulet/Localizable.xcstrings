@@ -12739,6 +12739,11 @@
         }
       }
     },
+    "Combined" : {},
+    "Combined Movies & TV Shows" : {},
+    "Movies and TV Shows" : {},
+    "Show one combined Movies library and one combined TV Shows library across your servers. Off by default; titles are deduplicated only when their external IDs agree." : {},
+    "TV Shows" : {},
     "The Guide lists every channel against the time. What's On shows rows of what is on now, with multiview, like the Apple TV app." : {
       "localizations" : {
         "de" : {
@@ -33210,6 +33215,7 @@
         }
       }
     },
+    "The provider's films and series, as Movies and TV Shows libraries in the sidebar and on Home. Off leaves only its channels." : {},
     "Your Plex server's tuners. Select to see details or remove it." : {
       "localizations" : {
         "de" : {

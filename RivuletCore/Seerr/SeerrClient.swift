@@ -271,7 +271,8 @@ nonisolated struct SeerrClient: Sendable {
         let media = show.mediaInfo
         var status: [Int: SeerrStatus] = [:]
         for season in media?.seasons ?? [] {
-            status[season.seasonNumber] = SeerrStatus(SeerrAvailability(season.status), fourK: SeerrAvailability(season.status4k))
+            status[season.seasonNumber] = SeerrStatus(SeerrAvailability(season.status, downloading: false),
+                                                      fourK: SeerrAvailability(season.status4k, downloading: false))
         }
         let live: Set<SeerrRequestStatus> = [.pending, .approved]
         func requested(is4K: Bool) -> Set<Int> {
@@ -652,8 +653,12 @@ nonisolated private struct ServiceDetailDTO: Decodable {
 }
 
 private extension SeerrAvailability {
-    /// From the number Seerr sends.
-    nonisolated init(_ mediaStatus: Int?) { self.init(mediaStatus: mediaStatus.flatMap(SeerrMediaStatus.init(rawValue:))) }
+    /// From the number Seerr sends. Its Processing starts when Radarr or Sonarr takes the request, so
+    /// Seerr's own pages say Requested until something downloads. It has no downloads by season.
+    nonisolated init(_ mediaStatus: Int?, downloading: Bool) {
+        self.init(mediaStatus: mediaStatus.flatMap(SeerrMediaStatus.init(rawValue:)))
+        if self == .processing, !downloading { self = .requested }
+    }
 }
 
 nonisolated private struct MediaInfoDTO: Decodable {
@@ -671,8 +676,15 @@ nonisolated private struct MediaInfoDTO: Decodable {
     let status4k: Int?
     let seasons: [SeasonDTO]?
     let requests: [RequestDTO]?
+    /// What Radarr or Sonarr is downloading for the title.
+    let downloadStatus: [DownloadDTO]?
+    let downloadStatus4k: [DownloadDTO]?
+    struct DownloadDTO: Decodable {}
 
-    var availability: SeerrStatus { SeerrStatus(SeerrAvailability(status), fourK: SeerrAvailability(status4k)) }
+    var availability: SeerrStatus {
+        SeerrStatus(SeerrAvailability(status, downloading: downloadStatus?.isEmpty == false),
+                    fourK: SeerrAvailability(status4k, downloading: downloadStatus4k?.isEmpty == false))
+    }
 }
 
 nonisolated private struct SearchPageDTO: Decodable {

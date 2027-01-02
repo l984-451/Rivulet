@@ -22,7 +22,7 @@ nonisolated enum ContinueWatchingTitlePlacer {
     private static let queue = DispatchQueue(label: "rivulet.artwork-analysis", qos: .utility)
     private static let inflight = OSAllocatedUnfairLock(initialState: [String: Task<ContinueWatchingCardCompositor.Signals, Never>]())
 
-    /// A still's analysis, run once per key off the main thread. ponytail: memory only, add a disk cache if launches feel slow.
+    /// A still's analysis, run once per key off the main thread. In memory only: `ContinueWatchingCardStore` saves the finished card.
     static func signals(key: String, still: @escaping @Sendable () async -> CGImage?) async -> ContinueWatchingCardCompositor.Signals {
         if let box = cache.object(forKey: key as NSString) { return box.signals }
         let task = inflight.withLock { map in

@@ -326,33 +326,40 @@ struct MacContinueCard: View {
 
     @EnvironmentObject private var browse: BrowseStore
     @Environment(\.displayScale) private var displayScale
-    /// The art already shows the title, keyed by the art it was read from.
-    @State private var artShowsTitle: (art: URL, shows: Bool)?
-    @State private var signals = ContinueWatchingCardCompositor.Signals.none
-    @State private var logoSize: CGSize?
+    @State private var loaded: (key: String, card: ContinueWatchingCardStore.Card)?
+    /// The card is slow to build: the title shows as text meanwhile, as on tvOS.
+    @State private var isLate = false
 
     private var height: CGFloat { width / Self.aspectRatio }
 
-    /// The title rests leading on the floor and moves clear of faces and busy art, as on tvOS.
-    private var placedLogo: some View {
-        let size = logoSize ?? browse.cachedLogoURL(for: item).flatMap(MacArtworkCache.shared.cachedImage(for:))?.size
-        let placed = ContinueWatchingTitlePlacer.titleRect(card: CGSize(width: width, height: height), signals: signals, logoSize: size)
-        return MacResolvedLogo(item: item, fallbackTitle: item.showTitle, maxWidth: placed.rect.width, maxHeight: placed.rect.height,
-                               alignment: placed.side == .leading ? .leading : .trailing,
-                               textAlignment: placed.side == .leading ? .leading : .trailing)
-            .frame(width: placed.rect.width, height: placed.rect.height)
-            .offset(x: placed.rect.minX, y: placed.rect.minY)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .opacity(hidesLogo ? 0 : 1)
-            .animation(.easeInOut(duration: 0.2), value: hidesLogo)
+    static func request(_ browse: BrowseStore, item: MediaItem, width: CGFloat, scale: CGFloat) -> ContinueWatchingCardStore.Request? {
+        browse.continueWatchingRequest(for: item, size: CGSize(width: width, height: width / aspectRatio), scale: scale)
     }
 
-    private var checkedArt: URL? { browse.artworkURL(for: item, kind: .backdrop, width: 900, height: 506) }
+    static let load: @Sendable (URL) async -> CGImage? = { await MacArtworkCache.shared.image(for: $0)?.cgImageRepresentation }
 
-    private var hidesLogo: Bool {
-        guard let art = checkedArt else { return false }
-        if let checked = artShowsTitle, checked.art == art { return checked.shows }
-        return ArtworkTitleCheck.known(ArtworkTitleCheck.key(still: art, title: item.showTitle)) ?? false
+    /// The logo, or the title as text, where the card's analysis put it.
+    @ViewBuilder
+    private func title(_ card: ContinueWatchingCardStore.Card?) -> some View {
+        let rect = card?.titleRect ?? ContinueWatchingTitlePlacer.titleRect(
+            card: CGSize(width: width, height: height), signals: .none, logoSize: nil).rect
+        let trailing = card?.isTrailing ?? false
+        Group {
+            if let logo = card?.logo {
+                Image(decorative: logo, scale: displayScale).resizable().scaledToFit()
+            } else {
+                Text(item.showTitle)
+                    .font(.title3.bold())
+                    .lineLimit(2)
+                    .multilineTextAlignment(trailing ? .trailing : .leading)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(.white)
+            }
+        }
+        .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+        .frame(width: rect.width, height: rect.height, alignment: trailing ? .trailing : .leading)
+        .offset(x: rect.minX, y: rect.minY)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var info: String {
@@ -362,14 +369,20 @@ struct MacContinueCard: View {
     }
 
     var body: some View {
+        let request = Self.request(browse, item: item, width: width, scale: displayScale)
+        let card = request.flatMap { ContinueWatchingCardStore.cached($0.key) ?? (loaded?.key == $0.key ? loaded?.card : nil) }
         ZStack {
-            MacItemArtwork(item: item, kind: .backdrop, width: width, aspectRatio: Self.aspectRatio)
+            if let card {
+                Color.clear.overlay { Image(decorative: card.art, scale: displayScale).resizable().scaledToFill() }.clipped()
+            } else {
+                MacItemArtwork(item: item, kind: .backdrop, width: width, aspectRatio: Self.aspectRatio)
+            }
             Rectangle()
                 .fill(.ultraThinMaterial)
                 .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .init(x: 0.5, y: 0.45)))
                 .frame(height: height * 0.25)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-            placedLogo
+            if card.map({ !$0.hidesTitle }) ?? isLate { title(card).transition(.opacity) }
             infoBar
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
@@ -383,32 +396,25 @@ struct MacContinueCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([item.showTitle, item.episodeCode].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue(item.watchStateDescription)
-        .task(id: checkedArt) { await checkArt() }
-        .task(id: checkedArt) { await analyseArt() }
+        .task(id: request?.key) { await loadCard(request) }
+        .task(id: request?.key) {
+            isLate = false
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { isLate = true } }
+        }
     }
 
-    private func analyseArt() async {
-        guard let art = checkedArt else { return }
-        if let logo = await browse.logoURL(for: item) { logoSize = await MacArtworkCache.shared.image(for: logo)?.size }
-        let found = await ContinueWatchingTitlePlacer.signals(key: art.absoluteString) {
-            await MacArtworkCache.shared.image(for: art)?.cgImageRepresentation
+    private func loadCard(_ request: ContinueWatchingCardStore.Request?) async {
+        guard let request else { return }
+        var card = ContinueWatchingCardStore.cached(request.key)
+        if card == nil {
+            card = await browse.continueWatchingCard(for: item, request, load: Self.load)
+            guard !Task.isCancelled, let card else { return }
+            withAnimation(.easeInOut(duration: 0.2)) { loaded = (request.key, card) }
         }
-        guard !Task.isCancelled else { return }
-        signals = found
-    }
-
-    private func checkArt() async {
-        guard let art = checkedArt else { return }
-        let logo = await browse.logoURL(for: item)
-        let title = item.showTitle
-        let shows = await ArtworkTitleCheck.answer(ArtworkTitleCheck.key(still: art, title: title), title: title) {
-            guard let still = await MacArtworkCache.shared.image(for: art)?.cgImageRepresentation else { return nil }
-            guard let logo else { return (still, nil) }
-            guard let image = await MacArtworkCache.shared.image(for: logo)?.cgImageRepresentation else { return nil }
-            return (still, image)
-        }
-        guard !Task.isCancelled else { return }
-        artShowsTitle = (art, shows)
+        guard let card, let newer = await browse.updatedContinueWatchingCard(card, for: item, request, load: Self.load),
+              !Task.isCancelled else { return }
+        loaded = (request.key, newer)
     }
 
     private var infoBar: some View {

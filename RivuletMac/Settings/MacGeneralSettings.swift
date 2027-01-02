@@ -88,6 +88,7 @@ struct MacGeneralSettingsView: View {
                     URLCache.shared.removeAllCachedResponses()
                     PlexThumbnailService.shared.clearAllCache()
                     ArtworkTitleCheck.clearDisk()
+                    ContinueWatchingCardStore.clear()
                     await browse.watchStateDidChange()
                     isClearing = false
                     await measureSpace()

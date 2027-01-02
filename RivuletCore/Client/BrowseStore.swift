@@ -600,7 +600,12 @@ final class BrowseStore: ObservableObject {
     }
 
     func artworkURL(for item: MediaItem, kind: ArtworkKind = .thumb, width: Int = 900, height: Int = 1350) -> URL? {
-        let url: URL? = switch kind {
+        imageURL(artworkSource(for: item, kind: kind), providerID: item.ref.providerID, width: width, height: height)
+    }
+
+    /// The artwork's own address, before its server resizes it.
+    func artworkSource(for item: MediaItem, kind: ArtworkKind) -> URL? {
+        switch kind {
         case .poster: item.grandparentArtwork?.poster
             ?? (item.kind == .season ? item.parentArtwork?.poster : nil) ?? item.artwork.poster ?? item.parentArtwork?.poster
         case .thumb: item.artwork.thumbnail ?? item.artwork.poster
@@ -608,7 +613,6 @@ final class BrowseStore: ObservableObject {
             ? (item.grandparentArtwork?.backdrop ?? item.artwork.backdrop ?? item.artwork.thumbnail)
             : (item.artwork.backdrop ?? item.artwork.thumbnail)
         }
-        return imageURL(url, providerID: item.ref.providerID, width: width, height: height)
     }
 
     /// `url` resized by its server at the given pixel size, or by TMDB for a TMDB title.

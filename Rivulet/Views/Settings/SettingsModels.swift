@@ -47,7 +47,7 @@ enum CrossfadeOption: String, CaseIterable, Hashable, CustomStringConvertible {
 enum SettingsPage: Hashable, CaseIterable {
     case seerr
     case root
-    case appearance, playback, music, liveTV, photos, servers, about
+    case appearance, playback, music, liveTV, photos, servers, about, trakt
     case plex, plexServerDetail, jellyfin, emby, iptv, libraries, cache
     case jellyfinAddUser, jellyfinRemoveUser, embyAddUser, embyRemoveUser
     case homeRows
@@ -71,6 +71,7 @@ enum SettingsPage: Hashable, CaseIterable {
         case .photos: return String(localized: "Photos")
         case .servers: return String(localized: "Servers")
         case .about: return String(localized: "About")
+        case .trakt: return "Trakt"
         case .plex: return String(localized: "Plex")
         case .plexServerDetail: return String(localized: "Server")
         case .jellyfin: return String(localized: "Jellyfin Server")

@@ -67,6 +67,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
             let request = request, plex = plex
             let position = reportPosition.resolve(time, isLoading: player.state == .loading,
                                                   isStarting: player.isStarting, hasStarted: playbackStart.streamHasPlayed)
+            TraktScrobbler.shared.report(request, state: state, at: position)
             return { await plex.reportProgress(for: request, time: position, state: state.rawValue) }
         }
         timeline.onTerminated = { [weak self] in self?.endForServerTermination($0) }
@@ -143,6 +144,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
         // Repaint only after the stopped report and scrobble land.
         Task {
             await finish?.value
+            await TraktScrobbler.shared.drain()
             await plex.watchStateDidChange()
         }
         // After the stopped report, so a provider's stop carries the real position.
@@ -999,6 +1001,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
 
     /// The server stopped this stream: stop and show its reason, with nothing to retry.
     private func endForServerTermination(_ reason: String) {
+        TraktScrobbler.shared.report(request, state: .stopped, at: player.currentTime)
         timeline.close()
         reloadTask?.cancel()
         nextTask?.cancel()
@@ -1009,7 +1012,7 @@ final class IOSPlexPlayback: ObservableObject, IOSPlaybackSession {
         player.stop()
     }
 
-    /// Stopped, then a scrobble when the viewer got past the watched ceiling.
+    /// The stopped server report and watched state; the timeline has already queued any Trakt stop.
     @discardableResult
     private func finishItem(at time: TimeInterval) -> Task<Void, Never>? {
         guard !reportedStopped, playbackStart.itemHasPlayed else { return playbackReports.tail }

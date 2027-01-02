@@ -19,6 +19,10 @@ struct MacSettingsView: View {
                 .tabItem { Label("Library", systemImage: "rectangle.stack") }
             MacPlaybackSettingsView()
                 .tabItem { Label("Playback", systemImage: "play.rectangle") }
+            if TraktConfig.isConfigured {
+                MacTraktSettingsView()
+                    .tabItem { Label("Trakt", systemImage: "person.crop.circle") }
+            }
             MacDownloadSettingsView()
                 .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
             MacPhotoSettingsView()

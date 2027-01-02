@@ -221,6 +221,7 @@ enum SettingsContent {
         case .addThreadfin:     return addThreadfin
         case .addPlaylistURL:   return addPlaylistURL
         case .about:       return about
+        case .trakt:       return trakt
         case .appIconPicker:          return appIconPicker
         case .homeHeroPicker:         return homeHeroPicker
         case .detailRatingPicker:     return detailRatingPicker
@@ -443,12 +444,52 @@ enum SettingsContent {
         }
     }
 
+    // MARK: Trakt
+
+    private static var trakt: [SettingsRowItem] {
+        let account = TraktAccount.shared
+        if case .signedIn(let username) = account.state {
+            var rows: [SettingsRowItem] = []
+            if !username.isEmpty {
+                rows.append(SettingsRowItem(id: "traktAccount", verbatim: username, kind: .info(value: { "" })))
+            }
+            for kind in TraktScrobbleSettings.setUpKinds {
+                rows.append(SettingsRowItem(id: "traktScrobble_\(kind.rawValue)",
+                                            verbatim: TraktScrobbleSettings.name(kind), kind: .toggle(
+                    get: { TraktScrobbleSettings.isOn(kind) },
+                    set: { TraktScrobbleSettings.set($0, for: kind) })))
+            }
+            rows.append(SettingsRowItem(id: "traktSignOut", title: "Sign Out", kind: .action(destructive: true, handler: { vc in
+                presentConfirm(on: vc, title: "Sign Out of Trakt?",
+                               message: "Rivulet stops sending playback and showing your Trakt Watchlist on this device.",
+                               confirmTitle: "Sign Out", destructive: true) {
+                    account.signOut()
+                    (vc as? SettingsPageViewController)?.reloadRows()
+                }
+            })))
+            return rows
+        }
+        return [SettingsRowItem(id: "traktConnect", title: "Connect to Trakt", kind: .action(destructive: false, handler: { vc in
+            vc.present(TraktSignInViewController {
+                (vc as? SettingsPageViewController)?.reloadRows()
+            }, animated: true)
+        }))]
+    }
+
     // MARK: Root
 
     private static var root: [SettingsRowItem] {
-        [
+        var rows = [
             SettingsRowItem(id: "cat_appearance", title: "Appearance", kind: .navigation(.appearance)),
             SettingsRowItem(id: "cat_playback",   title: "Playback",   kind: .navigation(.playback)),
+        ]
+        if TraktConfig.isConfigured {
+            rows.append(SettingsRowItem(id: "cat_trakt", verbatim: "Trakt", kind: .navigationValue(.trakt, value: {
+                if case .signedIn(let name) = TraktAccount.shared.state { return name }
+                return String(localized: "Off")
+            })))
+        }
+        return rows + [
             SettingsRowItem(id: "cat_servers",    title: "Servers",    kind: .navigation(.servers)),
             SettingsRowItem(id: "cat_liveTV",     title: "Live TV",    kind: .navigation(.liveTV)),
             SettingsRowItem(id: "cat_music",      title: "Music",      kind: .navigation(.music)),

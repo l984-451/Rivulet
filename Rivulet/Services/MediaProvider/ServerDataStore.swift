@@ -23,6 +23,13 @@ final class ServerDataStore: ObservableObject {
     struct Source: Equatable {
         let providerID: String
         let name: String
+        let accountID: String?
+
+        init(providerID: String, name: String, accountID: String? = nil) {
+            self.providerID = providerID
+            self.name = name
+            self.accountID = accountID
+        }
     }
 
     /// The servers shown, in order: extra Plex servers by name, then each other kind's.
@@ -146,7 +153,7 @@ final class ServerDataStore: ObservableObject {
         let providers = Self.shown(MediaProviderRegistry.shared.secondaryProviders, accountIDs: accountIDs)
         // Assigned only on change: Plex-only users reach here on every launch,
         // foreground and watch-state change, and each publish redraws Home.
-        update(\.sources, providers.map { Source(providerID: $0.id, name: $0.displayName) })
+        update(\.sources, providers.map { Source(providerID: $0.id, name: $0.displayName, accountID: $0.accountID) })
         // The Continue Watching poll runs for any server: a sign-in with no Plex server starts it here.
         if self === Self.shared { PlexDataStore.shared.startPollingIfNeeded() }
         // The server's Live TV follows the account into and out of Live TV (shared with iOS).

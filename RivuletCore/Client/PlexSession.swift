@@ -512,6 +512,8 @@ nonisolated struct PlexPlaybackRequest: Identifiable, Sendable {
     var localArtworkURL: URL? = nil
     /// The server a downloaded file came from (`DownloadRecord.providerID`), which may not be the current one.
     var downloadProviderID: String? = nil
+    /// The original provider item, retained so offline scrobbling keeps its real identity and external IDs.
+    var downloadItem: MediaItem? = nil
     /// Set for a Jellyfin or Emby item: `item` is then a display shim and this is the real stream.
     var providerPlayback: ProviderPlayback? = nil
     /// A transcode made for a TV over AirPlay (`forAirPlay`).

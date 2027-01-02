@@ -128,25 +128,23 @@ struct IOSPlexResolvedLogo: View {
     var targetArea: CGFloat?
 
     @EnvironmentObject private var browse: BrowseStore
-    @State private var loaded: (identity: String, image: UIImage)?
-
-    private var sourceIdentity: String {
-        "\(item.logoOwner.providerID)|\(item.logoOwner.itemID)|\(item.artwork.logo?.absoluteString ?? "")"
-    }
+    @State private var loaded: (key: String, logo: TitleLogoStore.Logo)?
+    /// The saved logos were asked: until then no text shows, as the logo is usually a moment away.
+    @State private var lookedUp: String?
 
     var body: some View {
-        let cached = browse.cachedLogoURL(for: item).flatMap(IOSArtworkCache.shared.cachedImage(for:))
-        let logo = cached ?? (loaded?.identity == sourceIdentity ? loaded?.image : nil)
+        let key = browse.logoKey(for: item)
+        let logo = (TitleLogoStore.cached(key) ?? (loaded?.key == key ? loaded?.logo : nil))?.image
         ZStack(alignment: alignment) {
             if let logo {
                 let size = logoSize(logo)
-                Image(uiImage: logo)
+                Image(decorative: logo, scale: 1)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: size.width, maxHeight: size.height)
                     .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
                     .transition(.opacity)
-            } else {
+            } else if lookedUp == key {
                 // Leaves at once, so it never shows under the logo fading in.
                 Text(fallbackTitle)
                     .font(fallbackFont)
@@ -163,19 +161,17 @@ struct IOSPlexResolvedLogo: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(fallbackTitle)
         .accessibilityAddTraits(.isHeader)
-        .task(id: sourceIdentity) {
-            let identity = sourceIdentity
-            guard let url = await browse.logoURL(for: item),
-                  !Task.isCancelled,
-                  let image = await IOSArtworkCache.shared.image(for: url),
-                  !Task.isCancelled else { return }
-            loaded = (identity, image)
+        .task(id: key) {
+            if let saved = await TitleLogoStore.saved(key), !Task.isCancelled { loaded = (key, saved) }
+            lookedUp = key
+            guard let logo = await browse.currentLogo(for: item), !Task.isCancelled else { return }
+            loaded = (key, logo)
         }
     }
 
-    private func logoSize(_ image: UIImage) -> CGSize {
-        guard let targetArea, image.size.height > 0 else { return CGSize(width: maxWidth, height: maxHeight) }
-        let ratio = image.size.width / image.size.height
+    private func logoSize(_ image: CGImage) -> CGSize {
+        guard let targetArea else { return CGSize(width: maxWidth, height: maxHeight) }
+        let ratio = CGFloat(image.width) / CGFloat(image.height)
         return CGSize(width: min((targetArea * ratio).squareRoot(), maxWidth),
                       height: min((targetArea / ratio).squareRoot(), maxHeight))
     }

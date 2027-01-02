@@ -21,6 +21,9 @@ functions over those signals in the same file (`cost`, `chooseSlot`, `choose`,
   size, its place), keyed without server or token. Plex sends clear logos `no-cache` with no
   validator and at full size (4320 px, 1 MB measured), so nothing else keeps them between launches.
   Bump its `version` when the placement or the analysis changes.
+  The heroes and detail pages take their logo from `TitleLogoStore` for the same reason (1200 x 360 px
+  at most; raise `box` before drawing a logo larger than 400 x 120 pt). Both check the logo's address
+  with the server after showing the saved one.
 - **Top Shelf logo**: `TopShelfImageCompositor.placement` runs the same `choose`
   over its own candidate rects.
 - **The Home hero does not read its artwork.** Its scrim is the Apple TV app's,

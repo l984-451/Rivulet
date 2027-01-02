@@ -24,7 +24,7 @@ struct RivuletiOSApp: App {
         DownloadHost.freeSpace = {
             (try? $0.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
         }
-        ClientHost.prefetchImage = { _ = await IOSArtworkCache.shared.image(for: $0) }
+        ClientHost.loadImage = { await IOSArtworkCache.shared.image(for: $0)?.cgImage }
         #if DEBUG
         ClientHost.transformHome = { IOSScreenshotMode.isOn ? IOSScreenshotMode.demo($0) : $0 }
         #endif

@@ -40,10 +40,20 @@ final class ContinueWatchingCardStoreTests: XCTestCase {
     }
 
     func test_stableID_ignoresServerAndToken_notTheImageVersion() {
-        func id(_ text: String) -> String { Store.stableID(URL(string: text)!) }
+        func id(_ text: String) -> String { SavedArtworkFolder.stableID(URL(string: text)!) }
         XCTAssertEqual(id("http://10.0.0.2:32400/library/metadata/1/art/5?X-Plex-Token=a"),
                        id("https://x.plex.direct:32400/library/metadata/1/art/5?X-Plex-Token=b"))
         XCTAssertNotEqual(id("http://a/library/metadata/1/art/5"), id("http://a/library/metadata/1/art/6"))
         XCTAssertNotEqual(id("http://a/Items/1/Images/Backdrop?tag=x"), id("http://a/Items/1/Images/Backdrop?tag=y"))
+    }
+
+    func test_titleLogo_isShrunk_andReadBackFromDisk() async {
+        let key = UUID().uuidString
+        let saved = await TitleLogoStore.save(image(4320, 1080), id: "a", key)
+        XCTAssertEqual(saved?.image.width, 1200)
+        TitleLogoStore.clearMemory()
+        let read = await TitleLogoStore.saved(key)
+        XCTAssertEqual(read?.image.width, 1200)
+        XCTAssertEqual(read?.id, "a")
     }
 }

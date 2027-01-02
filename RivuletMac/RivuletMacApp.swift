@@ -24,7 +24,7 @@ struct RivuletMacApp: App {
         }
         // Before the session below touches `MusicQueue.shared`.
         MusicHost.installMac()
-        ClientHost.prefetchImage = { _ = await MacArtworkCache.shared.image(for: $0) }
+        ClientHost.loadImage = { await MacArtworkCache.shared.image(for: $0)?.cgImageRepresentation }
         // Order matters: identity and migration must land before anything
         // touches PlexAuthManager.shared (the session does) or builds a request.
         // A laptop joins other people's networks; a LAN address there may be anyone.

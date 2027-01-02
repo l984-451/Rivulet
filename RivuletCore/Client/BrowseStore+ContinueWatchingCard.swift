@@ -13,7 +13,7 @@ extension BrowseStore {
               let art = artworkURL(for: item, kind: .backdrop, width: width, height: Int(CGFloat(width) * size.height / size.width)),
               let checked = artworkURL(for: item, kind: .backdrop, width: 900, height: 506) else { return nil }
         let pixels = Int((size.width * scale).rounded())
-        return .init(key: "\(ContinueWatchingCardStore.stableID(source))|\(item.showTitle)|\(pixels)@\(scale)",
+        return .init(key: "\(SavedArtworkFolder.stableID(source))|\(item.showTitle)|\(pixels)@\(scale)",
                      title: item.showTitle, size: size, scale: scale, art: art, checkedArt: checked)
     }
 
@@ -30,9 +30,28 @@ extension BrowseStore {
                                      _ request: ContinueWatchingCardStore.Request,
                                      load: @escaping @Sendable (URL) async -> CGImage?) async -> ContinueWatchingCardStore.Card? {
         // No logo may also be a server that did not answer.
-        guard let logo = await logoURL(for: item), ContinueWatchingCardStore.stableID(logo) != card.logoID else { return nil }
+        guard let logo = await logoURL(for: item), SavedArtworkFolder.stableID(logo) != card.logoID else { return nil }
         return await ContinueWatchingCardStore.card(request.key, rebuilding: true) {
             await ContinueWatchingCardStore.build(request, logo: logo, load: load)
         }
+    }
+
+    // MARK: - Title logos
+
+    /// The title's art names it the same way on every launch, which a provider id does not.
+    func logoKey(for item: MediaItem) -> String {
+        let art = artworkSource(for: item, kind: .backdrop) ?? artworkSource(for: item, kind: .poster)
+        return "\(art.map(SavedArtworkFolder.stableID) ?? "\(item.logoOwner.providerID)|\(item.logoOwner.itemID)")|\(item.showTitle)"
+    }
+
+    /// The server's logo for the title: the saved one while it is still the same file, else
+    /// downloaded and saved. Nil with no logo, or no answer.
+    func currentLogo(for item: MediaItem) async -> TitleLogoStore.Logo? {
+        let key = logoKey(for: item)
+        guard let url = await logoURL(for: item) else { return nil }
+        let id = SavedArtworkFolder.stableID(url)
+        if let saved = await TitleLogoStore.saved(key), saved.id == id { return saved }
+        guard let image = await ClientHost.loadImage(url) else { return nil }
+        return await TitleLogoStore.save(image, id: id, key)
     }
 }

@@ -2,9 +2,7 @@
 // Copyright (C) 2026 Bain Gurley
 
 import CoreGraphics
-import CryptoKit
 import Foundation
-import ImageIO
 import UniformTypeIdentifiers
 import os
 
@@ -20,7 +18,7 @@ nonisolated enum ContinueWatchingCardStore {
         let isTrailing: Bool
         /// The art already shows the title (#450).
         let hidesTitle: Bool
-        /// `stableID` of the logo it was built from.
+        /// `SavedArtworkFolder.stableID` of the logo it was built from.
         let logoID: String?
 
         init(art: CGImage, logo: CGImage?, titleRect: CGRect, isTrailing: Bool, hidesTitle: Bool, logoID: String?) {
@@ -52,14 +50,6 @@ nonisolated enum ContinueWatchingCardStore {
         let isTrailing: Bool
         let hidesTitle: Bool
         let logoID: String?
-    }
-
-    /// An image's address without its server or token, which change while the image does not.
-    static func stableID(_ url: URL) -> String {
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
-            .filter { !["x-plex-token", "api_key"].contains($0.name.lowercased()) }
-            .map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&") ?? ""
-        return "\(url.path)?\(query)"
     }
 
     private static let memory: NSCache<NSString, Card> = {
@@ -114,9 +104,12 @@ nonisolated enum ContinueWatchingCardStore {
             card: request.size, signals: signals, logoSize: logo.map { CGSize(width: $0.width, height: $0.height) })
         let hidesTitle = await ArtworkTitleCheck.answer(
             ArtworkTitleCheck.key(still: request.checkedArt, title: request.title), title: request.title) { (still, logo) }
-        let card = Card(art: art, logo: logo.flatMap { fitted($0, in: placed.rect.size, scale: request.scale) },
+        let card = Card(art: art, logo: logo.flatMap {
+                            SavedArtworkFolder.fitted($0, in: CGSize(width: placed.rect.width * request.scale,
+                                                                     height: placed.rect.height * request.scale))
+                        },
                         titleRect: placed.rect, isTrailing: placed.side == .trailing, hidesTitle: hidesTitle,
-                        logoID: logoURL.map(stableID))
+                        logoID: logoURL.map(SavedArtworkFolder.stableID))
         return (card, signals.faces != nil && (logoURL == nil || card.logo != nil))
     }
 
@@ -125,82 +118,31 @@ nonisolated enum ContinueWatchingCardStore {
         return await load(url)
     }
 
-    /// The logo redrawn at the pixels it fills on the card.
-    private static func fitted(_ logo: CGImage, in box: CGSize, scale: CGFloat) -> CGImage? {
-        let ratio = min(box.width * scale / CGFloat(logo.width), box.height * scale / CGFloat(logo.height))
-        let width = Int((CGFloat(logo.width) * ratio).rounded()), height = Int((CGFloat(logo.height) * ratio).rounded())
-        guard width > 0, height > 0,
-              let context = ContinueWatchingCardCompositor.bitmap(width: width, height: height, alpha: .premultipliedLast)
-        else { return nil }
-        context.interpolationQuality = .high
-        context.draw(logo, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
-    }
-
     // MARK: - Disk
 
-    /// Bump when `build` or the placement changes, so old cards are not shown.
-    private static let version = 1
-
-    // ponytail: pruned by age (30 days since built) at first use, as the tvOS card cache is.
-    private static let directory: URL? = {
-        let files = FileManager.default
-        guard let caches = files.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let directory = caches.appendingPathComponent("ContinueWatchingCardStore", isDirectory: true)
-        try? files.createDirectory(at: directory, withIntermediateDirectories: true)
-        let cutoff = Date(timeIntervalSinceNow: -30 * 24 * 60 * 60)
-        for file in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            let built = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            if (built ?? .distantPast) < cutoff { try? files.removeItem(at: file) }
-        }
-        return directory
-    }()
+    /// Bump the version when `build` or the placement changes, so old cards are not shown.
+    private static let folder = SavedArtworkFolder(name: "ContinueWatchingCardStore", version: 1)
 
     static func clearMemory() { memory.removeAllObjects() }
 
     static func clear() {
         clearMemory()
-        guard let directory else { return }
-        for file in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            try? FileManager.default.removeItem(at: file)
-        }
-    }
-
-    private static func file(_ key: String) -> URL? {
-        directory?.appendingPathComponent(
-            SHA256.hash(data: Data("\(version)#\(key)".utf8)).map { String(format: "%02x", $0) }.joined())
+        folder.clear()
     }
 
     private static func read(_ key: String) -> Card? {
-        guard let url = file(key), let data = try? Data(contentsOf: url),
-              let saved = try? PropertyListDecoder().decode(Saved.self, from: data), let art = decode(saved.art) else { return nil }
-        let logo = saved.logo.flatMap(decode)
+        guard let saved = folder.read(Saved.self, key), let art = SavedArtworkFolder.decode(saved.art) else { return nil }
+        let logo = saved.logo.flatMap(SavedArtworkFolder.decode)
         guard (logo == nil) == (saved.logo == nil) else { return nil }
         return Card(art: art, logo: logo, titleRect: saved.titleRect, isTrailing: saved.isTrailing,
                     hidesTitle: saved.hidesTitle, logoID: saved.logoID)
     }
 
     private static func write(_ card: Card, _ key: String) {
-        guard let url = file(key), let art = encode(card.art, .jpeg) else { return }
-        let logo = card.logo.flatMap { encode($0, .png) }
+        guard let art = SavedArtworkFolder.encode(card.art, .jpeg) else { return }
+        let logo = card.logo.flatMap { SavedArtworkFolder.encode($0, .png) }
         guard (logo == nil) == (card.logo == nil) else { return }
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        let saved = Saved(art: art, logo: logo, titleRect: card.titleRect, isTrailing: card.isTrailing,
-                          hidesTitle: card.hidesTitle, logoID: card.logoID)
-        try? encoder.encode(saved).write(to: url, options: .atomic)
-    }
-
-    /// Decoded here, off the main thread, not at first draw.
-    private static func decode(_ data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-    }
-
-    private static func encode(_ image: CGImage, _ type: UTType) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        folder.write(Saved(art: art, logo: logo, titleRect: card.titleRect, isTrailing: card.isTrailing,
+                           hidesTitle: card.hidesTitle, logoID: card.logoID), key)
     }
 }

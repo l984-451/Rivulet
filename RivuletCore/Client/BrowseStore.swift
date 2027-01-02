@@ -87,7 +87,6 @@ final class BrowseStore: ObservableObject {
     private var signature = ""
     private var checkedPermissions: Set<String> = []
     private var refreshBlocked: Set<String> = []
-    private var logos: [MediaItemRef: URL] = [:]
     var cancellables = Set<AnyCancellable>()
     var personalTask: Task<Void, Never>?
 
@@ -349,7 +348,6 @@ final class BrowseStore: ObservableObject {
         personalRows = []
         cwRows = []
         cwCopies = [:]
-        logos = [:]
         checkedPermissions = []
         downloadPermissions.reset()
         downloadableProviders = []
@@ -624,34 +622,27 @@ final class BrowseStore: ObservableObject {
     }
 
     /// Episodes and seasons take their show's logo, which list responses omit; the provider finds
-    /// and remembers it. Kept here too so a view can draw it on its first frame.
+    /// and remembers it.
     func logoURL(for item: MediaItem) async -> URL? {
         guard let provider = registry.provider(for: item.ref.providerID) else {
             // A TMDB title (Discover) takes TMDB's own logo, as on tvOS.
             guard item.isMetadataOnly, let tmdb = item.heroTMDB else { return item.artwork.logo }
-            let url = await TMDBLogoCache.shared.logoURL(tmdbId: tmdb.id, type: tmdb.type)
-            if let url { logos[item.logoOwner] = url }
-            return url
+            return await TMDBLogoCache.shared.logoURL(tmdbId: tmdb.id, type: tmdb.type)
         }
-        let url = await provider.logoURL(for: item)
-        if let url { logos[item.logoOwner] = url }
-        return url
+        return await provider.logoURL(for: item)
     }
-
-    /// The logo if `logoURL(for:)` already resolved it.
-    func cachedLogoURL(for item: MediaItem) -> URL? { logos[item.logoOwner] }
 
     /// Resolves logos and downloads them with the art, in row order, four at a time, so cards
     /// scrolled into view are already complete. Each `art` must be the URL the card itself requests.
     func prefetchArtwork(_ jobs: [(item: MediaItem, art: URL?)]) async {
-        let prefetch = ClientHost.prefetchImage
+        let load = ClientHost.loadImage
         await withTaskGroup(of: Void.self) { group in
             for (index, job) in jobs.enumerated() {
                 if Task.isCancelled { break }
                 if index >= 4 { await group.next() }
                 group.addTask {
-                    if let logo = await self.logoURL(for: job.item) { await prefetch(logo) }
-                    if let art = job.art { await prefetch(art) }
+                    _ = await self.currentLogo(for: job.item)
+                    if let art = job.art { _ = await load(art) }
                 }
             }
         }

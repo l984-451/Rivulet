@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (C) 2026 Bain Gurley
 
+import CoreGraphics
 import Foundation
 
 /// What the shared client stores ask of an app that keeps downloads and an offline progress queue.
@@ -44,8 +45,8 @@ final class NoOfflineHost: OfflineHost {
 @MainActor
 enum ClientHost {
     static var offline: any OfflineHost = NoOfflineHost()
-    /// Warms the host's image cache for a URL; the default does nothing.
-    static var prefetchImage: @Sendable (URL) async -> Void = { _ in }
+    /// The image through the host's cache, which it also warms.
+    static var loadImage: @Sendable (URL) async -> CGImage? = { _ in nil }
     /// Rewrites the assembled Home before it is shown (iOS screenshot mode).
     static var transformHome: (HomeFeed.Assembled) -> HomeFeed.Assembled = { $0 }
 }

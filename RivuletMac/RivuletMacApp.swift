@@ -39,6 +39,7 @@ struct RivuletMacApp: App {
         MediaProviderRegistry.plexIncludesCollections = false
         // Xtream Live TV sources also offer their films and series as servers.
         XtreamVODWiring.install()
+        CombinedLibraryWiring.install()
         MediaProviderRegistry.shared.populateFromCurrentAuth()
         let session = PlexSession()
         session.installProfileHooks()

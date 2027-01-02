@@ -110,6 +110,10 @@ enum SettingsDescriptorStore {
             icon: "sidebar.squares.left",
             description: "Choose what appears in the sidebar and in what order. Home follows it: a library turned off here loses its Home rows."
         ),
+        "combinedLibraries": SettingDescriptor(
+            icon: "rectangle.stack",
+            description: "Show one combined Movies library and one combined TV Shows library across your servers. Off by default; titles are deduplicated only when their external IDs agree."
+        ),
         "resetSidebar": SettingDescriptor(
             icon: "arrow.counterclockwise",
             description: "Put every sidebar row back in its original order and show the ones you hid. Home's rows follow the library order."

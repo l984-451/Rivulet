@@ -97,12 +97,22 @@ final class StubMediaProvider: MediaProvider, @unchecked Sendable {
     }
     /// What `items(in:sort:page:)` answers, by library id, and what each request asked for.
     var itemsByLibrary: [String: [MediaItem]] = [:]
+    /// Optional real paging for catalog tests; nil preserves the original single-page stub.
+    var itemsPageSize: Int?
+    var itemsError: Error?
     private(set) var itemsRequests: [(library: String, sort: SortOption, page: Page)] = []
     func items(in library: MediaLibrary, sort: SortOption, page: Page) async throws -> PagedResult<MediaItem> {
         itemsRequests.append((library.id, sort, page))
         await onItems?()
+        if let itemsError { throw itemsError }
         let items = itemsByLibrary[library.id] ?? []
-        return PagedResult(items: items, total: items.count, nextPage: nil)
+        guard let size = itemsPageSize, size > 0 else {
+            return PagedResult(items: items, total: items.count, nextPage: nil)
+        }
+        let start = min(max(page.offset, 0), items.count)
+        let end = min(start + size, items.count)
+        return PagedResult(items: Array(items[start..<end]), total: items.count,
+                           nextPage: end < items.count ? Page(offset: end, limit: page.limit) : nil)
     }
     func children(of itemRef: MediaItemRef) async throws -> [MediaItem] { childrenByParent[itemRef.itemID] ?? [] }
     /// Who `people(named:)` knows, and each one's titles.

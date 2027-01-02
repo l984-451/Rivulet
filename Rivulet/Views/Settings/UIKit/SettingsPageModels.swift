@@ -182,7 +182,7 @@ enum SettingsContent {
     /// Rows a restricted (managed) Plex profile does not get: other servers,
     /// sources, sign-out, and the parental controls themselves.
     static let ownerOnlyRowIDs: Set<String> = ["cat_servers", "liveTVSources", "hdr_Filtering", "cat_contentFilter",
-                                               "profilePickerOnLaunch", "iCloudSync", HouseholdDefaults.matchKey]
+                                               "profilePickerOnLaunch", "iCloudSync", "combinedLibraries", HouseholdDefaults.matchKey]
 
     static func rows(for page: SettingsPage) -> [SettingsRowItem] {
         let rows = allRows(for: page)
@@ -1459,6 +1459,9 @@ enum SettingsContent {
                                        mgr.moveSidebarRow(key: key, up: up, visible: sidebarSettingsRows().map(\.key))
                                    }, reorderGroup: "sidebar")
         }
+        rows.insert(SettingsRowItem(id: "combinedLibraries", title: "Combined Movies & TV Shows",
+                                    kind: .toggle(get: { CombinedLibrarySettings.isOn() },
+                                                  set: { CombinedLibrarySettings.set($0) })), at: 0)
         guard !rows.isEmpty else {
             return [SettingsRowItem(id: "noLibraries", title: "Connect a server to manage the sidebar",
                                     kind: .info(value: { "" }))]

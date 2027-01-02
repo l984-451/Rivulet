@@ -8,6 +8,7 @@ struct IOSLibrarySettingsView: View {
     @EnvironmentObject private var browse: BrowseStore
     @ObservedObject private var music = MusicLibraries.shared
     @AppStorage(IOSLibrarySettingsView.showPlaylistsKey) private var showPlaylists = true
+    @State private var combinedLibraries = CombinedLibrarySettings.isOn()
     /// The tvOS sidebar's key, so sync and a shared profile agree.
     @AppStorage("showFavoritesTab") private var showFavorites = false
     @AppStorage(IOSSecondTab.key) private var secondTab = IOSSecondTab.discover
@@ -34,6 +35,15 @@ struct IOSLibrarySettingsView: View {
 
     var body: some View {
         Form {
+            if !PlexUserProfileManager.shared.isRestrictedProfile {
+                Section {
+                    Toggle("Combined Movies & TV Shows", isOn: Binding(
+                        get: { combinedLibraries },
+                        set: { combinedLibraries = $0; CombinedLibrarySettings.set($0) }))
+                } footer: {
+                    Text("Show one Movies library and one TV Shows library across your servers, with matching external IDs deduplicated.")
+                }
+            }
             Section {
                 Picker("Second Tab", selection: secondTabChoice) {
                     Text("Discover").tag(IOSSecondTab.discover)

@@ -1683,6 +1683,17 @@ final class PlexHomeViewController: UIViewController {
         cell.configure(channel: channel, program: store.getCurrentProgram(for: channel), next: store.getNextProgram(for: channel))
     }
 
+    /// Opens My Requests from the empty search; nil while Seerr isn't set up, which hides its button.
+    private var requestHistoryAction: ((CGRect) -> Void)? {
+        guard SeerrCatalog.isAvailable else { return nil }
+        return { [weak self] frame in
+            guard let self else { return }
+            SeerrRequestHistoryMenu.present(from: self, sourceFrame: frame) { [weak self] item in
+                self?.selectMediaItem(item)
+            }
+        }
+    }
+
     /// The prompt/state/tab-bar cells render controller state that isn't part of the
     /// diffable identity (recents list, searching vs error vs no-results, the tabs), so
     /// a snapshot apply alone won't refresh an already-visible one.
@@ -1692,8 +1703,9 @@ final class PlexHomeViewController: UIViewController {
             let section = sectionsSnapshot[indexPath.section]
             switch section.kind {
             case .searchPrompt:
-                (collectionView.cellForItem(at: indexPath) as? SearchRecentsCell)?
-                    .configure(recentItems: recentSearchItems)
+                let cell = collectionView.cellForItem(at: indexPath) as? SearchRecentsCell
+                cell?.configure(recentItems: recentSearchItems)
+                cell?.onRequestsSelected = requestHistoryAction
             case .searchState:
                 (collectionView.cellForItem(at: indexPath) as? SearchStateCell)?
                     .configure(state: currentSearchState)
@@ -3939,6 +3951,7 @@ final class PlexHomeViewController: UIViewController {
             // longer re-runs a stored query, so nothing is written back into
             // the keyboard field.
             cell.onRecentSelected = { [weak self] item in self?.selectMediaItem(item) }
+            cell.onRequestsSelected = requestHistoryAction
             return cell
 
         case .searchState:
@@ -7671,7 +7684,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
            let cell = collectionView.cellForItem(at: indexPath), focused.isDescendant(of: cell) {
             return false
         }
-        if kind == .searchPrompt { return !recentSearchItems.isEmpty }
+        if kind == .searchPrompt { return !recentSearchItems.isEmpty || SeerrCatalog.isAvailable }
         if kind == .searchState { return currentSearchState.hasFocusableAction }
         return !isShelfKind(kind)
     }

@@ -261,7 +261,7 @@ struct NativePlaybackLoadingTests {
         init(replacement: PlexPlaybackRequest) { self.replacement = replacement }
         func upNextPlayback(for item: PlexMetadata, quality: StreamingQuality?, previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest { try prepare?(item) ?? replacement }
         func featurePlayback(for item: PlexMetadata, version: VersionChoice, previous: PlexPlaybackRequest?) async throws -> PlexPlaybackRequest { replacement }
-        func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?, at time: TimeInterval, streams: TrackPicks?) async throws -> PlexPlaybackRequest { replacement }
+        func reloadedPlayback(of request: PlexPlaybackRequest, quality: StreamingQuality, plan: StreamPlan?, at time: TimeInterval, streams: TrackPicks?, forAirPlay: Bool) async throws -> PlexPlaybackRequest { replacement }
         func requestWithNewSubtitle(_ request: PlexPlaybackRequest, known: Set<Int>, at time: TimeInterval) async throws -> (request: PlexPlaybackRequest, trackID: Int)? { nil }
         func reportProgress(for request: PlexPlaybackRequest, time: TimeInterval, state: String) async -> ServerSessionChange? { nil }
         func markWatched(_ request: PlexPlaybackRequest) async {}

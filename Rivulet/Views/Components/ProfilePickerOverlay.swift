@@ -139,6 +139,9 @@ struct ProfilePickerOverlay: View {
         // not close it. Swallowing the exit command also keeps tvOS from
         // dismissing the cover. The PIN sheet handles its own Menu.
         .onExitCommand {}
+        .background(ProfilePinMenuCatcher { [profileManager, focusedID, showsServerUsers] in
+            showsServerUsers ? nil : profileManager.homeUsers.first { String($0.id) == focusedID }
+        })
         .alert(ServerUserSwitchResult.failureTitle, isPresented: Binding(get: { serverFailure != nil }, set: { if !$0 { serverFailure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -177,6 +180,9 @@ struct ProfilePickerOverlay: View {
     }
 
     private func selectProfile(_ user: PlexHomeUser) {
+        // The release of a hold that opened the Forget PIN menu.
+        guard !ProfilePinMenu.isOpen else { return }
+
         if user.requiresPin {
             // Try remembered PIN first
             if profileManager.hasRememberedPin(for: user) {

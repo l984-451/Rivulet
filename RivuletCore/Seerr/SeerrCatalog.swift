@@ -113,6 +113,30 @@ enum SeerrCatalog {
         }
     }
 
+    /// Whether a signed-in server has the movie, by its TMDB id. A server that takes longer than `limit`
+    /// counts as not having it, so the Request button never waits on one that is down.
+    static func isMovieOwned(_ tmdbID: Int, on servers: [any MediaProvider]? = nil,
+                             limit: Duration = .seconds(3)) async -> Bool {
+        let title = TitleMatch(kind: .movie, externalIDs: ["tmdb": String(tmdbID)], plexGUID: nil)
+        let servers = servers ?? TitleCopies.servers(in: .shared)
+        guard !servers.isEmpty else { return false }
+        // Not a task group: it would wait for every server before giving the first one's answer.
+        let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
+        let asks = servers.map { server in
+            Task { answer.yield(((try? await server.ownedItems(matching: [title], limit: 1)) ?? []).isEmpty == false) }
+        }
+        defer { asks.forEach { $0.cancel() } }
+        return await WatchTogetherSession.within(limit) {
+            var waiting = servers.count
+            for await found in answers {
+                if found { return true }
+                waiting -= 1
+                if waiting == 0 { break }
+            }
+            return false
+        } ?? false
+    }
+
     // MARK: - Quality
 
     private struct QualityCacheKey: Hashable {

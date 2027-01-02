@@ -742,6 +742,44 @@ final class SeerrTests: XCTestCase {
         XCTAssertFalse(requests.contains { $0.httpMethod == "POST" })
     }
 
+    /// A movie in a library Seerr doesn't scan: nothing to request, but its 4K version still can be.
+    @MainActor
+    func test_aMovieInALibraryIsAvailable_evenWhenSeerrDoesNotKnow() async {
+        let client = SeerrClient(base: Self.base, apiKey: "k", csrfCache: SeerrCSRFCache(), canSubmit: { true }) { request in
+            (Data("{}".utf8), Self.httpResponse(request.url!, status: 200))
+        }
+        let uhd = SeerrQualityOption(serverID: 2, profileID: 1, name: "UHD", is4K: true, isDefault: true)
+        let hd = SeerrQualityOption(serverID: 1, profileID: 1, name: "HD", is4K: false, isDefault: true)
+        func model(_ kind: SeerrTitle.Kind, _ qualities: [SeerrQualityOption]) async -> SeerrRequestModel {
+            let model = SeerrRequestModel(kind: kind, tmdbID: 6, clientProvider: { client }, qualityProvider: { _ in qualities },
+                                          isMovieOwned: { $0 == 6 })
+            await model.load()
+            return model
+        }
+        let owned = await model(.movie, [hd])
+        XCTAssertEqual(owned.state, .available)
+        XCTAssertFalse(owned.canRequest)
+        let in4K = await model(.movie, [hd, uhd])
+        XCTAssertTrue(in4K.canRequest)
+        XCTAssertEqual(in4K.options().map(\.name), ["UHD"])
+        let show = await model(.tv, [hd])
+        XCTAssertNotEqual(show.state, .available, "it can still miss seasons")
+    }
+
+    @MainActor
+    func test_isMovieOwned_asksEveryServer_andDoesNotWaitForASlowOne() async {
+        let without = StubMediaProvider(id: "a"), with = StubMediaProvider(id: "b"), slow = StubMediaProvider(id: "c")
+        with.ownedItemsResult = [JellyfinFixtures.mediaItem("m")]
+        slow.ownedItemsGate = { try? await Task.sleep(for: .seconds(20)) }
+        let found = await SeerrCatalog.isMovieOwned(6, on: [without, with, slow])
+        XCTAssertTrue(found)
+        XCTAssertEqual(with.ownedRequests.first?.first?.externalIDs, ["tmdb": "6"])
+        let start = ContinuousClock.now
+        let missing = await SeerrCatalog.isMovieOwned(6, on: [without, slow], limit: .milliseconds(200))
+        XCTAssertFalse(missing)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+    }
+
     @MainActor
     func test_unexpectedSuccessResponseDoesNotMarkMovieRequested() async {
         for json in ["<html>Login</html>", "{}", #"{"id":8,"type":"movie","status":2,"is4k":false,"media":{"tmdbId":999}}"#] {

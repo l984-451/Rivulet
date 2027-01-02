@@ -8,6 +8,22 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum IOSChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.5.0 (151)", [
+            "Search now understands what you mean. Describe a movie or show in your own words, like the plot, the genre or who's in it, and Rivulet finds it in your library",
+            "Music has a new home: mixes for you, stations and top plays, arranged your way",
+            "One search for it all: movies, shows, music and Live TV. @jhelgert @yorstebah",
+            "Up Next shows the next episode over the credits, with a countdown",
+            "AirPlay and Screen Mirroring now fill the whole TV, subtitles included",
+            "Choose Light, Dark or System in the new Appearance settings. @cecoq",
+            "Movie and show pages have quality badges and a full details sheet. @jhelgert",
+            "New welcome screen, and Plex sign-in stays in the app. @jhelgert @priyanshuppal",
+            "Filter your Favorites page to movies or TV shows. @DennisR-git",
+            "Continue Watching and title logos show right away when you reopen the app",
+            "Fly through your music: a big letter shows where you are as you scroll",
+            "## Fixes",
+            "Search no longer crashes the iPad app on a Mac",
+            "What's New no longer opens empty after an update",
+        ]),
         ("1.5.0 (150)", [
             "Added Seerr support! Big thanks to @tonycoco and @droplet-gag-saint",
         ]),

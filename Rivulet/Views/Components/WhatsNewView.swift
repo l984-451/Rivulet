@@ -155,6 +155,16 @@ struct WhatsNewView: View {
     // MARK: - Changelog Data
 
     static let changelogs: [(version: String, features: [String])] = [
+        ("1.5.0 (151)", [
+            "Search now understands what you mean. Describe a movie or show in your own words, like the plot, the genre or who's in it, and Rivulet finds it in your library",
+            "Search has tabs, and finds Live TV channels and programs. @jhelgert @yorstebah",
+            "Library sort order defaults to Title A-Z",
+            "Movie pages name the director. @danieldjupvik",
+            "Filter your Favorites page to movies or TV shows. @DennisR-git",
+            "## Fixes",
+            "The Live TV player's channel list opens quickly on big lineups",
+            "Left from a channel's schedule returns to that channel",
+        ]),
         ("1.5.0 (150)", [
             "Added Seerr support! Big thanks to @tonycoco and @droplet-gag-saint",
         ]),

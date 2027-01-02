@@ -8,6 +8,19 @@ import SwiftUI
 /// A line starting with "## " is a heading; any other line is a bullet.
 enum MacChangelog {
     static let entries: [(version: String, lines: [String])] = [
+        ("1.5.0 (151)", [
+            "Search now understands what you mean. Describe a movie or show in your own words, like the plot, the genre or who's in it, and Rivulet finds it in your library",
+            "Redesigned movie and show pages with full-window art and badges. @jhelgert",
+            "One search for movies, shows and music, with results across the whole window",
+            "Up Next shows the next episode over the credits, with a countdown",
+            "AirPlay now fills the whole TV, subtitles included",
+            "New welcome screen, and Plex sign-in stays in the app. @jhelgert @priyanshuppal",
+            "Links with a TMDB or IMDb id open the title in your library. @jhelgert",
+            "Filter your Favorites page to movies or TV shows. @DennisR-git",
+            "Continue Watching and title logos show right away when you reopen the app",
+            "## Fixes",
+            "What's New no longer opens empty after an update",
+        ]),
         ("1.5.0 (150)", [
             "Added Seerr support! Big thanks to @tonycoco and @droplet-gag-saint",
         ]),

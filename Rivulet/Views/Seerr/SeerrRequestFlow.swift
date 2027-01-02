@@ -15,28 +15,51 @@ enum SeerrRequestFlow {
         guard model.kind == .tv, !model.loadFailed else {
             return ask(model, seasons: nil, from: presenter, sourceFrame: sourceFrame)
         }
-        present(seasonMenu(model, from: presenter, sourceFrame: sourceFrame) + (extra.isEmpty ? [] : [extra]),
-                header: extra.isEmpty ? nil : TileMenuHeader(title: title, detail: detail),
+        func choose(_ seasons: [Int]) { Self.ask(model, seasons: seasons, from: presenter, sourceFrame: sourceFrame) }
+        let header = extra.isEmpty ? nil : TileMenuHeader(title: title, detail: detail)
+        let open = model.requestableSeasons
+        if open.count == 1 {
+            // One season left: nothing to tick.
+            guard !extra.isEmpty else { return choose(open) }
+            let request = TileMenuAction(verbatim: model.buttonTitle, systemImage: "plus.circle") { choose(open) }
+            return present([[request], extra], header: header, from: presenter, sourceFrame: sourceFrame)
+        }
+        present(seasonMenu(model, ask: choose) + (extra.isEmpty ? [] : [extra]), header: header,
                 from: presenter, sourceFrame: sourceFrame)
     }
 
-    /// The season list for a show: All Seasons when more than one can be asked for, then each with its state.
-    private static func seasonMenu(_ model: SeerrRequestModel, from presenter: UIViewController,
-                                   sourceFrame: CGRect?) -> [[TileMenuAction]] {
-        func ask(_ seasons: [Int]?) { Self.ask(model, seasons: seasons, from: presenter, sourceFrame: sourceFrame) }
-        var sections: [[TileMenuAction]] = []
-        if model.requestableSeasons.count > 1 {
-            sections.append([TileMenuAction(title: "Request All Seasons", systemImage: "plus.circle") { ask(nil) }])
-        }
+    /// The ticks of one open season list, shared by its rows.
+    private final class SeasonPicker {
+        var selection: SeerrSeasonSelection
+        init(_ selection: SeerrSeasonSelection) { self.selection = selection }
+    }
+
+    /// Request (n) first, so Select on the open menu asks for what is ticked; then All Seasons and each
+    /// season. A season that can't be requested shows its state, dimmed.
+    private static func seasonMenu(_ model: SeerrRequestModel, ask: @escaping @MainActor ([Int]) -> Void) -> [[TileMenuAction]] {
+        let picker = SeasonPicker(SeerrSeasonSelection(selectable: model.requestableSeasons))
         let rows = model.seasons.map { season -> TileMenuAction in
-            let state = model.availability(of: season)
             let label = model.label(for: season)
-            return state.canRequest
-                ? TileMenuAction(title: "Request \(label)", systemImage: state.symbolName) { ask([season.number]) }
-                : TileMenuAction(verbatim: label, systemImage: state.symbolName, handler: {})
+            let state = model.availability(of: season)
+            guard state.canRequest else {
+                return TileMenuAction(verbatim: label, systemImage: state.symbolName, handler: {}).disabled
+            }
+            return TileMenuAction.checkbox(verbatim: label,
+                                           checked: { picker.selection.isChecked(season.number) },
+                                           toggle: { picker.selection.toggle(season.number) })
         }
-        if !rows.isEmpty { sections.append(rows) }
-        return sections
+        let most = picker.selection.selectable.count
+        guard most > 0 else { return rows.isEmpty ? [] : [rows] }
+        let request = TileMenuAction.live(
+            systemImage: "plus.circle",
+            sizedFor: [String(localized: "Request (\(most))")],
+            title: { String(localized: "Request (\(picker.selection.count))") },
+            enabled: { picker.selection.count > 0 },
+            handler: { ask(picker.selection.numbers) })
+        let all = TileMenuAction.checkbox(verbatim: String(localized: "All Seasons"),
+                                          checked: { picker.selection.allChecked },
+                                          toggle: { picker.selection.toggleAll() })
+        return [[request], [all] + rows]
     }
 
     /// A menu of qualities when there is a choice, else the request itself.
